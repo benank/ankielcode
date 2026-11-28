@@ -218,10 +218,51 @@ export interface AntigravityRememberedAccount {
 
 const COLAB_WINDOW_ID = "colab";
 
+const daysInMonth = (year: number, month: number) =>
+  month === 2
+    ? year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
+      ? 29
+      : 28
+    : [4, 6, 9, 11].includes(month)
+      ? 30
+      : 31;
+
+/** Colab credits renew monthly on the subscription day, clamped to short months, at midnight. */
+export function colabRenewal(
+  subscribedOn: string,
+  now: DateTime.DateTime,
+  timeZone: DateTime.TimeZone = DateTime.zoneMakeLocal(),
+) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(subscribedOn);
+  if (!match) return undefined;
+  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  if (month < 1 || month > 12 || day < 1 || day > daysInMonth(year, month)) return undefined;
+  const renewalIn = (offset: number) => {
+    const index = year * 12 + month - 1 + offset;
+    const [y, m] = [Math.floor(index / 12), (index % 12) + 1];
+    return DateTime.toEpochMillis(
+      DateTime.makeZonedUnsafe(
+        { year: y, month: m, day: Math.min(day, daysInMonth(y, m)) },
+        { timeZone, adjustForTimeZone: true },
+      ),
+    );
+  };
+  const nowMillis = DateTime.toEpochMillis(now);
+  const current = DateTime.toParts(DateTime.setZone(now, timeZone));
+  let offset = Math.max(0, (current.year - year) * 12 + current.month - month);
+  while (renewalIn(offset) <= nowMillis) offset += 1;
+  const next = renewalIn(offset);
+  return {
+    resetsAt: DateTime.formatIso(DateTime.makeUnsafe(next)),
+    windowDurationMins: Math.round((next - renewalIn(offset - 1)) / 60_000),
+  };
+}
+
 function withColabWindow(
   limits: ServerProviderUsageLimits,
   balance: number | undefined,
   max: number,
+  renewal?: ReturnType<typeof colabRenewal>,
 ): ServerProviderUsageLimits {
   const windows = limits.windows.filter((window) => window.id !== COLAB_WINDOW_ID);
   if (balance === undefined) {
@@ -237,6 +278,7 @@ function withColabWindow(
         kind: "monthly",
         label: `Colab · Monthly ${Number(balance.toFixed(2))}`,
         usedPercent,
+        ...renewal,
       },
     ],
   };
@@ -367,6 +409,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           yield* remember({ ...remembered, colabMax: colabComputeUnits });
         }
         const colabMax = remembered.colabMax ?? 0;
+        const renewal = colabRenewal(settings.googleAiSubscribedOn, yield* DateTime.now);
         yield* SubscriptionRef.update(metadata, (state) => {
           const limits = resolveUsageLimitsAfterProbe({
             published: state.draft.usageLimits,
@@ -377,7 +420,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             ...state,
             draft: {
               ...state.draft,
-              usageLimits: limits && withColabWindow(limits, balance, colabMax),
+              usageLimits: limits && withColabWindow(limits, balance, colabMax, renewal),
             },
           };
         });

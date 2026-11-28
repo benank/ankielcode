@@ -113,6 +113,7 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string> = new Map([
   ["API key", msg("API key")],
   ["GCP project", msg("GCP project")],
   ["GCP location", msg("GCP location")],
+  ["Google AI subscription date", msg("Google AI subscription date")],
   ["ACP source", msg("ACP source")],
   ["Registry agent ID", msg("Registry agent ID")],
   ["Executable override", msg("Executable override")],
@@ -175,6 +176,10 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string> = new Map([
   [
     "Region for Gemini Enterprise or Agent Platform.",
     msg("Region for Gemini Enterprise or Agent Platform."),
+  ],
+  [
+    "The day your plan started. The Colab balance shows a renewal on that day each month.",
+    msg("The day your plan started. The Colab balance shows a renewal on that day each month."),
   ],
   [
     "Custom ACP executable. Leave empty to select automatically.",

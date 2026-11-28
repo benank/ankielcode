@@ -182,7 +182,9 @@ the same Google account you use in Ankiel. Readings refresh at most every five m
 For Google AI subscribers, the Antigravity section also shows a Colab row with your compute-unit
 balance. Install the Colab CLI on the Ankiel server's `PATH` and run `colab usage` in a terminal to
 sign in with the same Google account. Colab reports only the balance, so the bar measures it
-against the highest balance Ankiel has seen for the account, and there is no refill date.
+against the highest balance Ankiel has seen for the account. Colab does not report when credits
+renew, so set **Google AI subscription date** in the Antigravity provider settings to show a monthly
+renewal on that day.
 
 Muse Code reports its session and weekly windows and its tier once the Muse CLI has run in a thread.
 Until then it shows no limits. Readings are not kept across a server restart.

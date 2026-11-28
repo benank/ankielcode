@@ -929,12 +929,30 @@ export const AntigravitySettings = makeProviderSettingsSchema(
         providerSettingsForm: { placeholder: "Automatic", clearWhenEmpty: "persist" },
       }),
     ),
+    googleAiSubscribedOn: TrimmedString.check(Schema.isPattern(/^(?:|\d{4}-\d{2}-\d{2})$/)).pipe(
+      Schema.withDecodingDefault(Effect.succeed("")),
+      Schema.annotateKey({
+        title: "Google AI subscription date",
+        description:
+          "The day your plan started. The Colab balance shows a renewal on that day each month.",
+        providerSettingsForm: { placeholder: "YYYY-MM-DD", clearWhenEmpty: "omit" },
+      }),
+    ),
     customModels: Schema.Array(CustomModelSetting).pipe(
       Schema.withDecodingDefault(Effect.succeed([])),
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
   },
-  { order: ["authMethod", "apiKey", "gcpProject", "gcpLocation", "binaryPath"] },
+  {
+    order: [
+      "authMethod",
+      "apiKey",
+      "gcpProject",
+      "gcpLocation",
+      "binaryPath",
+      "googleAiSubscribedOn",
+    ],
+  },
 );
 export type AntigravitySettings = typeof AntigravitySettings.Type;
 
