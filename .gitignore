@@ -56,3 +56,6 @@ wrangler.local.*
 
 /packages/ssh/.ssh-launcher-test-*/
 .task-cache.json
+
+# Output from the external e2e test runner (logs, reports, traces).
+.e2e/
