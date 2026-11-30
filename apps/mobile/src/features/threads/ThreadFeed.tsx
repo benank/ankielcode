@@ -2114,6 +2114,7 @@ function renderFeedEntry(
         rowSizing={props.workRowSizing}
         iconSubtleColor={iconSubtleColor}
         label={entry.label}
+        waiting={entry.waiting === true}
         providerStartingLabel={entry.providerStartingLabel}
         providerStartingDriver={entry.providerStartingDriver}
       />
@@ -2194,6 +2195,7 @@ function renderFeedEntry(
         summaryToolIcon={entry.summaryToolIcon}
         hasFailure={entry.hasFailure}
         shimmer={entry.shimmer}
+        pixel={entry.pixel}
         thought={entry.thought}
         onToggle={() => props.onToggleWorkGroup(entry.groupId, entry.id)}
       />

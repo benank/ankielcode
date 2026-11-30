@@ -371,6 +371,28 @@ export function toolGroupAction(entry: WorkLogPresentationEntry): ToolGroupActio
   return (checksFor(entry).action ??= computeToolGroupAction(entry));
 }
 
+export function liveWorkPixelKind(entry: WorkLogPresentationEntry) {
+  if (entry.toolLifecycleStatus !== undefined && entry.toolLifecycleStatus !== "inProgress") {
+    return undefined;
+  }
+  if (entry.toolIcon || entry.toolSource?.icon) return undefined;
+  if (entry.itemType === "reasoning") return "thinking";
+  if (entry.itemType === "compaction") return "compacting";
+  switch (toolGroupAction(entry)) {
+    case "read":
+      return "reading";
+    case "edit":
+      return "writing";
+    case "search":
+    case "code-search":
+      return "searching";
+    case "command":
+      return "command";
+    default:
+      return undefined;
+  }
+}
+
 function computeToolGroupAction(entry: WorkLogPresentationEntry): ToolGroupAction {
   if (entry.itemType === "thread_created") return "thread-create";
   const presentation = resolveWorkEntryToolPresentation(entry);

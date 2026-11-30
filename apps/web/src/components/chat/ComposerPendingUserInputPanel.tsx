@@ -190,7 +190,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
         className="px-4 py-1.5"
       >
         <ComposerBanner.Icon>
-          <PixelStatus kind="attention" />
+          <PixelStatus kind="input" />
         </ComposerBanner.Icon>
         <ComposerBanner.Content>
           <span

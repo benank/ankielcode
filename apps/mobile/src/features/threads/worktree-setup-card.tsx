@@ -2,6 +2,7 @@ import { msg, T, useGT, useMessages } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
 
+import { PixelStatus } from "../../components/PixelStatus";
 import { Button } from "../../components/ui/Button";
 import {
   WORKTREE_SETUP_STAGE_ORDER,
@@ -401,11 +402,7 @@ function StageRow({
     >
       <View className="w-6 items-center">
         {stage.status === "running" && animate ? (
-          <AppActivityIndicator
-            size="small"
-            colorClassName="accent-icon-muted"
-            style={{ transform: [{ scale: 0.75 }] }}
-          />
+          <PixelStatus kind="preparing" />
         ) : (
           <SymbolView
             name={icons[stage.status]}

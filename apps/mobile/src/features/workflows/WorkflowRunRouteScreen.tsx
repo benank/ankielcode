@@ -77,7 +77,7 @@ function QuestionCard(props: {
     <Card>
       {props.inline === true ? null : (
         <View className="flex-row items-center gap-2">
-          <PixelStatus kind="attention" />
+          <PixelStatus kind="input" />
           <Text className="font-ankiel-medium text-sm text-foreground">
             {gt("Needs you", { $context: "workflow run status: it waits on a person" })}
           </Text>

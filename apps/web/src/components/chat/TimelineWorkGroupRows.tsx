@@ -3,6 +3,7 @@ import type { WorktreeSetupSnapshot } from "@ankielcode/contracts";
 import { type ToolActivityIcon } from "@ankielcode/contracts";
 import {
   liveThoughtLine,
+  liveWorkPixelKind,
   resolveViewedImageAsset,
   workEntriesViewedImagePaths,
 } from "@ankielcode/client-runtime/work-log/presentation";
@@ -17,7 +18,7 @@ import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { workEntryDisplayIndicatesToolFailure } from "../../session-logic";
 import ChatMarkdown from "../ChatMarkdown";
 import { assetMediaActionsSource } from "./ChatMarkdownMedia";
-import { Minimize2Icon, XIcon } from "lucide-react";
+import { XIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import { getVirtualizedScrollFadeClassName } from "../ui/scroll-area";
 import {
@@ -28,7 +29,6 @@ import {
   type MessagesTimelineRow,
 } from "./MessagesTimeline.logic";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { Spinner } from "../ui/spinner";
 import { WorktreeSetupCard } from "./WorktreeSetupCard";
 import { cn } from "~/lib/utils";
 import { type TimestampFormat } from "@ankielcode/contracts/settings";
@@ -42,7 +42,7 @@ import {
 } from "./timelineRowContext";
 import { ProviderStartingIcon } from "./ProviderStartingIcon";
 import { TimelineRowTimestamp, ActivityShimmerOverlay } from "./TimelineRowParts";
-import { PixelStatus } from "../PixelStatus";
+import { PixelStatus, type PixelStatusKind } from "../PixelStatus";
 import {
   failedToolIconClassName,
   toolIconAcceptsTint,
@@ -344,7 +344,8 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
   const { isCompacting, isPreparingWorktree, backgroundWorktreeSetup } =
     use(TimelineRowActivityCtx);
   const compacting = row.compacting === true || isCompacting;
-  const shimmer = isPreparingWorktree || compacting;
+  const pixelKind = isPreparingWorktree ? "preparing" : compacting ? "compacting" : undefined;
+  const shimmer = pixelKind !== undefined;
   const label = isPreparingWorktree ? (
     <T>Setting up worktree…</T>
   ) : compacting ? (
@@ -359,6 +360,7 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
   return (
     <div className="border-b border-border/60 pb-2 pt-1">
       <div className="flex h-6 min-w-0 items-baseline gap-2 px-1 text-sm leading-relaxed text-muted-foreground tabular-nums">
+        {pixelKind ? <PixelStatus kind={pixelKind} className="self-center" /> : null}
         <span
           ref={shimmer ? observeVisibleAnimation : undefined}
           className="relative shrink-0 overflow-hidden whitespace-nowrap"
@@ -396,7 +398,7 @@ function BackgroundWorktreeSetupChip({ snapshot }: { snapshot: WorktreeSetupSnap
           />
         }
       >
-        <Spinner className="size-3 shrink-0" />
+        <PixelStatus kind="preparing" />
         <span className="truncate">
           <T>Background setup</T>
         </span>
@@ -415,19 +417,12 @@ function BackgroundWorktreeSetupChip({ snapshot }: { snapshot: WorktreeSetupSnap
 }
 
 function CompactingLabel({ createdAt }: { createdAt: string | null }) {
-  return (
-    <span className="inline-flex items-center gap-1.5">
-      <Minimize2Icon aria-hidden="true" className="size-3" />
-      {createdAt ? (
-        <span>
-          <T>
-            Compacting for <WorkingTimer createdAt={createdAt} />
-          </T>
-        </span>
-      ) : (
-        <T>Compacting…</T>
-      )}
-    </span>
+  return createdAt ? (
+    <T>
+      Compacting for <WorkingTimer createdAt={createdAt} />
+    </T>
+  ) : (
+    <T>Compacting…</T>
   );
 }
 
@@ -452,7 +447,15 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
         gt("Thinking")
       }
       iconName="brain"
-      thinkingPixel={providerStarting === null}
+      pixelKind={
+        providerStarting !== null
+          ? undefined
+          : providerStartingLabel !== null
+            ? "preparing"
+            : row.label
+              ? "waiting"
+              : "thinking"
+      }
       iconNode={
         providerStarting === null ? undefined : (
           <ProviderStartingIcon
@@ -486,7 +489,7 @@ function LiveActivityRow({
   toolIcon,
   failed = false,
   active = false,
-  thinkingPixel = false,
+  pixelKind,
 }: {
   label: ReactNode;
   iconName?: WorkEntryIconName;
@@ -495,11 +498,11 @@ function LiveActivityRow({
   toolIcon?: ToolActivityIcon | undefined;
   failed?: boolean;
   active?: boolean;
-  /** While active, the thinking pixels stand in for the icon. */
-  thinkingPixel?: boolean;
+  /** While active, these pixels stand in for the icon. */
+  pixelKind?: PixelStatusKind | undefined;
 }) {
   const animated = active && !failed;
-  const pixel = animated && thinkingPixel;
+  const pixel = animated ? pixelKind : undefined;
   return (
     <div
       ref={animated ? observeVisibleAnimation : undefined}
@@ -512,7 +515,7 @@ function LiveActivityRow({
         toolIcon={toolIcon}
         failed={failed}
         announceFailure={failed}
-        pixel={pixel ? "live" : undefined}
+        pixel={pixel}
       />
       {animated ? (
         <ActivityShimmerOverlay>
@@ -548,7 +551,7 @@ function LiveActivityContent({
   announceFailure?: boolean;
   highlighted?: boolean;
   // The shimmer copy holds the pixels' place, so only one copy animates.
-  pixel?: "live" | "spacer" | undefined;
+  pixel?: PixelStatusKind | "spacer" | undefined;
 }) {
   const gt = useGT();
   const showTrailingFailureMark =
@@ -557,10 +560,10 @@ function LiveActivityContent({
   return (
     <WorkLogRow
       icon={
-        pixel === "live" ? (
-          <PixelStatus kind="thinking" />
-        ) : pixel === "spacer" ? (
+        pixel === "spacer" ? (
           <span className="block size-4" />
+        ) : pixel ? (
+          <PixelStatus kind={pixel} />
         ) : iconName ? (
           <span
             className={cn(
@@ -612,6 +615,7 @@ export function LiveWorkEntryTimelineRow({
   const threadLabel = threadReadLabel(label, row.entry, threadTarget, m);
 
   const failed = workEntryDisplayIndicatesToolFailure(row.entry);
+  const toolIcon = row.entry.toolIcon ?? row.entry.toolSource?.icon;
   const thoughtLine =
     row.thought && !row.expanded
       ? liveThoughtLine((row.thought.detail ?? "").slice(0, THOUGHT_PREVIEW_SOURCE_MAX_LENGTH))
@@ -692,10 +696,10 @@ export function LiveWorkEntryTimelineRow({
           )
         }
         iconName={workEntryIconName(row.entry)}
-        toolIcon={row.entry.toolIcon ?? row.entry.toolSource?.icon}
+        toolIcon={toolIcon}
         failed={failed}
         active={row.active}
-        thinkingPixel={row.entry.itemType === "reasoning"}
+        pixelKind={liveWorkPixelKind(row.entry)}
       />
     </button>
   );

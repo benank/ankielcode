@@ -16,6 +16,7 @@ import { m } from "../../i18n/messages";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
+import { PixelStatus } from "../../components/PixelStatus";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useDeadlinePassed } from "../../lib/clock";
@@ -151,11 +152,13 @@ export function UsageLimitRecoveryCard({
       accessibilityRole={chatGptLimit ? "alert" : undefined}
       className="mx-3 mb-2 flex-row gap-2 rounded-xl border border-border bg-card p-3"
     >
-      {chatGptLimit ? (
-        <View className="pt-0.5">
+      <View className="pt-0.5">
+        {chatGptLimit ? (
           <ProviderIcon provider="codex" size={16} />
-        </View>
-      ) : null}
+        ) : (
+          <PixelStatus kind="limited" />
+        )}
+      </View>
       <View className="min-w-0 flex-1 gap-1">
         {chatGptLimit ? (
           <Text className="text-sm font-ankiel-medium text-foreground">

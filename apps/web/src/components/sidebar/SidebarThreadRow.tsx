@@ -389,21 +389,9 @@ function sidebarPixelStatusKind(
   status: SidebarThreadStatus,
   seen: { isUnread: boolean; isWoke: boolean },
 ): PixelStatusKind | null {
-  switch (status) {
-    case "preparing":
-    case "working":
-      return "working";
-    case "waiting":
-      return "waiting";
-    case "approval":
-    case "input":
-    case "limited":
-      return "attention";
-    case "failed":
-      return "failed";
-    case "ready":
-      return seen.isWoke ? "attention" : seen.isUnread ? "done" : null;
-  }
+  if (status === "approval") return "attention";
+  if (status === "ready") return seen.isWoke ? "woke" : seen.isUnread ? "done" : null;
+  return status;
 }
 
 type SidebarThreadRowProps = {

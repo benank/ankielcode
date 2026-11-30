@@ -114,6 +114,7 @@ import {
   type TimelineRow,
 } from "./timelineRowContext";
 import { TimelineRowTimestamp, ActivityShimmerOverlay } from "./TimelineRowParts";
+import { PixelStatus } from "../PixelStatus";
 import {
   WorkGroupSection,
   WorkingTimelineRow,
@@ -1710,7 +1711,7 @@ function ContextCompactionTimelineRow({
     <span className="flex min-w-0 items-center gap-1.5">
       {row.failed ? (
         <CircleAlertIcon aria-hidden="true" className="size-3 shrink-0 text-destructive" />
-      ) : (
+      ) : row.active ? null : (
         <Minimize2Icon aria-hidden="true" className="size-3" />
       )}
       {row.tokenCounts ? (
@@ -1745,12 +1746,15 @@ function ContextCompactionTimelineRow({
       className="mx-auto flex w-full max-w-(--chat-content-max-width) items-center gap-3 py-1 text-xs text-muted-foreground"
     >
       <span className="h-px flex-1 bg-border/70" />
-      <span
-        ref={row.active ? observeVisibleAnimation : undefined}
-        className="relative min-w-0 overflow-hidden"
-      >
-        {content}
-        {row.active ? <ActivityShimmerOverlay>{content}</ActivityShimmerOverlay> : null}
+      <span className="flex min-w-0 items-center gap-1.5">
+        {row.active && !row.failed ? <PixelStatus kind="compacting" /> : null}
+        <span
+          ref={row.active ? observeVisibleAnimation : undefined}
+          className="relative min-w-0 overflow-hidden"
+        >
+          {content}
+          {row.active ? <ActivityShimmerOverlay>{content}</ActivityShimmerOverlay> : null}
+        </span>
       </span>
       <span className="h-px flex-1 bg-border/70" />
     </div>

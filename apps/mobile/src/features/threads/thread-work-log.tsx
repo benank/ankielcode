@@ -1,3 +1,4 @@
+import { PixelStatus, type PixelStatusKind } from "../../components/PixelStatus";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { Button } from "../../components/ui/Button";
 import { ThreadSubagentGroup } from "./thread-subagent-group";
@@ -91,6 +92,7 @@ import {
   type ThreadWorkGroupScrollPosition,
 } from "./thread-feed-scroll-position";
 import {
+  liveWorkPixelKind,
   resolveWorkEntryToolPresentation,
   toolGroupAction,
   type ToolGroupSummaryKind,
@@ -267,6 +269,8 @@ export function ShimmeringWorkContent(props: {
   readonly iconNode?: ReactNode;
   readonly iconSubtleColor: ColorValue;
   readonly label: string;
+  /** Replaces the icon with a pixel light, drawn once so the sweep never doubles it. */
+  readonly pixel?: PixelStatusKind | undefined;
   readonly showIcon: boolean;
   readonly themeAppearance?: "light" | "dark";
   readonly toolIcon?: ToolActivityIcon;
@@ -325,7 +329,7 @@ export function ShimmeringWorkContent(props: {
         environmentId={props.environmentId}
         highlighted={false}
         icon={props.icon}
-        iconNode={props.iconNode}
+        iconNode={props.pixel ? <PixelStatus kind={props.pixel} /> : props.iconNode}
         iconSubtleColor={props.iconSubtleColor}
         label={props.label}
         showIcon={props.showIcon}
@@ -377,7 +381,7 @@ export function ShimmeringWorkContent(props: {
                 environmentId={props.environmentId}
                 highlighted
                 icon={props.icon}
-                iconNode={props.iconNode}
+                iconNode={props.pixel ? null : props.iconNode}
                 iconSubtleColor={props.iconSubtleColor}
                 label={props.label}
                 showIcon={props.showIcon}
@@ -1089,6 +1093,8 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const failed = row.status === "failure";
   const toolIcon = row.workEntry.toolIcon ?? row.workEntry.toolSource?.icon;
   const icon = reasoning ? "brain" : (toolPresentation?.icon ?? workRowSymbolName(row.icon));
+  const pixel =
+    row.live && row.lifecycleStatus === "inProgress" ? liveWorkPixelKind(row.workEntry) : undefined;
 
   return (
     <Animated.View
@@ -1148,6 +1154,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
             icon={icon}
             iconSubtleColor={props.iconSubtleColor}
             label={displayText}
+            pixel={pixel}
             showIcon
             themeAppearance={props.themeAppearance}
             toolIcon={toolIcon}
@@ -1155,7 +1162,9 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
         ) : (
           <>
             <WorkLogIconSlot>
-              {toolIcon ? (
+              {pixel ? (
+                <PixelStatus kind={pixel} />
+              ) : toolIcon ? (
                 <ToolActivityIconView
                   environmentId={props.environmentId}
                   icon={toolIcon}
@@ -1415,6 +1424,8 @@ export function ThreadWorkGroupToggle(props: {
   readonly toolIcon?: ToolActivityIcon;
   readonly hasFailure: boolean;
   readonly shimmer: boolean;
+  /** The light of the group's in-progress call, if it has one. */
+  readonly pixel?: PixelStatusKind | undefined;
   readonly thought?: string | undefined;
   readonly onToggle: () => void;
 }) {
@@ -1479,6 +1490,7 @@ export function ThreadWorkGroupToggle(props: {
                 icon={icon}
                 iconSubtleColor={props.iconSubtleColor}
                 label={props.summary}
+                pixel={props.pixel}
                 showIcon
                 themeAppearance={props.themeAppearance}
                 toolIcon={props.toolIcon}
@@ -1486,13 +1498,17 @@ export function ThreadWorkGroupToggle(props: {
             ) : (
               <>
                 <WorkLogIconSlot>
-                  <ToolActivityIconView
-                    environmentId={props.environmentId}
-                    icon={props.toolIcon}
-                    fallback={icon}
-                    fallbackColor={props.iconSubtleColor}
-                    themeAppearance={props.themeAppearance}
-                  />
+                  {props.pixel ? (
+                    <PixelStatus kind={props.pixel} />
+                  ) : (
+                    <ToolActivityIconView
+                      environmentId={props.environmentId}
+                      icon={props.toolIcon}
+                      fallback={icon}
+                      fallbackColor={props.iconSubtleColor}
+                      themeAppearance={props.themeAppearance}
+                    />
+                  )}
                 </WorkLogIconSlot>
                 <WorkLogLabel>{props.summary}</WorkLogLabel>
               </>
@@ -1514,6 +1530,7 @@ export function ThreadThinkingRow(props: {
   readonly rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
   readonly iconSubtleColor: ColorValue;
   readonly label?: string;
+  readonly waiting?: boolean;
   /** Replaces "Thinking" while the provider has not started a turn. */
   readonly providerStartingLabel?: string | undefined;
   /** The starting provider, whose logo replaces the thinking icon. */
@@ -1540,6 +1557,15 @@ export function ThreadThinkingRow(props: {
         }
         iconSubtleColor={props.iconSubtleColor}
         label={label}
+        pixel={
+          driver !== undefined
+            ? undefined
+            : props.providerStartingLabel !== undefined
+              ? "preparing"
+              : props.waiting
+                ? "waiting"
+                : "thinking"
+        }
         showIcon
       />
     </View>

@@ -213,7 +213,15 @@ export function startThreadNotifications(
         hideCopyButton: true,
         leadingIcon: (
           <PixelStatus
-            kind={kind === "completion" ? "done" : status === "failed" ? "failed" : "attention"}
+            kind={
+              kind === "completion"
+                ? "done"
+                : status === "failed"
+                  ? "failed"
+                  : status === "input" || status === "limited"
+                    ? status
+                    : "attention"
+            }
           />
         ),
       },

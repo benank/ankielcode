@@ -49,7 +49,7 @@ const NOTHING: Record<WorkflowListTab, string> = {
 
 // The thread list's lights for the same states, so a run reads like a thread does.
 const WORKFLOW_PIXEL: Record<WorkflowRunTone, PixelStatusKind | null> = {
-  input: "attention",
+  input: "input",
   failed: "failed",
   working: "working",
   quiet: null,

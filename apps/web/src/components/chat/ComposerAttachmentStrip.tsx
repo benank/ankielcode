@@ -46,6 +46,7 @@ import {
   type ExpandedImagePreview,
 } from "./ExpandedImagePreview";
 import { PierreEntryIcon } from "./PierreEntryIcon";
+import { PixelStatus } from "../PixelStatus";
 import {
   SNAP_SHOT_ATTACHMENT_FRAME_CLASS,
   SnapShotAttachmentDetails,
@@ -61,7 +62,15 @@ function ComposerAttachmentUploadProgress({
   upload: AttachmentUploadState | undefined;
   fallback?: string;
 }) {
-  return useAttachmentUploadProgress(id, upload) ?? fallback ?? null;
+  const progress = useAttachmentUploadProgress(id, upload);
+  if (progress === null) return fallback ?? null;
+  if (upload?.status !== "uploading") return progress;
+  return (
+    <span className="inline-flex items-center gap-1 align-middle">
+      <PixelStatus kind="uploading" progress={upload.progress} />
+      {progress}
+    </span>
+  );
 }
 
 function ComposerImageFallback() {

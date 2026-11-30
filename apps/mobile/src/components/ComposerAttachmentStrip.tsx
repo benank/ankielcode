@@ -10,6 +10,7 @@ import { Paths } from "expo-file-system";
 import { Image, Pressable, ScrollView, View } from "react-native";
 
 import { AppText as Text } from "./ui/AppText";
+import { PixelStatus } from "./PixelStatus";
 import { AppActivityIndicator } from "./ui/AppActivityIndicator";
 import { MaterializedPreviewKey, materializedPreviewAtom } from "../lib/composerImagePreview";
 import { PierreEntryIcon } from "./PierreEntryIcon";
@@ -95,12 +96,16 @@ export function ComposerAttachmentThumbnail(props: ComposerAttachmentThumbnailPr
           }
           className="absolute bottom-0.5 left-0.5 flex-row items-center gap-0.5 rounded-full bg-black/70 px-1 py-0.5"
         >
-          <SymbolView
-            name={upload.status === "failed" ? "arrow.clockwise" : "arrow.up"}
-            size={props.compact ? 8 : 10}
-            tintColor="#ffffff"
-            type="monochrome"
-          />
+          {upload.status === "uploading" && !props.compact ? (
+            <PixelStatus kind="uploading" progress={upload.progress} />
+          ) : (
+            <SymbolView
+              name={upload.status === "failed" ? "arrow.clockwise" : "arrow.up"}
+              size={props.compact ? 8 : 10}
+              tintColor="#ffffff"
+              type="monochrome"
+            />
+          )}
           {!props.compact ? (
             <Text className="text-2xs text-white">
               {upload.status === "failed" ? gt("Retry") : `${Math.floor(upload.progress * 100)}%`}

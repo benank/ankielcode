@@ -22,6 +22,7 @@ import {
   commandlessCommandLabel,
   contextCompactionLabel,
   liveThoughtLine,
+  liveWorkPixelKind,
   toolItemForDisplay,
   workEntryDisplayIndicatesToolFailure,
   liveActivityToolStatus,
@@ -35,6 +36,7 @@ import {
   type WorkLogToolLifecycleStatus,
   workEntryHiddenByToolCallVisibility,
 } from "@ankielcode/client-runtime/work-log/presentation";
+import type { PixelStatusKind } from "@ankielcode/shared/pixelStatus";
 import type { ToolCallVisibility } from "@ankielcode/contracts/settings";
 import {
   resolveAnkielMcpToolDefinition,
@@ -240,6 +242,7 @@ type ThreadFeedEntryContent =
       readonly hasFailure: boolean;
       readonly live: boolean;
       readonly shimmer: boolean;
+      readonly pixel?: PixelStatusKind;
       readonly thought?: string;
     }
   | {
@@ -267,6 +270,8 @@ type ThreadFeedEntryContent =
       readonly createdAt: string;
       readonly runId: RunId | null;
       readonly label?: string;
+      /** The run is only waiting on its subagents. */
+      readonly waiting?: true;
       /** Shown instead of "Thinking" while the provider has not started a turn. */
       readonly providerStartingLabel?: string;
       /** The starting provider's driver, whose logo replaces the thinking icon. */
@@ -1964,6 +1969,7 @@ export function deriveThreadFeedPresentation(
       thinkingRow(
         activeWorkStartedAt,
         activeRunId,
+        waitingOn > 0,
         waitingOn > 0
           ? waitingOnSubagentsLabel(waitingOn, resolve)
           : zen
@@ -2093,6 +2099,7 @@ function liveRunFoldRow(runId: RunId, startedAt: string, resolve: MessageResolve
 function thinkingRow(
   createdAt: string,
   runId: RunId | null,
+  waiting: boolean,
   label: string | null,
   providerStartingLabel: string | undefined,
   providerStartingDriver: string | undefined,
@@ -2100,6 +2107,7 @@ function thinkingRow(
   if (
     cachedThinkingRow?.createdAt !== createdAt ||
     cachedThinkingRow.runId !== runId ||
+    (cachedThinkingRow.waiting ?? false) !== waiting ||
     (cachedThinkingRow.label ?? null) !== label ||
     cachedThinkingRow.providerStartingLabel !== providerStartingLabel ||
     cachedThinkingRow.providerStartingDriver !== providerStartingDriver
@@ -2109,6 +2117,7 @@ function thinkingRow(
       id: LIVE_ACTIVITY_ROW_ID,
       createdAt,
       runId,
+      ...(waiting ? { waiting: true as const } : {}),
       ...(label === null ? {} : { label }),
       ...(providerStartingLabel === undefined ? {} : { providerStartingLabel }),
       ...(providerStartingLabel === undefined || providerStartingDriver === undefined
@@ -2270,6 +2279,11 @@ function appendToolGroupRows(
   const live = activeTail || active;
   const latestActivity = latestActiveActivity ?? activities.at(-1)!;
   const shimmer = activeTail && (active || latestActivity.status === "success");
+  // Only the feed's live tail lights up; an open group lights its live call's own row.
+  const pixel =
+    latestActiveActivity && shimmer && !expanded
+      ? liveWorkPixelKind(latestActiveActivity.workEntry)
+      : undefined;
   const singleActivity = activities.length === 1 ? latestActivity : null;
   const groupSummary = summarizeToolGroup(
     activities.map((activity) => activity.workEntry),
@@ -2351,6 +2365,7 @@ function appendToolGroupRows(
     ...(groupToolIcon ? { toolIcon: groupToolIcon } : {}),
     ...(summaryToolIcon ? { summaryToolIcon } : {}),
     ...(thought ? { thought } : {}),
+    ...(pixel ? { pixel } : {}),
     hasFailure: (() => {
       const lastToolLike = activities.findLast((activity) => activity.toolLike);
       return (

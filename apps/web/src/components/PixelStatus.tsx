@@ -5,6 +5,7 @@ import {
   PIXEL_STATUS_BOX as BOX,
   PIXEL_STATUS_PITCH as PITCH,
   pixelSpriteStrip,
+  pixelUploadFrame,
   type PixelStatusKind,
   type PixelStatusTone,
 } from "@ankielcode/shared/pixelStatus";
@@ -34,21 +35,30 @@ export const STATUS_TONE_DOT_CLASS: Record<PixelStatusTone, string> = {
 
 /**
  * A small glowing dot-matrix that animates a thread's state. The glow is baked into a
- * sprite strip that slides by whole frames, so playing it repaints nothing.
+ * sprite strip that slides by whole frames, so playing it repaints nothing. Uploading
+ * never plays: it shows the frame for `progress` (0..1).
  */
-export function PixelStatus(props: { kind: PixelStatusKind; className?: string }) {
+export function PixelStatus(props: {
+  kind: PixelStatusKind;
+  progress?: number;
+  className?: string;
+}) {
   const filterId = `pixel-glow-${useId().replace(/[^\w-]/g, "")}`;
   const animation = PIXEL_ANIMATIONS[props.kind];
   const strip = pixelSpriteStrip(props.kind);
-  const animated = animation.frames.length > 1;
+  const animated = animation.frames.length > 1 && !animation.determinate;
   const lastFrameY = -(animation.frames.length - 1) * PITCH;
-  const style = {
-    "--pixel-frames": animation.frames.length,
-    "--pixel-duration": `${animation.durationMs}ms`,
-    "--pixel-iterations": String(animation.iterations),
-    "--pixel-end": `${lastFrameY}px`,
-    "--pixel-rest": animation.iterations === "infinite" ? "0px" : `${lastFrameY}px`,
-  } as CSSProperties;
+  const style = (
+    animation.determinate
+      ? { transform: `translateY(${-pixelUploadFrame(props.progress ?? 0) * PITCH}px)` }
+      : {
+          "--pixel-frames": animation.frames.length,
+          "--pixel-duration": `${animation.durationMs}ms`,
+          "--pixel-iterations": String(animation.iterations),
+          "--pixel-end": `${lastFrameY}px`,
+          "--pixel-rest": animation.iterations === "infinite" ? "0px" : `${lastFrameY}px`,
+        }
+  ) as CSSProperties;
   return (
     <span
       aria-hidden
@@ -64,6 +74,7 @@ export function PixelStatus(props: { kind: PixelStatusKind; className?: string }
         width={BOX}
         height={BOX}
         viewBox={`0 0 ${BOX} ${BOX}`}
+        style={{ width: BOX, height: BOX }}
         className="absolute top-0 left-0 opacity-15"
       >
         <path d={PIXEL_GRID_PATH} fill="currentColor" />
@@ -75,7 +86,7 @@ export function PixelStatus(props: { kind: PixelStatusKind; className?: string }
         width={BOX}
         height={strip.height}
         viewBox={`0 0 ${BOX} ${strip.height}`}
-        style={style}
+        style={{ ...style, width: BOX, height: strip.height }}
         className={cn("absolute top-0 left-0 overflow-visible", animated && "pixel-status-strip")}
       >
         <defs>

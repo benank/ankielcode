@@ -11,6 +11,7 @@ import {
 import type { SnoozePreset } from "@ankielcode/client-runtime/state/thread-settled";
 import {
   resolveThreadPixelKind,
+  type ThreadPixelKind,
   resolveThreadRowStatus,
   resolveThreadWokeAt,
   threadHasUnseenCompletion,
@@ -44,7 +45,6 @@ import {
   sortSettledThreads,
 } from "@ankielcode/client-runtime/state/thread-sort";
 import { isListedThreadLineage, type EnvironmentId, type ProjectId } from "@ankielcode/contracts";
-import type { PixelStatusKind } from "@ankielcode/shared/pixelStatus";
 import type { SnoozePresetSetting } from "@ankielcode/contracts/settings";
 import type { MenuAction } from "@react-native-menu/menu";
 
@@ -418,7 +418,7 @@ export interface ThreadListV2ProjectFolderListItem {
   readonly count: number;
   readonly collapsed: boolean;
   /** The most urgent light among the threads a closed folder hides. */
-  readonly hiddenStatus: PixelStatusKind | null;
+  readonly hiddenStatus: ThreadPixelKind | null;
 }
 
 export type ThreadListV2ListItem =
@@ -696,12 +696,15 @@ export function buildThreadListV2ListItems(input: {
   });
 }
 
-const PIXEL_URGENCY: Record<PixelStatusKind, number> = {
-  attention: 5,
+const PIXEL_URGENCY: Record<ThreadPixelKind, number> = {
+  attention: 8,
+  input: 7,
+  limited: 6,
+  woke: 5,
   failed: 4,
   done: 3,
   working: 2,
-  thinking: 2,
+  preparing: 2,
   waiting: 1,
 };
 
@@ -763,7 +766,7 @@ function groupIntoProjectFolders(
             folders.selectedThreadKey,
         )
       : rows;
-    let hiddenStatus: PixelStatusKind | null = null;
+    let hiddenStatus: ThreadPixelKind | null = null;
     if (collapsed) {
       for (const entry of rows) {
         if (shown.includes(entry)) continue;

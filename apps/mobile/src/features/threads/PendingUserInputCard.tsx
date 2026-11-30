@@ -239,7 +239,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
         onPress={props.onToggleCollapsed}
         className="min-h-10 flex-1 flex-row items-center gap-2 active:opacity-70"
       >
-        <PixelStatus kind="attention" />
+        <PixelStatus kind="input" />
         <Text className="font-ankiel-medium text-sm text-foreground">
           <T>User input needed</T>
         </Text>
@@ -287,7 +287,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
           onPress={props.onToggleCollapsed}
           className="min-h-9 flex-1 flex-row items-center gap-2 active:opacity-70"
         >
-          <PixelStatus kind="attention" />
+          <PixelStatus kind="input" />
           <Text
             numberOfLines={1}
             className="min-w-0 shrink font-ankiel-medium text-sm text-foreground"

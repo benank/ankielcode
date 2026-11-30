@@ -13,10 +13,10 @@ import {
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
 } from "@ankielcode/shared/usageLimits";
-import { GaugeIcon } from "lucide-react";
 import { useState } from "react";
 import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { OpenAI } from "../Icons";
+import { PixelStatus } from "../PixelStatus";
 import { ChatGptUsageButton } from "../settings/ChatGptUsageButton";
 import { Button, InlineButton } from "../ui/button";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
@@ -116,7 +116,7 @@ function usageLimitRecoveryBannerItem(
       id: `usage-limit-recovery:${runId}`,
       variant: "warning",
       group: "environment",
-      icon: <GaugeIcon />,
+      icon: <PixelStatus kind="limited" />,
       title: resolve(msg("Usage limit reached")),
       description: resetDescription,
       actions: recoveryActions,

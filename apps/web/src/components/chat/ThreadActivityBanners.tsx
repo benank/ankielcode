@@ -23,9 +23,7 @@ import {
   CircleDashedIcon,
   CircleStopIcon,
   GitBranchIcon,
-  MessageCircleIcon,
   PuzzleIcon,
-  ShieldQuestionIcon,
   TargetIcon,
   TerminalIcon,
   TriangleAlertIcon,
@@ -34,7 +32,7 @@ import { Fragment } from "react";
 import { m, type MessageResolver } from "~/i18n/messages";
 import { tickTextContent } from "~/lib/tickTextContent";
 import { BackgroundWorkDetails } from "./BackgroundWorkDetails";
-import { STATUS_TONE_TEXT_CLASS } from "../PixelStatus";
+import { PixelStatus } from "../PixelStatus";
 import { Button, InlineButton } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
@@ -68,11 +66,7 @@ export function childInputNowItem(
   return {
     id: `child-input:${first.id}`,
     // The only line at the end of the timeline that needs you gets the attention color.
-    icon: first.hasPendingApprovals ? (
-      <ShieldQuestionIcon className={STATUS_TONE_TEXT_CLASS.attention} />
-    ) : (
-      <MessageCircleIcon className={STATUS_TONE_TEXT_CLASS.attention} />
-    ),
+    icon: <PixelStatus kind={first.hasPendingApprovals ? "attention" : "input"} />,
     title: childThreadInputsTitle(childThreadInputs, resolve),
     waitingLabel: childThreadInputs.every((child) => child.lineage.sideChat === true)
       ? resolve(msg("Side chat waiting"))

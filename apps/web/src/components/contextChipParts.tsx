@@ -11,6 +11,7 @@ import {
 import { useAssetUrlState } from "~/assets/assetUrls";
 import { documentChipKindForFileName } from "~/pierre-icons";
 
+import { PixelStatus } from "./PixelStatus";
 import { PierreEntryIcon } from "./chat/PierreEntryIcon";
 import { middleTruncateAttachmentName } from "./composerInlineChip";
 import { ContextChip, ContextChipLabel, type ContextChipKind } from "./ContextChip";
@@ -92,6 +93,7 @@ export function ImageChipButton({
   previewUrl,
   size,
   suffix,
+  uploadProgress,
   disabled,
   onPreviewError,
   ...props
@@ -100,6 +102,7 @@ export function ImageChipButton({
   previewUrl: string | undefined;
   size: string;
   suffix?: string | null | undefined;
+  uploadProgress?: number | undefined;
   disabled?: boolean | undefined;
   onPreviewError?: (() => void) | undefined;
 }) {
@@ -111,7 +114,9 @@ export function ImageChipButton({
       aria-label={gt("Image attachment, {name}, {size}", { name, size })}
       {...props}
     >
-      {previewUrl ? (
+      {uploadProgress !== undefined ? (
+        <PixelStatus kind="uploading" progress={uploadProgress} />
+      ) : previewUrl ? (
         <img
           key={previewUrl}
           src={previewUrl}
@@ -141,6 +146,7 @@ export function FileChip(props: {
   accessibleLabel: string;
   tooltip: string;
   suffix?: string | null;
+  uploadProgress?: number | undefined;
   copyMarkdown?: string;
   disabled?: boolean;
   error?: boolean;
@@ -238,6 +244,7 @@ function SvgFileChip(props: ComponentProps<typeof FileChip>) {
             size={props.size}
             previewUrl={url}
             suffix={props.suffix}
+            uploadProgress={props.uploadProgress}
             disabled={props.disabled}
             onClick={props.onOpen}
             onPreviewError={() => setFailedPreviewUrl(url)}
@@ -260,12 +267,15 @@ function FileChipContent(props: {
   isVideo: boolean;
   theme: "light" | "dark";
   suffix?: string | null;
+  uploadProgress?: number | undefined;
   unresolved?: boolean;
 }) {
   return (
     <>
       {props.unresolved ? (
         <CircleDashedIcon />
+      ) : props.uploadProgress !== undefined ? (
+        <PixelStatus kind="uploading" progress={props.uploadProgress} />
       ) : props.isVideo ? (
         <FilmIcon />
       ) : (

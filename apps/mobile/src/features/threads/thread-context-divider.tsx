@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Pressable, View, type ColorValue } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
+import { PixelStatus, type PixelStatusKind } from "../../components/PixelStatus";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { ShimmeringWorkContent } from "./thread-work-log";
 
@@ -18,7 +19,9 @@ export function ThreadContextDivider(props: {
       <View className="shrink flex-row flex-wrap items-center justify-center gap-1.5">
         {/* One row, so a long label wraps beside its icon instead of under it. */}
         <View className="shrink flex-row items-center gap-1.5">
-          {props.icon ? (
+          {props.active ? (
+            <PixelStatus kind="compacting" />
+          ) : props.icon ? (
             <SymbolView
               name={props.icon}
               size={12}
@@ -54,6 +57,8 @@ export function ThreadContextDivider(props: {
 export interface ThreadStatusLineModel {
   readonly key: string;
   readonly icon: AppSymbolName;
+  /** Shown in place of the icon. */
+  readonly pixel?: PixelStatusKind;
   readonly label: string;
   readonly accessibilityLabel?: string;
   /** Tapping the label opens the state's detail. */
@@ -75,7 +80,11 @@ export function ThreadStatusLine(props: {
   const { action } = line;
   const body = (
     <>
-      <SymbolView name={line.icon} size={13} tintColor={props.iconColor} type="monochrome" />
+      {line.pixel ? (
+        <PixelStatus kind={line.pixel} />
+      ) : (
+        <SymbolView name={line.icon} size={13} tintColor={props.iconColor} type="monochrome" />
+      )}
       <Text className="shrink font-ankiel-medium text-xs text-foreground-muted" numberOfLines={1}>
         {line.label}
       </Text>

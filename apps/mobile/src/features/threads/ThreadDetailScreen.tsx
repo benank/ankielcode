@@ -788,6 +788,7 @@ function ThreadDetailBody(
     return {
       key: "lifecycle",
       icon: settled && !lifecycleSnoozed ? "checkmark.circle" : "alarm",
+      ...(!lifecycleSnoozed && !settled ? { pixel: "woke" as const } : {}),
       label: lifecycleSnoozed
         ? wake === null
           ? gt("Snoozed", { $context: "thread state" })

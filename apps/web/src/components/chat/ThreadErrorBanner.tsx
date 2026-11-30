@@ -13,6 +13,7 @@ import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { CircleAlertIcon, XIcon } from "lucide-react";
 import { OpenAI } from "../Icons";
+import { PixelStatus } from "../PixelStatus";
 import { ChatGptUsageButton } from "../settings/ChatGptUsageButton";
 import { ExpandableText } from "../settings/ExpandableText";
 
@@ -100,6 +101,8 @@ export const ThreadErrorBanner = memo(function ThreadErrorBanner({
       <Alert variant={variant} surface="glass" controlAlignment="first-line" data-variant={variant}>
         {chatGptLimit ? (
           <OpenAI className="size-4 text-foreground!" aria-hidden="true" />
+        ) : errorClass === "usage_limit" ? (
+          <PixelStatus kind="limited" />
         ) : (
           <CircleAlertIcon />
         )}

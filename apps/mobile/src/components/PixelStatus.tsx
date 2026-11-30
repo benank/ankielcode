@@ -6,6 +6,7 @@ import {
   PIXEL_STATUS_PITCH as PITCH,
   pixelSpriteStrip,
   pixelStripSteps,
+  pixelUploadFrame,
   type PixelStatusKind,
   type PixelStatusTone,
 } from "@ankielcode/shared/pixelStatus";
@@ -32,8 +33,9 @@ export const STATUS_TONE_VARIABLE: Record<PixelStatusTone, keyof MobileThemeVari
 /**
  * The web sidebar's pixel status light. The frames are one tall sprite strip that the
  * native driver slides a whole frame at a time, so a playing light costs no JS or commits.
+ * Uploading never plays: it shows the frame for `progress` (0..1).
  */
-export function PixelStatus(props: { readonly kind: PixelStatusKind }) {
+export function PixelStatus(props: { readonly kind: PixelStatusKind; readonly progress?: number }) {
   const { themeVariables } = useAppearancePreferences();
   const reduceMotion = useReducedMotion();
   const visible = useScreenVisible();
@@ -44,14 +46,14 @@ export function PixelStatus(props: { readonly kind: PixelStatusKind }) {
   const lastFrameY = -(frames - 1) * PITCH;
   // Only endless loops pause off screen; a finite flourish would replay on every return.
   const infinite = animation.iterations === "infinite";
-  const animated = frames > 1 && !reduceMotion && (visible || !infinite);
-  const [progress] = useState(() => new Animated.Value(0));
+  const animated = frames > 1 && !animation.determinate && !reduceMotion && (visible || !infinite);
+  const [playhead] = useState(() => new Animated.Value(0));
 
   // oxlint-disable-next-line ankielcode/no-unreasoned-state-sync -- drives a native-driver animation, which lives outside React
   useEffect(() => {
-    progress.setValue(0);
+    playhead.setValue(0);
     if (!animated) return;
-    const step = Animated.timing(progress, {
+    const step = Animated.timing(playhead, {
       toValue: 1,
       duration: animation.durationMs,
       easing: Easing.linear,
@@ -62,10 +64,14 @@ export function PixelStatus(props: { readonly kind: PixelStatusKind }) {
     });
     loop.start();
     return () => loop.stop();
-  }, [animated, animation.durationMs, animation.iterations, infinite, progress]);
+  }, [animated, animation.durationMs, animation.iterations, infinite, playhead]);
 
-  const restY = infinite ? 0 : lastFrameY;
-  const translateY = animated ? progress.interpolate(pixelStripSteps(frames)) : restY;
+  const restY = animation.determinate
+    ? -pixelUploadFrame(props.progress ?? 0) * PITCH
+    : infinite
+      ? 0
+      : lastFrameY;
+  const translateY = animated ? playhead.interpolate(pixelStripSteps(frames)) : restY;
 
   return (
     <View

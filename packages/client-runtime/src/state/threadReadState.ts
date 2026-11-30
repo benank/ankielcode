@@ -1,4 +1,3 @@
-import type { PixelStatusKind } from "@ankielcode/shared/pixelStatus";
 import * as DateTime from "effect/DateTime";
 
 import { threadRuntimeCanArchive, type EnvironmentThreadShell } from "./models.ts";
@@ -90,24 +89,38 @@ export function resolveThreadRowStatus(
   return hasUnseenRunFailure(thread) ? status : "ready";
 }
 
+/** The lights a thread row can show; a subset of the pixel status kinds. */
+export type ThreadPixelKind =
+  | "preparing"
+  | "working"
+  | "waiting"
+  | "attention"
+  | "input"
+  | "limited"
+  | "woke"
+  | "failed"
+  | "done";
+
 /** The pixel light a thread row shows; none while nothing needs a look. */
 export function resolveThreadPixelKind(
   thread: Parameters<typeof resolveThreadRowStatus>[0],
   wokeAt: string | null,
-): PixelStatusKind | null {
+): ThreadPixelKind | null {
   switch (resolveThreadRowStatus(thread)) {
     case "working":
-      return "working";
+      return thread.runtime?.status === "preparing" ? "preparing" : "working";
     case "waiting":
       return "waiting";
     case "approval":
-    case "input":
-    case "limited":
       return "attention";
+    case "input":
+      return "input";
+    case "limited":
+      return "limited";
     case "failed":
       return "failed";
     case "ready":
-      return wokeAt !== null ? "attention" : threadHasUnseenCompletion(thread) ? "done" : null;
+      return wokeAt !== null ? "woke" : threadHasUnseenCompletion(thread) ? "done" : null;
   }
 }
 

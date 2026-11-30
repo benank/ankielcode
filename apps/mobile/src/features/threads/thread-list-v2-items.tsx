@@ -1,6 +1,5 @@
 import * as Dialog from "../../components/ui/Dialog";
 import type { ThreadRowProviderInstance } from "./thread-provider-instance";
-import type { PixelStatusKind } from "@ankielcode/shared/pixelStatus";
 import {
   THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME,
   selectedThreadRowColors,
@@ -28,6 +27,7 @@ import {
   resolveThreadReadToggle,
   resolveThreadRowStatus,
   threadHasUnseenCompletion,
+  type ThreadPixelKind,
   type ThreadRowStatus,
 } from "@ankielcode/client-runtime/state/thread-read";
 import { threadChipCopyTarget } from "@ankielcode/client-runtime/thread-reference";
@@ -340,12 +340,15 @@ const PIXEL_SLOT_SIZE = 16;
 
 const FOLDER_STATUS_LABEL = {
   attention: msg(", needs you", { $context: "project folder status, read after its name" }),
+  input: msg(", needs you", { $context: "project folder status, read after its name" }),
+  limited: msg(", needs you", { $context: "project folder status, read after its name" }),
+  woke: msg(", needs you", { $context: "project folder status, read after its name" }),
   failed: msg(", failed", { $context: "project folder status, read after its name" }),
   done: msg(", done", { $context: "project folder status, read after its name" }),
   working: msg(", working", { $context: "project folder status, read after its name" }),
-  thinking: msg(", working", { $context: "project folder status, read after its name" }),
+  preparing: msg(", working", { $context: "project folder status, read after its name" }),
   waiting: msg(", working", { $context: "project folder status, read after its name" }),
-} satisfies Record<PixelStatusKind, unknown>;
+} satisfies Record<ThreadPixelKind, unknown>;
 
 /** A project's folder in the thread list: its icon and name, and a count and light while closed. */
 export const ThreadListV2ProjectFolderHeader = memo(

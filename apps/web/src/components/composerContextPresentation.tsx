@@ -255,6 +255,9 @@ function ImageContextChip(props: {
             previewUrl={props.record.previewUrl}
             size={formatAttachmentSize(props.record.sizeBytes, messages)}
             suffix={suffix}
+            uploadProgress={
+              suffix && props.upload?.status === "uploading" ? props.upload.progress : undefined
+            }
             onClick={() => actions.expandImage(props.record.id)}
           />
         }
@@ -297,6 +300,9 @@ function FileContextChip(props: {
       error={props.upload?.status === "failed"}
       unresolved={needsReattach}
       suffix={suffix}
+      uploadProgress={
+        uploadSuffix && props.upload?.status === "uploading" ? props.upload.progress : undefined
+      }
       accessibleLabel={
         isVideo && !needsReattach
           ? gt("Preview video attachment, {name}, {size}", { name: props.record.name, size })
