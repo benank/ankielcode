@@ -23,6 +23,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
@@ -35,6 +36,13 @@ import * as HostProcess from "@ankielcode/shared/HostProcess";
 import { makePiAdapterV2, PiAdapterV2Driver, type PiAdapterV2Options } from "./adapter.ts";
 import { type PiRpcRecord } from "./rpc.ts";
 import { PI_ANKIEL_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
+import {
+  parseModelServerListing,
+  PiModelServerModelUnavailableError,
+  PiModelServerUnreachableError,
+  type PiModelServer,
+  type PiModelServerRunningStates,
+} from "./modelServer.ts";
 
 const layerTest = Layer.mergeAll(
   NodeServices.layer,
@@ -449,7 +457,14 @@ const makeAdapter = Effect.fnUntraced(function* (
       displayName: undefined,
       enabled: true,
       environment: [],
-      config: { enabled: true, binaryPath: "pi", launchArgs, customModels: [] },
+      config: {
+        enabled: true,
+        binaryPath: "pi",
+        launchArgs,
+        modelServerUrl: "",
+        modelServerApiKey: "",
+        customModels: [],
+      },
     }).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provideService(HostProcess.Environment, {}),
@@ -461,7 +476,14 @@ const makeAdapter = Effect.fnUntraced(function* (
   }
   return yield* makePiAdapterV2({
     instanceId: PI_INSTANCE_ID,
-    settings: { enabled: true, binaryPath: "pi", launchArgs, customModels: [] },
+    settings: {
+      enabled: true,
+      binaryPath: "pi",
+      launchArgs,
+      modelServerUrl: "",
+      modelServerApiKey: "",
+      customModels: [],
+    },
     environment: {},
   }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
 });
@@ -981,6 +1003,233 @@ describe("PiAdapterV2", () => {
     Effect.gen(function* () {
       const { runtime } = yield* openRuntime(yield* makeFakePi);
       assert.isTrue(runtime.backgroundTasksEndWithProcess);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+});
+
+describe("PiAdapterV2 with a model server", () => {
+  const SERVER_MODEL = "ankiel-pi/inkling-2-mini";
+  const running = (
+    ...entries: ReadonlyArray<readonly [string, "starting" | "ready" | "stopping"]>
+  ): PiModelServerRunningStates => new Map(entries);
+
+  /** Answers `/running` reads in order, repeating the last; `undefined` is a server without it. */
+  const openModelServerRuntime = Effect.fnUntraced(function* (
+    reads: ReadonlyArray<PiModelServerRunningStates | undefined>,
+    listModels: PiModelServer["listModels"] = Effect.succeed(
+      parseModelServerListing({ data: [{ id: "inkling-2-mini", name: "Inkling 2 Mini" }] })!,
+    ),
+  ) {
+    const fake = yield* makeFakePi;
+    let readCount = 0;
+    const observed: Array<PiModelServerRunningStates> = [];
+    let watchesEnded = 0;
+    const modelServer: PiModelServer = {
+      providerName: "ankiel-pi",
+      baseUrl: "http://spark.local:8080/v1",
+      host: "http://spark.local:8080",
+      apiKey: "server-key",
+      listModels,
+      readRunning: Effect.sync(() => reads[Math.min(readCount++, reads.length - 1)]),
+    };
+    const adapter = yield* makePiAdapterV2({
+      instanceId: PI_INSTANCE_ID,
+      settings: {
+        enabled: true,
+        binaryPath: "pi",
+        launchArgs: "",
+        modelServerUrl: modelServer.baseUrl,
+        modelServerApiKey: "server-key",
+        customModels: [],
+      },
+      environment: {},
+      modelServer,
+      onModelServerRunning: (states) => Effect.sync(() => void observed.push(states)),
+      watchingModelLoad: (watch) => watch.pipe(Effect.ensuring(Effect.sync(() => watchesEnded++))),
+    }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, fake.spawner));
+    const runtime = yield* adapter.openSession({
+      threadId: THREAD_ID,
+      providerSessionId: SESSION_ID,
+      modelSelection: modelSelection(SERVER_MODEL),
+      runtimePolicy,
+    });
+    const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+    yield* runtime.events.pipe(
+      Stream.runForEach((event) => Queue.offer(events, event)),
+      Effect.forkScoped,
+    );
+    const takeEvent = (predicate: (event: ProviderAdapter.ProviderAdapterV2Event) => boolean) =>
+      Effect.gen(function* () {
+        while (true) {
+          const event = yield* Queue.take(events);
+          if (predicate(event)) return event;
+        }
+      });
+    const takePhase = (phase: string | undefined) =>
+      takeEvent(
+        (event) =>
+          event.type === "provider_session.updated" && event.providerSession.startupPhase === phase,
+      );
+    const providerThread = yield* runtime.ensureThread({
+      threadId: THREAD_ID,
+      modelSelection: modelSelection(SERVER_MODEL),
+      runtimePolicy,
+    });
+    return {
+      fake,
+      runtime,
+      providerThread,
+      takeEvent,
+      takePhase,
+      observed,
+      reads: () => readCount,
+      watchesEnded: () => watchesEnded,
+    };
+  });
+
+  it.effect("hands Pi the server's models with the key in the environment only", () =>
+    Effect.gen(function* () {
+      const { fake } = yield* openModelServerRuntime([undefined]);
+      const { args, env } = fake.lastSpawn();
+      assert.isFalse(args.some((arg) => arg.includes("server-key")));
+      assert.deepInclude(env, {
+        ANKIEL_PI_MODEL_SERVER_URL: "http://spark.local:8080/v1",
+        ANKIEL_PI_MODEL_SERVER_PROVIDER: "ankiel-pi",
+        ANKIEL_PI_MODEL_SERVER_KEY: "server-key",
+      });
+      assert.deepEqual(
+        JSON.parse(String(env["ANKIEL_PI_MODEL_SERVER_MODELS"])).map(
+          (model: { readonly id: string }) => model.id,
+        ),
+        ["inkling-2-mini"],
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("fails to open while the server cannot list its models, so a retry lists again", () =>
+    Effect.gen(function* () {
+      const unreachable = new PiModelServerUnreachableError({
+        host: "http://spark.local:8080",
+        cause: "refused",
+      });
+      const error = yield* Effect.flip(
+        openModelServerRuntime([undefined], Effect.fail(unreachable)),
+      );
+      assert.strictEqual(error._tag, "ProviderAdapterOpenSessionError");
+      assert.strictEqual("cause" in error ? error.cause : undefined, unreachable);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect.each([
+    { selected: "default", named: "Pi default" },
+    { selected: "anthropic/claude-sonnet", named: "anthropic/claude-sonnet" },
+    { selected: "ankiel-pi/retired-model", named: "retired-model" },
+  ])("fails a turn on $selected, naming the model and the server", ({ selected, named }) =>
+    Effect.gen(function* () {
+      const { runtime, providerThread, fake } = yield* openModelServerRuntime([undefined]);
+      const error = yield* Effect.flip(startTurn(runtime, providerThread, selected));
+      assert.instanceOf(error.cause, PiModelServerModelUnavailableError);
+      assert.strictEqual(
+        (error.cause as PiModelServerModelUnavailableError).message,
+        `The model server at http://spark.local:8080 does not list "${named}". Choose one of its models, or refresh this Pi provider if the model was just added.`,
+      );
+      assert.isFalse(fake.allRequests().some((request) => request["type"] === "set_model"));
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("shows the model loading until the server reports it ready", () =>
+    Effect.gen(function* () {
+      const { runtime, providerThread, fake, takePhase, observed } = yield* openModelServerRuntime([
+        running(),
+        running([SERVER_MODEL.slice("ankiel-pi/".length), "starting"]),
+        running([SERVER_MODEL.slice("ankiel-pi/".length), "ready"]),
+      ]);
+      yield* startTurn(runtime, providerThread, SERVER_MODEL);
+      yield* fake.takeRequest("prompt");
+      yield* TestClock.adjust("1 second");
+      yield* takePhase("model-load");
+      yield* TestClock.adjust("1 second");
+      yield* takePhase(undefined);
+      assert.deepEqual(
+        observed.map((states) => states.get("inkling-2-mini")),
+        [undefined, "starting", "ready"],
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("clears the loading phase at the model's first output and stops watching", () =>
+    Effect.gen(function* () {
+      const { runtime, providerThread, fake, takePhase, reads } = yield* openModelServerRuntime([
+        running(["inkling-2-mini", "starting"]),
+      ]);
+      yield* startTurn(runtime, providerThread, SERVER_MODEL);
+      yield* fake.takeRequest("prompt");
+      yield* takePhase("model-load");
+      yield* fake.emit({ type: "agent_start" });
+      yield* fake.emit({
+        type: "message_update",
+        assistantMessageEvent: { type: "text_start", contentIndex: 0 },
+      });
+      yield* takePhase(undefined);
+      const readsAtOutput = reads();
+      yield* TestClock.adjust("5 seconds");
+      // One last read records the load state the output implies.
+      assert.strictEqual(reads(), readsAtOutput + 1);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("keeps the loading phase when a notice arrives before the model's output", () =>
+    Effect.gen(function* () {
+      const { runtime, providerThread, fake, takePhase, takeEvent } = yield* openModelServerRuntime(
+        [running(["inkling-2-mini", "starting"])],
+      );
+      yield* startTurn(runtime, providerThread, SERVER_MODEL);
+      yield* fake.takeRequest("prompt");
+      yield* takePhase("model-load");
+      yield* fake.emit({
+        type: "extension_ui_request",
+        method: "notify",
+        message: "Pi did not load project settings because the folder is not trusted.",
+        notifyType: "info",
+      });
+      const notice = yield* takeEvent(
+        (event) => event.type === "turn_item.updated" && event.turnItem.type === "system_notice",
+      );
+      assert.isTrue(notice.type === "turn_item.updated" && notice.turnItem.providerTurnId !== null);
+      assert.strictEqual(runtime.providerSession.startupPhase, "model-load");
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("ends its load watcher when the turn ends before the model loads", () =>
+    Effect.gen(function* () {
+      const { runtime, providerThread, fake, takePhase, takeEvent, watchesEnded } =
+        yield* openModelServerRuntime([running(["inkling-2-mini", "starting"])]);
+      yield* startTurn(runtime, providerThread, SERVER_MODEL);
+      yield* fake.takeRequest("prompt");
+      yield* takePhase("model-load");
+      assert.strictEqual(watchesEnded(), 0);
+      yield* fake.emit({ type: "agent_settled" });
+      yield* takeEvent((event) => event.type === "turn.terminal");
+      yield* TestClock.adjust("1 second");
+      yield* takePhase(undefined);
+      assert.strictEqual(watchesEnded(), 1);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("asks a server without /running only once", () =>
+    Effect.gen(function* () {
+      const { runtime, providerThread, fake, reads, takeEvent } = yield* openModelServerRuntime([
+        undefined,
+      ]);
+      yield* startTurn(runtime, providerThread, SERVER_MODEL);
+      yield* fake.takeRequest("prompt");
+      yield* fake.emit({ type: "agent_settled" });
+      yield* takeEvent((event) => event.type === "turn.terminal");
+      yield* startTurn(runtime, providerThread, SERVER_MODEL, [], "Again", undefined, 2);
+      yield* fake.takeRequest("prompt");
+      yield* TestClock.adjust("5 seconds");
+      assert.strictEqual(reads(), 1);
+      assert.isUndefined(runtime.providerSession.startupPhase);
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 });

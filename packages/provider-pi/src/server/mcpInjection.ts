@@ -10,7 +10,16 @@ import {
   ANKIEL_MCP_URL_ENV,
   ANKIEL_PI_RUNTIME_MODE_ENV,
   ANKIEL_PI_MCP_EXTENSION_PATH_ENV,
+  ANKIEL_PI_MODEL_SERVER_KEY_ENV,
+  ANKIEL_PI_MODEL_SERVER_MODELS_ENV,
+  ANKIEL_PI_MODEL_SERVER_PROVIDER_ENV,
+  ANKIEL_PI_MODEL_SERVER_URL_ENV,
 } from "./mcpExtensionSource.ts";
+import {
+  PI_MODEL_SERVER_PLACEHOLDER_KEY,
+  type PiModelServer,
+  type PiModelServerModelDefinition,
+} from "./modelServer.ts";
 
 const RESERVED_PI_LAUNCH_ARGUMENTS = new Set([
   "--continue",
@@ -259,6 +268,11 @@ export function buildPiRpcLaunch(input: {
   readonly disableExtensions?: boolean;
   readonly disableTools?: boolean;
   readonly runtimeMode?: "approval-required" | "auto-accept-edits" | "auto" | "full-access";
+  /** Registered by Ankiel's extension, so a launch without it cannot use these models. */
+  readonly modelServer?: {
+    readonly server: Pick<PiModelServer, "providerName" | "baseUrl" | "apiKey">;
+    readonly models: ReadonlyArray<PiModelServerModelDefinition>;
+  };
 }): {
   readonly args: ReadonlyArray<string>;
   readonly env: NodeJS.ProcessEnv;
@@ -297,6 +311,11 @@ export function buildPiRpcLaunch(input: {
   delete environment[ANKIEL_MCP_URL_ENV];
   delete environment[ANKIEL_MCP_BEARER_ENV];
   delete environment[ANKIEL_PI_MCP_EXTENSION_PATH_ENV];
+  delete environment[ANKIEL_PI_MODEL_SERVER_URL_ENV];
+  delete environment[ANKIEL_PI_MODEL_SERVER_PROVIDER_ENV];
+  delete environment[ANKIEL_PI_MODEL_SERVER_MODELS_ENV];
+  delete environment[ANKIEL_PI_MODEL_SERVER_KEY_ENV];
+  const modelServer = hasAnkielExtension ? input.modelServer : undefined;
 
   return {
     args,
@@ -319,6 +338,15 @@ export function buildPiRpcLaunch(input: {
             ),
           }
         : {}),
+      ...(modelServer === undefined
+        ? {}
+        : {
+            [ANKIEL_PI_MODEL_SERVER_URL_ENV]: modelServer.server.baseUrl,
+            [ANKIEL_PI_MODEL_SERVER_PROVIDER_ENV]: modelServer.server.providerName,
+            [ANKIEL_PI_MODEL_SERVER_MODELS_ENV]: JSON.stringify(modelServer.models),
+            [ANKIEL_PI_MODEL_SERVER_KEY_ENV]:
+              modelServer.server.apiKey || PI_MODEL_SERVER_PLACEHOLDER_KEY,
+          }),
     },
   };
 }

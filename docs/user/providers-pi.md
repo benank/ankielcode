@@ -29,6 +29,9 @@ paste the final redirect URL or authorization code back into Pi when prompted. Y
 set your model provider's API-key environment variable in the Pi instance's settings; mark
 secret values as sensitive.
 
+To run models from a model server on your own network, such as vLLM or llama-swap, see
+[Local models](./local-models.md).
+
 Update installer-managed Pi with `pi update`. If another package manager owns the installation,
 update it through that manager instead. For example, a Nix profile installation uses
 `nix profile upgrade pi`.

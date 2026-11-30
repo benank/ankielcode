@@ -6,7 +6,8 @@ import {
   type ResolvedKeybindingsConfig,
 } from "@ankielcode/contracts";
 import { RegistryContext } from "@effect/atom-react";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
+import { modelLoadStateLabel } from "@ankielcode/client-runtime/contract-labels";
 import {
   createContext,
   memo,
@@ -150,6 +151,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     if (isMenuOpen && !compactMenu) refreshModelCatalog();
   }, [isMenuOpen, compactMenu]);
   const gt = useGT();
+  const m = useMessages();
   const searchInputRef = useRef<HTMLInputElement>(null);
   const modelListFocusRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -257,9 +259,14 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const allModelNames = selectedEntries
     ? selectedEntries.map((selection) => selection.fullLabel).join(", ") || gt("Choose models")
     : undefined;
+  const loadStateLabel =
+    selectedEntries === undefined && selectedModel?.loadState
+      ? modelLoadStateLabel(selectedModel.loadState, m)
+      : null;
   const triggerTooltipContent = [
     props.triggerLabel ?? allModelNames ?? triggerLabel,
     props.triggerDetail,
+    loadStateLabel,
     shortcutLabel,
   ]
     .filter(Boolean)
@@ -353,6 +360,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             aria-label={[
               props.triggerAriaLabel ?? props.triggerLabel ?? allModelNames ?? triggerLabel,
               props.triggerDetail,
+              loadStateLabel,
             ]
               .filter(Boolean)
               .join(", ")}

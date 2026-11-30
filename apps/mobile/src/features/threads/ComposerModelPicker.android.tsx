@@ -8,7 +8,8 @@ import type { EnvironmentId, ModelSelection, ProviderInstanceId } from "@ankielc
 import { getProviderOptionCurrentValue } from "@ankielcode/shared/model";
 import { useAtomMount } from "@effect/atom-react";
 import { useIsFocused, useNavigation } from "@react-navigation/native";
-import { useGT } from "gt-react-native";
+import { modelLoadStateLabel } from "@ankielcode/client-runtime/contract-labels";
+import { useGT, useMessages } from "gt-react-native";
 import { use, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import {
   Pressable,
@@ -91,6 +92,7 @@ function ComposerModelIcon(props: { option: ModelOption | null; surfaceColor: st
 
 function ComposerModelPickerPanel(props: PickerProps & { maxHeight: number }) {
   const gt = useGT();
+  const m = useMessages();
   const [providerKey, setProviderKey] = useState(
     props.currentOption?.providerKey ?? props.selection.instanceId,
   );
@@ -341,6 +343,11 @@ function ComposerModelPickerPanel(props: PickerProps & { maxHeight: number }) {
                   >
                     <ComposerModelIcon option={item} surfaceColor={props.surfaceColor} />
                     <Text className="min-w-0 flex-1 text-sm text-foreground">{item.label}</Text>
+                    {item.loadState ? (
+                      <Text className="shrink-0 text-xs text-foreground-muted">
+                        {modelLoadStateLabel(item.loadState, m)}
+                      </Text>
+                    ) : null}
                     {selected ? (
                       <SymbolView name="checkmark" size={16} tintColorClassName="accent-icon" />
                     ) : null}

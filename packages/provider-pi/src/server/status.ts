@@ -50,6 +50,12 @@ import {
   type ProviderMaintenanceCapabilities,
 } from "@ankielcode/provider-core/server/maintenanceResolver";
 import { EMPTY_PI_MODEL_CAPABILITIES, piModelCapabilities } from "./modelCapabilities.ts";
+import type {
+  PiModelServer,
+  PiModelServerError,
+  PiModelServerModel,
+  PiModelServerModelDefinition,
+} from "./modelServer.ts";
 import {
   parsePiDiscoveredCommands,
   withPiBuiltinSlashCommands,
@@ -87,15 +93,53 @@ interface PiDiscovery extends PiDiscoveredCommands {
   readonly textGenerationUnavailable: boolean;
 }
 
+/** Launch inputs for an instance that runs only a self-hosted model server's models. */
+export interface PiModelServerLaunch {
+  readonly server: PiModelServer;
+  /** Ankiel's extension registers the server's models with Pi; without it Pi lists none. */
+  readonly extensionPath: string | undefined;
+}
+
+// An instance with a model server offers only that server's models, never the user's own Pi logins.
 function piModelsFromSettings(
   customModels: ReadonlyArray<CustomModelSetting> | undefined,
   discovered: ReadonlyArray<ServerProviderModel> = [],
+  modelServerProvider?: string,
 ): ReadonlyArray<ServerProviderModel> {
-  return providerModelsFromSettings(
-    [PI_DEFAULT_MODEL, ...discovered],
-    customModels ?? [],
-    EMPTY_PI_MODEL_CAPABILITIES,
-  );
+  if (modelServerProvider === undefined) {
+    return providerModelsFromSettings(
+      [PI_DEFAULT_MODEL, ...discovered],
+      customModels ?? [],
+      EMPTY_PI_MODEL_CAPABILITIES,
+    );
+  }
+  // Sessions register only the listed models, so a custom slug could never run.
+  return discovered;
+}
+
+/** Text generation runs Pi without extensions, so it cannot reach a model server's models. */
+function piModelServerCatalog(
+  providerName: string,
+  models: ReadonlyArray<PiModelServerModel>,
+): ReadonlyArray<ServerProviderModel> {
+  return models.map(({ definition, loadState }) => ({
+    slug: `${providerName}/${definition.id}`,
+    name: definition.name,
+    isCustom: false,
+    supportsTextGeneration: false,
+    capabilities: piModelCapabilities(definition, undefined),
+    ...(loadState === undefined ? {} : { loadState }),
+  }));
+}
+
+function piModelServerFailure(error: PiModelServerError) {
+  return {
+    status: "error",
+    auth: {
+      status: error._tag === "PiModelServerRejectedKeyError" ? "unauthenticated" : "unknown",
+    },
+    message: error.message,
+  } as const;
 }
 
 function parseDiscoveredModels(
@@ -140,18 +184,24 @@ function parseDiscoveredModels(
   return Result.succeed(parsed);
 }
 
+interface PiModelServerDiscovery extends PiModelServerLaunch {
+  readonly models: ReadonlyArray<PiModelServerModelDefinition>;
+}
+
 const makePiDiscoveryConnection = Effect.fnUntraced(function* (
   piSettings: PiSettings,
   environment: NodeJS.ProcessEnv,
   launchArgs: ReadonlyArray<string>,
   cwd?: string,
   textGenerationLaunch = false,
+  modelServer?: PiModelServerDiscovery,
 ) {
   const launch = buildPiRpcLaunch({
     launchArgs,
     environment,
     mcpSession: undefined,
-    extensionPath: undefined,
+    extensionPath: modelServer?.extensionPath,
+    ...(modelServer === undefined ? {} : { modelServer }),
     ephemeral: true,
     disableExtensions: textGenerationLaunch,
     disableTools: textGenerationLaunch,
@@ -191,8 +241,16 @@ const readPiInventory = Effect.fn("PiProviderStatus.readPiInventory")(function* 
   launchArgs: ReadonlyArray<string>,
   timeoutMs: number,
   cwd?: string,
+  modelServer?: PiModelServerDiscovery,
 ) {
-  const connection = yield* makePiDiscoveryConnection(piSettings, environment, launchArgs, cwd);
+  const connection = yield* makePiDiscoveryConnection(
+    piSettings,
+    environment,
+    launchArgs,
+    cwd,
+    false,
+    modelServer,
+  );
   const stateData = yield* connection.request({ type: "get_state" }, timeoutMs);
   const modelsData = yield* connection.request({ type: "get_available_models" }, timeoutMs);
   const commandsData = yield* connection
@@ -228,15 +286,15 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
   environment: NodeJS.ProcessEnv,
   launchArgs: ReadonlyArray<string>,
   cwd?: string,
+  modelServer?: PiModelServerDiscovery,
 ) {
   const timeoutMs = resolveProviderProbeTimeoutMs("pi", PI_RPC_DISCOVERY_TIMEOUT_MS, environment);
   // This optional probe must finish before the normal discovery deadline so
   // it cannot discard an otherwise usable catalog and authentication state.
-  const textGenerationModelSlugsFiber = yield* discoverPiTextGenerationModelSlugs(
-    piSettings,
-    environment,
-    launchArgs,
-    cwd,
+  const textGenerationModelSlugsFiber = yield* (
+    modelServer === undefined
+      ? discoverPiTextGenerationModelSlugs(piSettings, environment, launchArgs, cwd)
+      : Effect.succeed(new Set<string>())
   ).pipe(
     // Pi exits before answering when launch args name a provider only an extension registers.
     Effect.catchIf(
@@ -257,6 +315,7 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
     launchArgs,
     timeoutMs,
     cwd,
+    modelServer,
   ).pipe(
     // Pi's RPC mode reads stdin only after session_start, so a startup dialog (an MCP adapter asking
     // to approve a project server) can never be answered and Pi exits. Retry declining project trust
@@ -267,10 +326,21 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
         (error.operation === "read" || error.operation === "exit") &&
         !launchArgs.some((arg) => PI_PROJECT_TRUST_ARGUMENTS.has(arg)),
       () =>
-        readPiInventory(piSettings, environment, [...launchArgs, "--no-approve"], timeoutMs, cwd),
+        readPiInventory(
+          piSettings,
+          environment,
+          [...launchArgs, "--no-approve"],
+          timeoutMs,
+          cwd,
+          modelServer,
+        ),
     ),
   );
-  const discoveredModels = yield* Effect.fromResult(parseDiscoveredModels(modelsData, stateData));
+  const listedModels = yield* Effect.fromResult(parseDiscoveredModels(modelsData, stateData));
+  const discoveredModels =
+    modelServer === undefined
+      ? listedModels
+      : listedModels.filter((model) => model.subProvider === modelServer.server.providerName);
   const { slashCommands, skills } = parsePiDiscoveredCommands(commandsData);
   const textGenerationModelSlugs = yield* Fiber.join(textGenerationModelSlugsFiber);
   // Pi lists only models of providers it holds credentials for, including extension, virtual and
@@ -291,6 +361,7 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
     skills,
     authenticated: discoveredModels.length > 0,
     unavailableActiveModel:
+      modelServer === undefined &&
       activeProvider !== undefined &&
       activeModelId !== undefined &&
       !discoveredModels.some((model) => model.subProvider === activeProvider)
@@ -399,9 +470,12 @@ const describeUnavailablePiModel = Effect.fn("PiProviderStatus.describeUnavailab
 
 export const buildInitialPiProviderSnapshot = Effect.fn(
   "PiProviderStatus.buildInitialPiProviderSnapshot",
-)(function* (piSettings: PiSettings): Effect.fn.Return<ServerProviderDraft> {
+)(function* (
+  piSettings: PiSettings,
+  modelServerProvider?: string,
+): Effect.fn.Return<ServerProviderDraft> {
   const checkedAt = yield* Effect.map(DateTime.now, DateTime.formatIso);
-  const models = piModelsFromSettings(piSettings.customModels);
+  const models = piModelsFromSettings(piSettings.customModels, [], modelServerProvider);
   if (!piSettings.enabled) {
     return buildServerProvider({
       presentation: PI_PRESENTATION,
@@ -437,9 +511,11 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
   environment: NodeJS.ProcessEnv = process.env,
   cwd?: string,
   compatibility: ProviderCompatibilityLookup = noCompatibilityPolicy,
+  modelServer?: PiModelServerLaunch,
 ): Effect.fn.Return<ServerProviderDraft, never, ChildProcessSpawner.ChildProcessSpawner> {
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
-  const fallbackModels = piModelsFromSettings(piSettings.customModels);
+  const modelServerProvider = modelServer?.server.providerName;
+  const fallbackModels = piModelsFromSettings(piSettings.customModels, [], modelServerProvider);
 
   if (!piSettings.enabled) {
     return buildServerProvider({
@@ -576,11 +652,60 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
     });
   }
 
+  let modelServerDiscovery: PiModelServerDiscovery | undefined;
+  let modelServerModels: ReadonlyArray<ServerProviderModel> = [];
+  if (modelServer !== undefined) {
+    const listing = yield* modelServer.server.listModels.pipe(Effect.result);
+    if (Result.isFailure(listing)) {
+      yield* Effect.logWarning("Pi model server listing failed.", {
+        errorTag: listing.failure._tag,
+      });
+      return {
+        ...buildServerProvider({
+          presentation: PI_PRESENTATION,
+          enabled: piSettings.enabled,
+          checkedAt,
+          models: fallbackModels,
+          probe: { installed: true, version, ...piModelServerFailure(listing.failure) },
+        }),
+        supportsTextGeneration: false,
+      };
+    }
+    if (listing.success.length === 0) {
+      return {
+        ...buildServerProvider({
+          presentation: PI_PRESENTATION,
+          enabled: piSettings.enabled,
+          checkedAt,
+          models: fallbackModels,
+          probe: {
+            installed: true,
+            version,
+            status: "warning",
+            auth: { status: "unknown" },
+            message: `The model server at ${modelServer.server.host} lists no models. Configure a model on it, then refresh this provider.`,
+          },
+        }),
+        supportsTextGeneration: false,
+      };
+    }
+    modelServerDiscovery = {
+      ...modelServer,
+      models: listing.success.map((model) => model.definition),
+    };
+    modelServerModels = piModelsFromSettings(
+      piSettings.customModels,
+      piModelServerCatalog(modelServer.server.providerName, listing.success),
+      modelServer.server.providerName,
+    );
+  }
+
   const discoveryExit = yield* discoverPiViaRpc(
     piSettings,
     probeEnvironment,
     resolvedLaunchArgs.args,
     cwd,
+    modelServerDiscovery,
   ).pipe(
     Effect.timeoutOption(
       resolveProviderProbeTimeoutMs("pi", PI_RPC_DISCOVERY_TIMEOUT_MS, environment),
@@ -599,7 +724,7 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
       presentation: PI_PRESENTATION,
       enabled: piSettings.enabled,
       checkedAt,
-      models: fallbackModels,
+      models: modelServer === undefined ? fallbackModels : modelServerModels,
       probe: {
         installed: true,
         version,
@@ -615,7 +740,7 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
       presentation: PI_PRESENTATION,
       enabled: piSettings.enabled,
       checkedAt,
-      models: fallbackModels,
+      models: modelServer === undefined ? fallbackModels : modelServerModels,
       probe: {
         installed: true,
         version,
@@ -628,9 +753,14 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
   }
 
   const discovery = discoveryExit.value.value;
-  const models = piModelsFromSettings(piSettings.customModels, discovery.models);
+  const models =
+    modelServer === undefined
+      ? piModelsFromSettings(piSettings.customModels, discovery.models)
+      : modelServerModels;
   const message = !discovery.authenticated
-    ? "Pi has no usable models. Run `pi` in a terminal and use /login, or configure an API key in ~/.pi/agent."
+    ? modelServer !== undefined
+      ? `Pi did not register the models of the model server at ${modelServer.server.host}. Update Pi, then refresh this provider.`
+      : "Pi has no usable models. Run `pi` in a terminal and use /login, or configure an API key in ~/.pi/agent."
     : discovery.unavailableActiveModel === undefined
       ? undefined
       : yield* describeUnavailablePiModel(
@@ -651,12 +781,14 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
         installed: true,
         version,
         // Other Pi models still work when only the default is unavailable, so keep the picker usable.
-        status: discovery.authenticated ? "ready" : "warning",
+        status: discovery.authenticated ? "ready" : modelServer === undefined ? "warning" : "error",
         auth: { status: discovery.authenticated ? "authenticated" : "unauthenticated", type: "pi" },
         ...(message === undefined ? {} : { message }),
       },
     }),
-    ...(discovery.textGenerationUnavailable ? { supportsTextGeneration: false } : {}),
+    ...(discovery.textGenerationUnavailable || modelServer !== undefined
+      ? { supportsTextGeneration: false }
+      : {}),
   };
 });
 

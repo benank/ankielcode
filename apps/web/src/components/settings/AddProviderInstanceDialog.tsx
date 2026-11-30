@@ -32,6 +32,7 @@ import { cn } from "../../lib/utils";
 import { selectionCardClassName } from "./itemRows";
 import { normalizeProviderAccentColor } from "../../providerInstances";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
+import { useEnvironmentProviders } from "../../state/environments";
 import { Button } from "../ui/button";
 import { ChatGptConnectionButton } from "./ChatGptConnectionButton";
 import { Dialog } from "../ui/dialog";
@@ -67,6 +68,11 @@ import { ProviderEnvironmentSection } from "./ProviderInstanceCard";
 const INSTANCE_ID_PATTERN = /^[a-zA-Z][a-zA-Z0-9_-]*$/;
 const DEFAULT_DRIVER_KIND = ProviderDriverKind.make("codex");
 const ACP_REGISTRY_DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
+const PI_DRIVER_KIND = ProviderDriverKind.make("pi");
+// A Pi instance preset that runs only a self-hosted model server's models.
+const MODEL_SERVER_OPTION = "piModelServer";
+const MODEL_SERVER_FIELD_KEYS = ["modelServerUrl", "modelServerApiKey"];
+const MODEL_SERVER_INSTANCE_ID = "pi_local_models";
 const DEFAULT_DRIVER_OPTION = providerClients.definitions[0]!;
 const DRIVER_OPTIONS = providerClients.definitions.filter(
   (option) => option.driverKind !== ACP_REGISTRY_DRIVER_KIND,
@@ -95,11 +101,14 @@ function ProviderOptionGrid({
   value,
   disabled,
   onValueChange,
+  modelServerLabel,
   ...labelProps
 }: {
   readonly options: ReadonlyArray<ProviderClientDefinition>;
-  readonly value: ProviderDriverKind;
+  readonly value: string;
   readonly disabled: boolean;
+  /** Adds the local model server preset after the providers. */
+  readonly modelServerLabel?: string | undefined;
   readonly onValueChange: (value: string) => void;
   readonly "aria-label"?: string;
   readonly "aria-labelledby"?: string;
@@ -112,13 +121,30 @@ function ProviderOptionGrid({
       onValueChange={onValueChange}
       className="grid grid-cols-1 sm:grid-cols-2"
     >
-      {options.map((option) => (
+      {[
+        ...options.map((option) => ({
+          value: option.driverKind as string,
+          driverKind: option.driverKind,
+          label: option.label,
+          badgeLabel: option.badgeLabel,
+        })),
+        ...(modelServerLabel === undefined
+          ? []
+          : [
+              {
+                value: MODEL_SERVER_OPTION,
+                driverKind: PI_DRIVER_KIND,
+                label: modelServerLabel,
+                badgeLabel: undefined,
+              },
+            ]),
+      ].map((option) => (
         <RadioPrimitive.Root
-          key={option.driverKind}
-          value={option.driverKind}
+          key={option.value}
+          value={option.value}
           className={cn(
             "relative flex cursor-pointer items-center gap-3 px-3 py-3 text-left",
-            selectionCardClassName(option.driverKind === value),
+            selectionCardClassName(option.value === value),
           )}
         >
           <ProviderInstanceIcon
@@ -169,10 +195,12 @@ export function AddProviderInstanceDialog({
   const settings = useEnvironmentSettings(environmentId);
   const persistProviderInstance = usePersistEnvironmentProviderInstanceMutation(environmentId);
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const providersByEnvironment = useEnvironmentProviders();
 
   const [wizardStep, setWizardStep] = useState(0);
   const [addingChatGptAccount, setAddingChatGptAccount] = useState(false);
   const [driver, setDriver] = useState<ProviderDriverKind>(DEFAULT_DRIVER_KIND);
+  const [isModelServer, setIsModelServer] = useState(false);
   const [identityByDriver, setIdentityByDriver] = useState<Record<string, ProviderIdentityDraft>>(
     {},
   );
@@ -197,6 +225,9 @@ export function AddProviderInstanceDialog({
 
   const driverOption = providerClients.get(driver) ?? DEFAULT_DRIVER_OPTION;
   const isAcpRegistry = driver === ACP_REGISTRY_DRIVER_KIND;
+  // Drafts are per option, so a plain Pi and a model server Pi never share a URL or a name.
+  const draftKey = isModelServer ? MODEL_SERVER_OPTION : driver;
+  const optionLabel = isModelServer ? gt("Local model server") : driverOption.label;
   const showRegistrySearch =
     !createdInstanceId &&
     !addingChatGptAccount &&
@@ -206,15 +237,18 @@ export function AddProviderInstanceDialog({
   const registry = useAcpRegistrySearch(environmentId, showRegistrySearch);
   const isPreparingRegistryAgent = registry.preparingId !== null;
   const defaultIdentity: ProviderIdentityDraft = {
-    label: driverOption.label,
+    label: isModelServer ? gt("Local models") : driverOption.label,
     accentColor: "",
     instanceIdOverride: null,
   };
-  const { label, accentColor, instanceIdOverride } = identityByDriver[driver] ?? defaultIdentity;
+  const { label, accentColor, instanceIdOverride } = identityByDriver[draftKey] ?? defaultIdentity;
   const instanceId =
     instanceIdOverride ??
     deriveAvailableInstanceId(
       (candidateLabel) => {
+        // A translated or empty label must not claim the default `pi` slot or leave no ID.
+        if (isModelServer)
+          return deriveInstanceId(driver, candidateLabel) || MODEL_SERVER_INSTANCE_ID;
         if (!candidateLabel.trim() || candidateLabel === driverOption.label) {
           return isAcpRegistry ? `${driver}_custom` : driver;
         }
@@ -229,7 +263,18 @@ export function AddProviderInstanceDialog({
   const identityStep = 1;
   const previewLabel = label.trim() || gt("{provider} Workspace", { provider: driverOption.label });
 
-  const configDraft = configByDriver[driver] ?? EMPTY_CONFIG_DRAFT;
+  const configDraft = configByDriver[draftKey] ?? EMPTY_CONFIG_DRAFT;
+  const modelServerUrlError =
+    isModelServer &&
+    (typeof configDraft.modelServerUrl !== "string" || configDraft.modelServerUrl.trim() === "")
+      ? gt("Enter the model server URL.")
+      : null;
+  const piSnapshots = (providersByEnvironment.get(environmentId) ?? []).filter(
+    (provider) => provider.driver === PI_DRIVER_KIND && provider.enabled,
+  );
+  // A disabled instance never probes Pi, so only enabled ones say whether it is installed.
+  const piMissing = piSnapshots.find((provider) => !provider.installed);
+  const piInstalled = piSnapshots.some((provider) => provider.installed);
   const isLocalAcp = isAcpRegistry && isManualAcpConfiguration && configDraft.source === "local";
   const localCommandPath =
     typeof configDraft.commandPath === "string" ? configDraft.commandPath.trim() : "";
@@ -247,27 +292,28 @@ export function AddProviderInstanceDialog({
         previewLabel,
         null,
       ] as const)
-    : ([driverOption.label, previewLabel, null] as const);
+    : ([optionLabel, previewLabel, null] as const);
   const setConfigDraft = (config: Record<string, unknown> | undefined) => {
     setConfigByDriver((existing) => {
       const next = { ...existing };
       if (config === undefined || Object.keys(config).length === 0) {
-        delete next[driver];
+        delete next[draftKey];
       } else {
-        next[driver] = config;
+        next[draftKey] = config;
       }
       return next;
     });
   };
   const selectDriver = (value: string) => {
-    setDriver(ProviderDriverKind.make(value));
+    setIsModelServer(value === MODEL_SERVER_OPTION);
+    setDriver(value === MODEL_SERVER_OPTION ? PI_DRIVER_KIND : ProviderDriverKind.make(value));
     setIsManualAcpConfiguration(false);
     setHasAttemptedSubmit(false);
   };
   const setIdentityDraft = (update: Partial<ProviderIdentityDraft>) => {
     setIdentityByDriver((existing) => ({
       ...existing,
-      [driver]: { ...(existing[driver] ?? defaultIdentity), ...update },
+      [draftKey]: { ...(existing[draftKey] ?? defaultIdentity), ...update },
     }));
   };
 
@@ -302,6 +348,7 @@ export function AddProviderInstanceDialog({
   };
 
   const handleAcpPrepared = (agent: AcpRegistrySearchAgent) => {
+    setIsModelServer(false);
     setDriver(ACP_REGISTRY_DRIVER_KIND);
     const nextLabel = agent.name;
     const registryIconUrl = resolveOfficialAcpRegistryIconUrl(agent.icon);
@@ -331,6 +378,7 @@ export function AddProviderInstanceDialog({
   };
 
   const handleManualAcpConfiguration = () => {
+    setIsModelServer(false);
     setDriver(ACP_REGISTRY_DRIVER_KIND);
     setSelectedAcp(null);
     setIsManualAcpConfiguration(true);
@@ -349,6 +397,7 @@ export function AddProviderInstanceDialog({
   };
 
   const handleLocalAcpConfiguration = () => {
+    setIsModelServer(false);
     setDriver(ACP_REGISTRY_DRIVER_KIND);
     setSelectedAcp(null);
     setIsManualAcpConfiguration(true);
@@ -370,12 +419,18 @@ export function AddProviderInstanceDialog({
     if (!readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
     if (isSaving || createdInstanceId) return;
     setHasAttemptedSubmit(true);
-    if (instanceIdError !== null || (isAcpRegistry && acpSelectionError !== null)) return;
+    if (
+      instanceIdError !== null ||
+      modelServerUrlError !== null ||
+      (isAcpRegistry && acpSelectionError !== null)
+    ) {
+      return;
+    }
 
     const config =
       driver === "codex"
-        ? { ...configByDriver[driver], setupMode: "existing" }
-        : (configByDriver[driver] ?? {});
+        ? { ...configByDriver[draftKey], setupMode: "existing" }
+        : (configByDriver[draftKey] ?? {});
     const hasConfig = Object.keys(config).length > 0;
     const normalizedAccentColor = normalizeProviderAccentColor(accentColor);
 
@@ -484,9 +539,10 @@ export function AddProviderInstanceDialog({
                 </div>
                 <ProviderOptionGrid
                   options={FEATURED_DRIVER_OPTIONS}
-                  value={driver}
+                  value={isModelServer ? MODEL_SERVER_OPTION : driver}
                   disabled={isPreparingRegistryAgent}
                   onValueChange={selectDriver}
+                  modelServerLabel={gt("Local model server")}
                   aria-labelledby="add-instance-driver-label"
                 />
                 <MultipleAccountsNote environmentId={environmentId} driver={driver} />
@@ -508,7 +564,7 @@ export function AddProviderInstanceDialog({
                     <div className="space-y-4 pt-4">
                       <ProviderOptionGrid
                         options={MORE_DRIVER_OPTIONS}
-                        value={driver}
+                        value={isModelServer ? MODEL_SERVER_OPTION : driver}
                         disabled={isPreparingRegistryAgent}
                         onValueChange={selectDriver}
                         aria-label={gt("More providers")}
@@ -712,7 +768,36 @@ export function AddProviderInstanceDialog({
                 />
               </SettingsGroup>
 
-              {!isAcpRegistry && driverSettingsFields.length > 0 ? (
+              {isModelServer ? (
+                <div className={cn("grid gap-3", wizardStep !== 2 && "hidden")}>
+                  <p className="text-xs text-muted-foreground">
+                    {gt(
+                      "Runs the server's models with Pi, which must be installed on {environment}.",
+                      { environment: environmentLabel },
+                    )}
+                  </p>
+                  {piMissing !== undefined && !piInstalled && piMissing.message ? (
+                    <p role="status" className="text-xs text-warning-foreground">
+                      {piMissing.message}
+                    </p>
+                  ) : null}
+                  <SettingsGroup variant="plain">
+                    <ProviderSettingsForm
+                      definition={driverOption}
+                      value={configDraft}
+                      idPrefix="add-provider-pi-model-server"
+                      variant="settings"
+                      onChange={setConfigDraft}
+                      fieldKeys={MODEL_SERVER_FIELD_KEYS}
+                    />
+                  </SettingsGroup>
+                  {hasAttemptedSubmit && modelServerUrlError ? (
+                    <p role="alert" className="text-2xs text-destructive">
+                      {modelServerUrlError}
+                    </p>
+                  ) : null}
+                </div>
+              ) : !isAcpRegistry && driverSettingsFields.length > 0 ? (
                 <SettingsGroup variant="plain" className={cn(wizardStep !== 2 && "hidden")}>
                   <ProviderSettingsForm
                     definition={driverOption}

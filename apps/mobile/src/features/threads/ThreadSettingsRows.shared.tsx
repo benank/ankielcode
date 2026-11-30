@@ -1,4 +1,5 @@
-import { useGT } from "gt-react-native";
+import { modelLoadStateLabel } from "@ankielcode/client-runtime/contract-labels";
+import { useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import {
@@ -48,6 +49,7 @@ export function ModelRowContent(
     },
 ) {
   const gt = useGT();
+  const m = useMessages();
   const badge = props.option.providerBadge;
   const instanceName =
     props.showProvider && badge
@@ -58,7 +60,13 @@ export function ModelRowContent(
           showBadge: badge.showBadge,
         })
       : null;
-  const subtitle = [instanceName, props.option.subtitle].filter(Boolean).join(" · ");
+  const subtitle = [
+    instanceName,
+    props.option.subtitle,
+    props.option.loadState ? modelLoadStateLabel(props.option.loadState, m) : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const iconSurfaceColorClassName =
     props.selected && props.selectedClassName ? "border-secondary" : "border-grouped-card";
   return (

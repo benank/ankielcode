@@ -43,6 +43,14 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
   const runPiJson: TextGenerationOperations.Runner = Effect.fn("PiTextGeneration.runPiJson")(
     function* (request) {
       const { operation, cwd, prompt, modelSelection } = request;
+      // Text generation runs Pi without extensions, so this instance's only models are out of reach.
+      if (piSettings.modelServerUrl !== "") {
+        return yield* new TextGenerationError({
+          operation,
+          detail:
+            "This Pi provider runs only its model server's models, which cannot generate text. Choose another text generation model in Settings.",
+        });
+      }
       const thinking = getModelSelectionStringOptionValue(modelSelection, "thinking");
       if (thinking !== undefined && isPiThinkingLevel(thinking)) {
         const output = yield* runPiVersionCommand(piSettings, environment, cwd).pipe(

@@ -1,5 +1,10 @@
-import { type ProviderDriverKind, type ProviderInstanceId } from "@ankielcode/contracts";
-import { T, useGT } from "gt-react";
+import {
+  type ProviderDriverKind,
+  type ProviderInstanceId,
+  type ServerProviderModelLoadState,
+} from "@ankielcode/contracts";
+import { modelLoadStateLabel } from "@ankielcode/client-runtime/contract-labels";
+import { T, useGT, useMessages } from "gt-react";
 import { memo } from "react";
 import { CheckIcon, StarIcon } from "lucide-react";
 import { getDisplayModelName } from "./providerIconUtils";
@@ -11,6 +16,28 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { cn } from "~/lib/utils";
 import { modelPickerModelKey } from "./modelPickerKeys";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
+import { STATUS_TONE_DOT_CLASS } from "../PixelStatus";
+
+// A static dot: a pulsing one would repaint every frame while the picker is open.
+const LOAD_STATE_DOT_CLASS: Record<ServerProviderModelLoadState, string> = {
+  loaded: STATUS_TONE_DOT_CLASS.success,
+  loading: STATUS_TONE_DOT_CLASS.attention,
+  unloaded: "border border-muted-foreground/60",
+};
+
+/** Whether a self-hosted model server holds the model, so a pick that must load it says so. */
+function ModelLoadStateLabel(props: { readonly state: ServerProviderModelLoadState }) {
+  const m = useMessages();
+  return (
+    <span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground/70">
+      <span
+        aria-hidden="true"
+        className={cn("size-1.5 shrink-0 rounded-full", LOAD_STATE_DOT_CLASS[props.state])}
+      />
+      {modelLoadStateLabel(props.state, m)}
+    </span>
+  );
+}
 
 export const ModelListRow = memo(function ModelListRow(props: {
   index: number;
@@ -32,6 +59,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
   showInstanceBadge: boolean;
   showNewBadge?: boolean;
   unavailable?: boolean;
+  loadState?: ServerProviderModelLoadState | undefined;
   jumpLabel?: string | null;
   disabledReason?: string | null;
   onToggleFavorite: (instanceId: ProviderInstanceId, slug: string) => void;
@@ -91,6 +119,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
             {props.subProvider}
           </span>
         ) : null}
+        {props.loadState ? <ModelLoadStateLabel state={props.loadState} /> : null}
         {props.showNewBadge ? (
           <Badge variant="outline" size="sm" aria-label={gt("New model")}>
             {gt("New", { $context: "badge on a newly added model" })}

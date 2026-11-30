@@ -7,6 +7,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
+  type ServerProviderModelLoadState,
   type ServerSettings,
 } from "@ankielcode/contracts";
 import {
@@ -15,6 +16,7 @@ import {
   normalizeCustomModelSlug,
   readCustomModelEntries,
   resolveSelectableModel,
+  unlistedModelName,
 } from "@ankielcode/shared/model";
 import { getComposerProviderState } from "./components/chat/composerProviderState";
 import { type ClientSettings, UnifiedSettings } from "@ankielcode/contracts/settings";
@@ -72,12 +74,14 @@ export interface AppModelOption {
   isDefault?: boolean;
   isLegacy?: boolean;
   isUnavailable?: boolean;
+  loadState?: ServerProviderModelLoadState;
 }
 
 function appendUnavailableDynamicModelSelection(
   options: AppModelOption[],
   rawModels: ReadonlyArray<ServerProvider["models"][number]>,
   provider: ProviderDriverKind,
+  instanceId: ProviderInstanceId,
   selectedModel: string | null | undefined,
   hiddenModels: ReadonlyArray<string>,
 ): AppModelOption[] {
@@ -90,7 +94,10 @@ function appendUnavailableDynamicModelSelection(
   if (hiddenModels.includes(slug)) return options;
   if (options.some((option) => option.slug === slug)) return options;
 
-  return [...options, { slug, name: slug, isCustom: false, isUnavailable: true }];
+  return [
+    ...options,
+    { slug, name: unlistedModelName(slug, instanceId), isCustom: false, isUnavailable: true },
+  ];
 }
 
 function toAppModelOption(
@@ -109,6 +116,7 @@ function toAppModelOption(
   if (model.badge) option.badge = model.badge;
   if (model.isDefault) option.isDefault = true;
   if (model.isLegacy) option.isLegacy = true;
+  if (model.loadState) option.loadState = model.loadState;
   return option;
 }
 
@@ -201,6 +209,7 @@ function getAppModelOptions(
     applyInstanceModelPreferences(options, preferences),
     rawModels,
     provider,
+    defaultInstanceId,
     selectedModel,
     preferences.hiddenModels,
   );
@@ -242,6 +251,7 @@ export function getAppModelOptionsForInstance(
     applyInstanceModelPreferences(options, preferences),
     entry.models,
     entry.driverKind,
+    entry.instanceId,
     selectedModel,
     preferences.hiddenModels,
   );

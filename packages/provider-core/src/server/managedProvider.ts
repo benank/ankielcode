@@ -77,7 +77,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   readonly refreshOnInterval?: boolean | ((snapshot: ServerProvider) => boolean);
   readonly checkProviderOnSettingsChange?: (previous: Settings, next: Settings) => boolean;
 }): Effect.fn.Return<
-  ManagedServerProvider,
+  ManagedServerProvider & Required<Pick<ManagedServerProvider, "updateSnapshot">>,
   ServerSettingsError,
   Scope.Scope | ProviderHost.ProviderHost
 > {
@@ -300,6 +300,20 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     },
   );
 
+  const updateSnapshot: NonNullable<ManagedServerProvider["updateSnapshot"]> = Effect.fn(
+    "ManagedServerProvider.updateSnapshot",
+  )(function* (update) {
+    const snapshotToPublish = yield* Ref.modify(snapshotStateRef, (state) => {
+      const snapshot = update(state.snapshot);
+      return Equal.equals(state.snapshot, snapshot)
+        ? ([null, state] as const)
+        : ([snapshot, { ...state, snapshot }] as const);
+    });
+    if (snapshotToPublish !== null) {
+      yield* PubSub.publish(changesPubSub, snapshotToPublish);
+    }
+  });
+
   const refreshSnapshot = Effect.fn("refreshSnapshot")(function* () {
     const nextSettings = yield* input.getSettings;
     return yield* applySnapshot(nextSettings, { forceRefresh: true });
@@ -473,9 +487,10 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       .resolveMaintenance({ fresh: true })
       .pipe(Effect.andThen(refreshSnapshot), Effect.tapError(Effect.logError), Effect.orDie),
     applyUsageLimits,
+    updateSnapshot,
     refreshUsage: refreshUsage(),
     get streamChanges() {
       return Stream.fromPubSub(changesPubSub);
     },
-  } satisfies ManagedServerProvider;
+  } satisfies ManagedServerProvider & Required<Pick<ManagedServerProvider, "updateSnapshot">>;
 });

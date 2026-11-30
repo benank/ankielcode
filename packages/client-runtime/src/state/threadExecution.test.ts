@@ -1,0 +1,138 @@
+import {
+  MessageId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ProviderSessionId,
+  ProviderTurnId,
+  RunAttemptId,
+  RunId,
+  TurnItemId,
+  type OrchestrationV2ProviderSession,
+  type OrchestrationV2ProviderTurn,
+  type OrchestrationV2TurnItem,
+  type ServerProvider,
+} from "@ankielcode/contracts";
+import { describe, expect, it } from "@effect/vitest";
+
+import { v2Now, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
+import { deriveThreadActivityRun } from "./threadExecution.ts";
+
+const instanceId = ProviderInstanceId.make("pi_local_models");
+const slug = "ankiel-pi_local_models/Qwen/Qwen3-Coder";
+
+function loadingProjection(startupPhase: string | null = "model-load") {
+  const session = {
+    id: ProviderSessionId.make("session-1"),
+    driver: ProviderDriverKind.make("pi"),
+    providerInstanceId: instanceId,
+    status: "running",
+    ...(startupPhase === null ? {} : { startupPhase }),
+  } as unknown as OrchestrationV2ProviderSession;
+  return {
+    ...v2Projection,
+    runs: [
+      {
+        id: RunId.make("run-1"),
+        threadId: v2ThreadId,
+        ordinal: 1,
+        providerInstanceId: instanceId,
+        modelSelection: { instanceId, model: slug },
+        providerThreadId: null,
+        userMessageId: MessageId.make("message-1"),
+        rootNodeId: null,
+        activeAttemptId: null,
+        status: "starting" as const,
+        requestedAt: v2Now,
+        startedAt: v2Now,
+        completedAt: null,
+        checkpointId: null,
+        contextHandoffId: null,
+      },
+    ],
+    providerSessions: [session],
+  };
+}
+
+describe("deriveThreadActivityRun", () => {
+  it.each([
+    {
+      case: "the catalog name",
+      models: [{ slug, name: "Qwen3 Coder", isCustom: false, capabilities: null }],
+      label: "Loading Qwen3 Coder",
+    },
+    { case: "the model id without a catalog", models: [], label: "Loading Qwen/Qwen3-Coder" },
+  ])("names the model a model server is loading by $case", ({ models, label }) => {
+    const providers = [
+      { instanceId, driver: ProviderDriverKind.make("pi"), models },
+    ] satisfies ReadonlyArray<Pick<ServerProvider, "instanceId" | "driver" | "models">>;
+    expect(deriveThreadActivityRun(loadingProjection(), providers)?.providerStartingLabel).toBe(
+      label,
+    );
+  });
+
+  const attemptId = RunAttemptId.make("attempt-1");
+  const providerTurnId = ProviderTurnId.make("provider-turn-1");
+
+  // A turn Pi has opened, with Pi's untrusted-folder notice ahead of any model output.
+  function openedTurnProjection(
+    startupPhase: string | null,
+    itemTypes: ReadonlyArray<OrchestrationV2TurnItem["type"]>,
+  ) {
+    const projection = loadingProjection(startupPhase);
+    return {
+      ...projection,
+      runs: projection.runs.map((run) => ({
+        ...run,
+        status: "running" as const,
+        activeAttemptId: attemptId,
+      })),
+      providerTurns: [
+        {
+          id: providerTurnId,
+          runAttemptId: attemptId,
+          ordinal: 1,
+          status: "running",
+        } as unknown as OrchestrationV2ProviderTurn,
+      ],
+      turnItems: itemTypes.map(
+        (type, index) =>
+          ({
+            id: TurnItemId.make(`item-${index}`),
+            runId: RunId.make("run-1"),
+            providerTurnId,
+            type,
+          }) as unknown as OrchestrationV2TurnItem,
+      ),
+    };
+  }
+  const providers = [
+    {
+      instanceId,
+      driver: ProviderDriverKind.make("pi"),
+      models: [{ slug, name: "Qwen3 Coder", isCustom: false, capabilities: null }],
+    },
+  ] satisfies ReadonlyArray<Pick<ServerProvider, "instanceId" | "driver" | "models">>;
+
+  it("keeps naming the loading model after a notice arrives ahead of its output", () => {
+    expect(
+      deriveThreadActivityRun(openedTurnProjection("model-load", ["system_notice"]), providers)
+        ?.providerStartingLabel,
+    ).toBe("Loading Qwen3 Coder");
+  });
+
+  it("drops the loading label once the model answers and Pi clears the phase", () => {
+    expect(
+      deriveThreadActivityRun(
+        openedTurnProjection(null, ["system_notice", "assistant_message"]),
+        providers,
+      )?.providerStartingLabel,
+    ).toBeUndefined();
+  });
+
+  it("still hides other startup phases once the run has any provider item", () => {
+    expect(
+      deriveThreadActivityRun(openedTurnProjection("mcp", ["system_notice"]), providers)
+        ?.providerStartingLabel,
+    ).toBeUndefined();
+  });
+});

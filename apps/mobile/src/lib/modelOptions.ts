@@ -12,11 +12,13 @@ import type {
   ProjectId,
   RuntimeMode,
   ServerConfig as AnkielServerConfig,
+  ServerProviderModelLoadState,
 } from "@ankielcode/contracts";
 import { isProviderDriverKind, resolveProjectProviderInstanceEnabled } from "@ankielcode/contracts";
 import {
   buildExplicitProviderOptionSelectionsFromDescriptors,
   getProviderOptionDescriptors,
+  unlistedModelName,
 } from "@ankielcode/shared/model";
 import { resolveModelShortName } from "@ankielcode/client-runtime/provider-clients";
 import { resolveProvidersForCwd } from "@ankielcode/client-runtime/providerSkills";
@@ -39,6 +41,8 @@ export type ModelOption = {
   readonly isDefault: boolean;
   readonly isLegacy: boolean;
   readonly isUnavailable?: boolean;
+  /** Whether a self-hosted model server holds the model; absent when it does not say. */
+  readonly loadState?: ServerProviderModelLoadState;
   readonly isHidden?: boolean;
   readonly canHide?: boolean;
   readonly capabilities: ModelCapabilities | null;
@@ -378,6 +382,7 @@ export function buildModelOptions(
         canHide: !model.isCustom,
         isDefault: model.isDefault === true,
         isLegacy: model.isLegacy === true,
+        ...(model.loadState ? { loadState: model.loadState } : {}),
         ...(updateRequired ? { providerUpdateRequired: updateRequired } : {}),
         ...(provider.subProviders?.length ? { providerSubProviders: provider.subProviders } : {}),
         capabilities: model.capabilities,
@@ -433,7 +438,9 @@ export function buildModelOptions(
         : undefined;
       options.set(key, {
         key,
-        label: model?.name ?? fallbackModelSelection.model,
+        label:
+          model?.name ??
+          unlistedModelName(fallbackModelSelection.model, fallbackModelSelection.instanceId),
         ...(shortName ? { shortName } : {}),
         subtitle: model?.subProvider ?? "",
         providerKey: fallbackModelSelection.instanceId,
@@ -442,6 +449,7 @@ export function buildModelOptions(
         providerBadge: providerBadgeFor(fallbackModelSelection.instanceId),
         isDefault: false,
         isLegacy: model?.isLegacy === true,
+        ...(model?.loadState ? { loadState: model.loadState } : {}),
         ...(isModelSelectionUnavailable(config, fallbackModelSelection, projectId) ||
         (provider !== undefined && !isProviderEnabledForProject(config, provider, projectId)) ||
         provider?.updateRequiredModels?.some((gated) => gated.slug === fallbackModelSelection.model)

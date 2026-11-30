@@ -81,6 +81,13 @@ import {
 } from "./mcpInjection.ts";
 import { PI_FILE_CHANGE_TOOLS, PI_ANKIEL_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
 import { PI_STANDARD_SERVICE_TIER } from "./modelCapabilities.ts";
+import {
+  modelLoadStep,
+  PI_MODEL_LOAD_PHASE,
+  PiModelServerModelUnavailableError,
+  type PiModelServer,
+  type PiModelServerRunningStates,
+} from "./modelServer.ts";
 
 export const PI_PROVIDER = ProviderDriverKind.make("pi");
 const PI_DRIVER_KIND = PI_PROVIDER;
@@ -88,6 +95,7 @@ const DEFAULT_PI_SETTINGS = Schema.decodeSync(PiSettings)({});
 
 // Inherit Pi's configured defaultProvider/defaultModel without calling set_model.
 const PI_INHERIT_MODEL_SLUG = "default";
+const PI_MODEL_LOAD_POLL_INTERVAL = "1 second";
 
 const STREAM_FLUSH_MS = 50;
 const PI_REQUEST_TIMEOUT_MS = 15_000;
@@ -201,6 +209,11 @@ export interface PiAdapterV2Options {
   readonly instanceId: ProviderInstanceId;
   readonly settings: PiSettings;
   readonly environment: NodeJS.ProcessEnv;
+  /** Sessions run only this server's models, which Ankiel's extension registers at launch. */
+  readonly modelServer?: PiModelServer | undefined;
+  readonly onModelServerRunning?: (running: PiModelServerRunningStates) => Effect.Effect<void>;
+  /** Wraps each turn's model load watcher, so the instance can follow a load it leaves behind. */
+  readonly watchingModelLoad?: <A, E, R>(watch: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
   readonly continuationRequests?: {
     readonly offer: (
       request: ProviderContinuationRequests.ProviderContinuationRequest,
@@ -378,6 +391,8 @@ interface ActivePiTurn {
   interrupted: boolean;
   nativeAborted: boolean;
   sawAgentActivity: boolean;
+  /** The model streamed its first delta, so a model server has finished loading it. */
+  modelOutputStarted: boolean;
   adoptedWake: boolean;
   promptMayBeCommandOnly: boolean;
   latestCompactionAfterTokens: number | null;
@@ -518,6 +533,24 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       if (!resolvedLaunchArgs.ok) {
         return yield* protocolError(resolvedLaunchArgs.message);
       }
+      // Listed at every open, so a session opened after the server recovers or adds a model sees it.
+      const modelServer = options.modelServer;
+      const modelServerListing =
+        modelServer === undefined
+          ? undefined
+          : yield* modelServer.listModels.pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ProviderAdapter.ProviderAdapterOpenSessionError({
+                    driver: PI_PROVIDER,
+                    providerSessionId: input.providerSessionId,
+                    cause,
+                  }),
+              ),
+            );
+      // A server without llama-swap's `/running` answers once, so later turns skip the request.
+      let modelServerReportsRunning = true;
+      let modelLoadWatch = 0;
       // A workspace handoff restarts Pi in a new cwd, but the session header still names the old one.
       const sessionHeaderNamesCwd = Effect.fnUntraced(function* (sessionFile: string) {
         const header = yield* fileSystem.stream(sessionFile).pipe(
@@ -550,6 +583,14 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             extensionPath,
             sessionPath,
             runtimeMode: input.runtimePolicy.runtimeMode,
+            ...(modelServer === undefined || modelServerListing === undefined
+              ? {}
+              : {
+                  modelServer: {
+                    server: modelServer,
+                    models: modelServerListing.map((model) => model.definition),
+                  },
+                }),
           });
           const scopedLaunch = yield* agentScope.wrap({
             command: options.settings.binaryPath || "pi",
@@ -2366,6 +2407,12 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           case "message_update": {
             if (turn === null) return;
             turn.sawAgentActivity = true;
+            if (!turn.modelOutputStarted) {
+              turn.modelOutputStarted = true;
+              if (sessionEntity.startupPhase === PI_MODEL_LOAD_PHASE) {
+                yield* reportStartupPhase(undefined);
+              }
+            }
             // Pi sends auto_retry_end only after the message ends; streamed output is recovery.
             if (turn.activeProviderRetry !== null) {
               const recoveredAt = yield* DateTime.now;
@@ -3265,7 +3312,74 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           ),
       );
 
+      // Pi's own default and logins are out of scope for an instance that runs a model server.
+      const requireModelServerModel = Effect.fnUntraced(function* (model: string) {
+        if (modelServer === undefined || modelServerListing === undefined) return;
+        const prefix = `${modelServer.providerName}/`;
+        const modelId = model.startsWith(prefix) ? model.slice(prefix.length) : undefined;
+        if (
+          modelId === undefined ||
+          !modelServerListing.some((listed) => listed.definition.id === modelId)
+        ) {
+          return yield* new PiModelServerModelUnavailableError({
+            model: model === PI_INHERIT_MODEL_SLUG ? "Pi default" : (modelId ?? model),
+            host: modelServer.host,
+          });
+        }
+        return modelId;
+      });
+
+      const watchModelLoad = Effect.fnUntraced(
+        function* (turn: ActivePiTurn, modelId: string, watch: number) {
+          if (modelServer === undefined) return;
+          const watching = () =>
+            watch === modelLoadWatch &&
+            !closed &&
+            threadState?.activeTurn === turn &&
+            !turn.modelOutputStarted;
+          while (watching()) {
+            const running = yield* modelServer.readRunning.pipe(Effect.option);
+            if (Option.isSome(running)) {
+              if (running.value === undefined) {
+                modelServerReportsRunning = false;
+                return;
+              }
+              if (options.onModelServerRunning !== undefined) {
+                yield* options.onModelServerRunning(running.value);
+              }
+              if (!watching()) return;
+              const step = modelLoadStep(running.value, modelId);
+              yield* reportStartupPhase(step.phase);
+              if (step.ready) return;
+            }
+            yield* Effect.sleep(PI_MODEL_LOAD_POLL_INTERVAL);
+          }
+          // Output can start between reads, after the server's last "starting"; record that it is ready.
+          if (watch === modelLoadWatch && turn.modelOutputStarted) {
+            const running = yield* modelServer.readRunning.pipe(Effect.option);
+            if (
+              Option.isSome(running) &&
+              running.value !== undefined &&
+              options.onModelServerRunning !== undefined
+            ) {
+              yield* options.onModelServerRunning(running.value);
+            }
+          }
+        },
+        (effect, _turn, _modelId, watch) =>
+          effect.pipe(
+            Effect.ensuring(
+              Effect.suspend(() =>
+                watch === modelLoadWatch && sessionEntity.startupPhase === PI_MODEL_LOAD_PHASE
+                  ? reportStartupPhase(undefined)
+                  : Effect.void,
+              ),
+            ),
+          ),
+      );
+
       const applySelection = Effect.fnUntraced(function* (modelSelection: ModelSelection) {
+        const modelServerModelId = yield* requireModelServerModel(modelSelection.model);
         const thinking = getModelSelectionStringOptionValue(modelSelection, "thinking");
         // pi.setModel and /preset can change the model without an RPC event.
         // Confirm cached selections against Pi before skipping them.
@@ -3357,6 +3471,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           }
           serviceTierMayBeSet = serviceTier !== null;
         }
+        return modelServerModelId;
       });
 
       const resolvePromptPayload = Effect.fnUntraced(function* (
@@ -3479,7 +3594,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             const continuation =
               turnInput.message.createdBy === "agent" &&
               turnInput.message.creationSource === "provider";
-            if (!continuation) yield* applySelection(turnInput.modelSelection);
+            const modelServerModelId = continuation
+              ? undefined
+              : yield* applySelection(turnInput.modelSelection);
             if (turnInput.appThread.title !== appliedSessionName) {
               yield* request({
                 type: "set_session_name",
@@ -3533,6 +3650,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               interrupted: false,
               nativeAborted: false,
               sawAgentActivity: false,
+              modelOutputStarted: false,
               adoptedWake: false,
               promptMayBeCommandOnly:
                 compactCommand !== null || (payload?.message.trimStart().startsWith("/") ?? false),
@@ -3632,6 +3750,11 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               if (pendingAck === null) break;
               // The native event pump needs the permit to consume the actual ACK.
               yield* Deferred.await(pendingAck);
+            }
+            if (modelServerModelId !== undefined && modelServerReportsRunning) {
+              modelLoadWatch += 1;
+              const watch = watchModelLoad(activeTurn, modelServerModelId, modelLoadWatch);
+              yield* (options.watchingModelLoad?.(watch) ?? watch).pipe(Effect.forkIn(scope));
             }
             // Pi acks `prompt` only after slash-command expansion completes,
             // and extension commands may block on user dialogs indefinitely.
@@ -4573,32 +4696,41 @@ export type PiAdapterV2DriverEnv =
   | McpProviderSessions.McpProviderSessions
   | ProviderHost.ProviderHost;
 
+/** The Pi driver passes its instance's model server, which a generic adapter driver cannot. */
+export const createPiAdapterV2 = Effect.fn("PiAdapterV2Driver.create")(
+  function* (
+    input: ProviderAdapterDriverCreateInput<PiSettings>,
+    modelServer:
+      | Pick<PiAdapterV2Options, "modelServer" | "onModelServerRunning" | "watchingModelLoad">
+      | undefined,
+  ) {
+    const hostEnvironment = yield* HostProcess.Environment;
+    const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+    return yield* makePiAdapterV2({
+      instanceId: input.instanceId,
+      settings: { ...input.config, enabled: input.enabled },
+      environment: yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),
+      continuationRequests,
+      ...modelServer,
+    });
+  },
+  (effect, input) =>
+    effect.pipe(
+      Effect.mapError(
+        (cause) =>
+          new ProviderAdapterDriverCreateError({
+            driver: PI_DRIVER_KIND,
+            instanceId: input.instanceId,
+            detail: "Failed to create Pi adapter.",
+            cause,
+          }),
+      ),
+    ),
+);
+
 export const PiAdapterV2Driver: ProviderAdapterDriver<PiSettings, PiAdapterV2DriverEnv> = {
   driverKind: PI_DRIVER_KIND,
   configSchema: PiSettings,
   defaultConfig: (): PiSettings => DEFAULT_PI_SETTINGS,
-  create: Effect.fn("PiAdapterV2Driver.create")(
-    function* (input: ProviderAdapterDriverCreateInput<PiSettings>) {
-      const hostEnvironment = yield* HostProcess.Environment;
-      const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
-      return yield* makePiAdapterV2({
-        instanceId: input.instanceId,
-        settings: { ...input.config, enabled: input.enabled },
-        environment: yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),
-        continuationRequests,
-      });
-    },
-    (effect, input) =>
-      effect.pipe(
-        Effect.mapError(
-          (cause) =>
-            new ProviderAdapterDriverCreateError({
-              driver: PI_DRIVER_KIND,
-              instanceId: input.instanceId,
-              detail: "Failed to create Pi adapter.",
-              cause,
-            }),
-        ),
-      ),
-  ),
+  create: (input) => createPiAdapterV2(input, undefined),
 };

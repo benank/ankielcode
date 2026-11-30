@@ -392,6 +392,15 @@ export function formatCodexModelName(name: string): string {
   return name.replace(/^gpt/i, "GPT").replace(/-([a-z])/g, (_, c) => "-" + c.toUpperCase());
 }
 
+/**
+ * A slug to show when the catalog no longer lists it. A Pi model server's models are
+ * `ankiel-<instance id>/<model id>`, and that prefix means nothing to a user.
+ */
+export function unlistedModelName(slug: string, instanceId: string): string {
+  const prefix = `ankiel-${instanceId}/`;
+  return slug.startsWith(prefix) ? slug.slice(prefix.length) : slug;
+}
+
 export function formatModelSlugName(slug: string): string {
   const separator = slug.lastIndexOf("/") + 1;
   const prefix = slug.slice(0, separator);

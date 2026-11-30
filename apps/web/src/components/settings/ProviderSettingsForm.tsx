@@ -222,6 +222,18 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string> = new Map([
     "Additional CLI arguments passed to pi --mode rpc on session start.",
     msg("Additional CLI arguments passed to pi --mode rpc on session start."),
   ],
+  ["Model server URL", msg("Model server URL")],
+  [
+    "OpenAI-compatible base URL, ending in /v1, of a model server such as vLLM or llama-swap. Pi then offers only that server's models. Resolved on the machine that runs this environment's server.",
+    msg(
+      "OpenAI-compatible base URL, ending in /v1, of a model server such as vLLM or llama-swap. Pi then offers only that server's models. Resolved on the machine that runs this environment's server.",
+    ),
+  ],
+  ["Model server API key", msg("Model server API key")],
+  [
+    "Sent as a bearer token. Stored separately on the host.",
+    msg("Sent as a bearer token. Stored separately on the host."),
+  ],
   [
     "Scoped to one repository, project, or workspace. Create it in that item's Bitbucket settings.",
     msg(
@@ -510,6 +522,8 @@ interface ProviderSettingsFormProps {
   readonly idPrefix: string;
   readonly variant: "card" | "dialog" | "settings";
   readonly onChange: (nextConfig: Record<string, unknown> | undefined) => void;
+  /** Shows only these fields, in schema order. */
+  readonly fieldKeys?: ReadonlyArray<string> | undefined;
 }
 
 function SecretSettingsControl({
@@ -875,9 +889,12 @@ export function ProviderSettingsForm({
   idPrefix,
   variant,
   onChange,
+  fieldKeys,
 }: ProviderSettingsFormProps) {
   const resolve = useMessages();
-  const fields = deriveProviderSettingsFields(definition, value, resolve);
+  const fields = deriveProviderSettingsFields(definition, value, resolve).filter(
+    (field) => fieldKeys === undefined || fieldKeys.includes(field.key),
+  );
   const isLocalAcp =
     definition.driverKind === "acpRegistry" &&
     readProviderConfigString(value, "source") === "local";

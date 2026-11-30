@@ -8,6 +8,10 @@ export const ANKIEL_MCP_BEARER_ENV = "ANKIEL_MCP_BEARER_TOKEN";
 export const ANKIEL_PI_RUNTIME_MODE_ENV = "ANKIEL_PI_RUNTIME_MODE";
 export const ANKIEL_PI_MCP_EXTENSION_PATH_ENV = "ANKIEL_PI_MCP_EXTENSION_PATH";
 export const PI_ANKIEL_SERVICE_TIER_COMMAND = "ankiel-service-tier";
+export const ANKIEL_PI_MODEL_SERVER_URL_ENV = "ANKIEL_PI_MODEL_SERVER_URL";
+export const ANKIEL_PI_MODEL_SERVER_PROVIDER_ENV = "ANKIEL_PI_MODEL_SERVER_PROVIDER";
+export const ANKIEL_PI_MODEL_SERVER_MODELS_ENV = "ANKIEL_PI_MODEL_SERVER_MODELS";
+export const ANKIEL_PI_MODEL_SERVER_KEY_ENV = "ANKIEL_PI_MODEL_SERVER_KEY";
 
 // These tools trigger file-change approvals, bypassed by Auto-accept edits.
 export const PI_FILE_CHANGE_TOOLS = ["edit", "write"] as const;
@@ -25,6 +29,10 @@ const RUNTIME_MODE_ENV = ${JSON.stringify(ANKIEL_PI_RUNTIME_MODE_ENV)};
 const EXTENSION_PATH_ENV = ${JSON.stringify(ANKIEL_PI_MCP_EXTENSION_PATH_ENV)};
 const ORCHESTRATION_INSTRUCTIONS = ${JSON.stringify(ANKIEL_CODE_ORCHESTRATION_INSTRUCTIONS.trim())};
 const SERVICE_TIER_COMMAND = ${JSON.stringify(PI_ANKIEL_SERVICE_TIER_COMMAND)};
+const MODEL_SERVER_URL_ENV = ${JSON.stringify(ANKIEL_PI_MODEL_SERVER_URL_ENV)};
+const MODEL_SERVER_PROVIDER_ENV = ${JSON.stringify(ANKIEL_PI_MODEL_SERVER_PROVIDER_ENV)};
+const MODEL_SERVER_MODELS_ENV = ${JSON.stringify(ANKIEL_PI_MODEL_SERVER_MODELS_ENV)};
+const MODEL_SERVER_KEY_ENV = ${JSON.stringify(ANKIEL_PI_MODEL_SERVER_KEY_ENV)};
 const PROTOCOL = "2025-06-18";
 const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls"]);
 const FILE_CHANGE_TOOLS = new Set(${JSON.stringify(PI_FILE_CHANGE_TOOLS)});
@@ -378,6 +386,28 @@ export default async function ankielMcpExtension(pi: ExtensionAPI) {
       return { block: true, reason: \`\${event.toolName} was declined in Ankiel Code.\` };
     }
   });
+
+  // Ankiel lists the instance's model server and hands its models over by environment. Pi
+  // resolves the "$NAME" key itself, so the key never appears in argv or settings files.
+  const modelServerUrl = env(MODEL_SERVER_URL_ENV);
+  const modelServerProvider = env(MODEL_SERVER_PROVIDER_ENV);
+  const modelServerModels = env(MODEL_SERVER_MODELS_ENV);
+  if (modelServerUrl !== undefined && modelServerProvider !== undefined && modelServerModels !== undefined) {
+    try {
+      if (typeof pi.registerProvider !== "function") throw new Error("this Pi version cannot register providers");
+      pi.registerProvider(modelServerProvider, {
+        baseUrl: modelServerUrl,
+        apiKey: "$" + MODEL_SERVER_KEY_ENV,
+        api: "openai-completions",
+        models: JSON.parse(modelServerModels),
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      pi.on("session_start", async (_event, ctx) => {
+        ctx.ui.notify(\`Ankiel Code could not register the model server's models: \${message}\`, "error");
+      });
+    }
+  }
 
   const endpoint = env(URL_ENV);
   const token = env(TOKEN_ENV);

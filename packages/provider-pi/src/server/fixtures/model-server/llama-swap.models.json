@@ -1,0 +1,67 @@
+{
+  "data": [
+    {
+      "id": "inkling-2-mini",
+      "object": "model",
+      "created": 1796061652,
+      "owned_by": "llama-swap",
+      "name": "Inkling 2 Mini",
+      "description": "Inkling 2 Mini base checkpoint, on vLLM",
+      "architecture": {
+        "input_modalities": ["text", "image"],
+        "modality": "text+image->text",
+        "output_modalities": ["text"]
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true
+      },
+      "supported_parameters": ["tools", "tool_choice"],
+      "context_length": 131072,
+      "context_window": 131072,
+      "meta": {
+        "llamaswap": {
+          "maxOutputTokens": 32768,
+          "reasoning": true,
+          "type": "model"
+        },
+        "n_ctx": 131072
+      },
+      "status": {
+        "value": "unloaded"
+      }
+    },
+    {
+      "id": "inkling-pi",
+      "object": "model",
+      "created": 1796061652,
+      "owned_by": "llama-swap",
+      "name": "Inkling 2 Mini (Pi-tuned)",
+      "description": "Inkling 2 Mini with the harness-hub Pi adapter, on vLLM",
+      "architecture": {
+        "input_modalities": ["text", "image"],
+        "modality": "text+image->text",
+        "output_modalities": ["text"]
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true
+      },
+      "supported_parameters": ["tools", "tool_choice"],
+      "context_length": 131072,
+      "context_window": 131072,
+      "meta": {
+        "llamaswap": {
+          "maxOutputTokens": 32768,
+          "reasoning": true,
+          "type": "model"
+        },
+        "n_ctx": 131072
+      },
+      "status": {
+        "value": "unloaded"
+      }
+    }
+  ],
+  "object": "list"
+}

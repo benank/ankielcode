@@ -74,6 +74,9 @@ export const ServerProviderAuth = Schema.Struct({
 });
 export type ServerProviderAuth = typeof ServerProviderAuth.Type;
 
+export const ServerProviderModelLoadState = Schema.Literals(["loaded", "loading", "unloaded"]);
+export type ServerProviderModelLoadState = typeof ServerProviderModelLoadState.Type;
+
 export const ServerProviderModel = Schema.Struct({
   slug: TrimmedNonEmptyString,
   name: TrimmedNonEmptyString,
@@ -88,6 +91,8 @@ export const ServerProviderModel = Schema.Struct({
   // application text generation. Absent means supported.
   supportsTextGeneration: Schema.optional(Schema.Boolean),
   capabilities: Schema.NullOr(ModelCapabilities),
+  // Whether a self-hosted model server holds this model in memory. Absent when it does not say.
+  loadState: Schema.optional(ServerProviderModelLoadState),
 });
 export type ServerProviderModel = typeof ServerProviderModel.Type;
 

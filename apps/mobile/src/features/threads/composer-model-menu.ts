@@ -2,7 +2,11 @@ import {
   resolveFastModeToggle,
   selectableProviderOptionChoices,
 } from "@ankielcode/client-runtime/model-traits";
-import type { ModelSelection, ProviderOptionDescriptor } from "@ankielcode/contracts";
+import type {
+  ModelSelection,
+  ProviderOptionDescriptor,
+  ServerProviderModelLoadState,
+} from "@ankielcode/contracts";
 import { getProviderOptionCurrentValue } from "@ankielcode/shared/model";
 import type { MenuAction } from "@react-native-menu/menu";
 
@@ -31,6 +35,7 @@ export type ComposerModelMenuLabels = {
   readonly moreModels: string;
   readonly runtime: string;
   readonly threadSettings: string;
+  readonly loadStates: Readonly<Record<ServerProviderModelLoadState, string>>;
 };
 
 export type ComposerModelMenu = {
@@ -144,7 +149,11 @@ export function buildComposerModelMenu(input: {
       (!option.isLegacy || isCurrent(option) || favoriteKeys?.has(option.key) === true),
   );
   const modelAction = (idPrefix: string, option: ModelOption, showProvider: boolean) => {
-    const subtitle = [showProvider ? option.providerLabel : null, option.subtitle]
+    const subtitle = [
+      showProvider ? option.providerLabel : null,
+      option.subtitle,
+      option.loadState ? labels.loadStates[option.loadState] : null,
+    ]
       .filter(Boolean)
       .join(" · ");
     return action(

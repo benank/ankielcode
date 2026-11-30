@@ -1,0 +1,63 @@
+[
+  {
+    "t": 0.1,
+    "running": {
+      "running": [
+        {
+          "model": "inkling-2-mini",
+          "state": "starting",
+          "ttl": 60,
+          "name": "Inkling 2 Mini"
+        }
+      ]
+    },
+    "listing": {
+      "inkling-2-mini": "loaded",
+      "inkling-pi": "unloaded"
+    }
+  },
+  {
+    "t": 123.7,
+    "running": {
+      "running": [
+        {
+          "model": "inkling-2-mini",
+          "state": "ready",
+          "ttl": 60,
+          "name": "Inkling 2 Mini"
+        }
+      ]
+    },
+    "listing": {
+      "inkling-2-mini": "loaded",
+      "inkling-pi": "unloaded"
+    }
+  },
+  {
+    "t": 184.6,
+    "running": {
+      "running": [
+        {
+          "model": "inkling-2-mini",
+          "state": "stopping",
+          "ttl": 60,
+          "name": "Inkling 2 Mini"
+        }
+      ]
+    },
+    "listing": {
+      "inkling-2-mini": "loaded",
+      "inkling-pi": "unloaded"
+    }
+  },
+  {
+    "t": 186.6,
+    "running": {
+      "running": []
+    },
+    "listing": {
+      "inkling-2-mini": "unloaded",
+      "inkling-pi": "unloaded"
+    }
+  }
+]

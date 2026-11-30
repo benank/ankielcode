@@ -4,7 +4,8 @@ import {
 } from "@ankielcode/client-runtime/model-traits";
 import { useAtomMount } from "@effect/atom-react";
 import * as Haptics from "expo-haptics";
-import { useGT } from "gt-react-native";
+import { modelLoadStateLabel } from "@ankielcode/client-runtime/contract-labels";
+import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 
 import {
@@ -37,6 +38,7 @@ function ModelPickerCatalogScan(props: Parameters<typeof providerWorkspaceSnapsh
 /** A native menu for quick changes; "Thread settings" and "More models…" open the full sheet. */
 export function ComposerModelPicker(props: ComposerModelPickerProps) {
   const gt = useGT();
+  const m = useMessages();
   const [open, setOpen] = useState(false);
   const favorites = useModelFavorites(props.environmentId);
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
@@ -73,6 +75,11 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
       moreModels: gt("More models…"),
       runtime: gt("Runtime", { $context: "agent permission mode setting" }),
       threadSettings: gt("Thread settings"),
+      loadStates: {
+        loaded: modelLoadStateLabel("loaded", m),
+        loading: modelLoadStateLabel("loading", m),
+        unloaded: modelLoadStateLabel("unloaded", m),
+      },
     },
   });
 

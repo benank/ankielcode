@@ -28,4 +28,8 @@ export interface ManagedServerProvider {
   readonly streamChanges: Stream.Stream<ServerProvider>;
   /** Merge windows by ID and set any authLabel; an update with no window leaves the snapshot untouched. */
   readonly applyUsageLimits: (update: ProviderUsageLimitsReport) => Effect.Effect<void>;
+  /** Publishes `update`'s result unless it equals the current snapshot, for state a session observes. */
+  readonly updateSnapshot?: (
+    update: (snapshot: ServerProvider) => ServerProvider,
+  ) => Effect.Effect<void>;
 }

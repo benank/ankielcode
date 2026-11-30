@@ -132,16 +132,36 @@ it("preserves actionable Ankiel errors wrapped by turn startup", () => {
     });
     assert.equal(makeProviderFailure({ cause: Cause.fail(cause) }).message, error.message);
   }
-  const unanswered = {
-    _tag: "CodexAppServerUnresponsiveError",
-    message: "Codex app-server did not answer turn/start within 2 minutes.",
-  };
-  assert.equal(
-    makeProviderFailure({
-      cause: Cause.fail({ _tag: "ProviderAdapterEventStreamError", cause: unanswered }),
-    }).message,
-    unanswered.message,
-  );
+  for (const [unanswered, shown] of [
+    [
+      {
+        _tag: "CodexAppServerUnresponsiveError",
+        message: "Codex app-server did not answer turn/start within 2 minutes.",
+      },
+      "Codex app-server did not answer turn/start within 2 minutes.",
+    ],
+    [
+      {
+        _tag: "PiModelServerModelUnavailableError",
+        message: 'The model server at http://spark.local:8080 does not list "retired-model".',
+      },
+      'The model server at http://spark.local:8080/ does not list "retired-model".',
+    ],
+    [
+      {
+        _tag: "PiModelServerUnreachableError",
+        message: "Couldn't reach the model server at http://spark.local:8080.",
+      },
+      "Couldn't reach the model server at http://spark.local:8080/.",
+    ],
+  ] as const) {
+    assert.equal(
+      makeProviderFailure({
+        cause: Cause.fail({ _tag: "ProviderAdapterEventStreamError", cause: unanswered }),
+      }).message,
+      shown,
+    );
+  }
 });
 
 it("names how the provider process exited and the stage it failed in, without its output", () => {

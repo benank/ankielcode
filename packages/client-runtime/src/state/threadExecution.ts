@@ -38,6 +38,7 @@ import {
   getProviderOptionCurrentLabel,
   getProviderOptionStatedValue,
   resolveSelectableModel,
+  unlistedModelName,
   withLegacyUltracodeEffort,
 } from "@ankielcode/shared/model";
 import { unsentManualContinuationSource } from "@ankielcode/shared/orchestrationV2ManualContinuation";
@@ -116,8 +117,10 @@ function latestMatchingRun(
 }
 
 // Phases a provider can report while it prepares a turn; an unknown one keeps the plain label.
-function providerStartingPhase(phase: string | undefined, provider: string) {
+function providerStartingPhase(phase: string | undefined, provider: string, model: string) {
   switch (phase) {
+    case "model-load":
+      return msg("Loading {model}", { model });
     case "plugins":
       return msg("Loading {provider} plugins", { provider });
     case "mcp":
@@ -135,14 +138,28 @@ function providerStartingPhase(phase: string | undefined, provider: string) {
   }
 }
 
-/** The instances a client knows, so a run names its provider before the provider session exists. */
-export type ProviderDrivers = ReadonlyArray<Pick<ServerProvider, "instanceId" | "driver">>;
+/**
+ * The instances a client knows, so a run names its provider before the provider session exists,
+ * and its model while a model server loads it.
+ */
+export type ProviderDrivers = ReadonlyArray<
+  Pick<ServerProvider, "instanceId" | "driver"> & Partial<Pick<ServerProvider, "models">>
+>;
+
+function runModelName(selection: ModelSelection, models: ProviderDrivers[number]["models"]) {
+  return (
+    models?.find((model) => model.slug === selection.model)?.name ??
+    unlistedModelName(selection.model, selection.instanceId)
+  );
+}
 
 /** A provider that has not produced output yet: its logo, and the step it reports. */
 export function presentProviderStarting(input: {
   readonly instanceId: ProviderInstanceId;
   readonly driver: ProviderDriverKind | undefined;
   readonly phase?: string | undefined;
+  /** The run's model name, for phases that name it. */
+  readonly model?: string | undefined;
 }): Pick<
   ThreadRunSummary,
   "providerStartingLabel" | "providerStartingLabelMsg" | "providerStarting"
@@ -151,7 +168,7 @@ export function presentProviderStarting(input: {
   const label =
     name === undefined
       ? msg("Starting", { $context: "a provider is launching" })
-      : providerStartingPhase(input.phase, name);
+      : providerStartingPhase(input.phase, name, input.model ?? name);
   return {
     providerStartingLabel: markedTextEnglish([label]),
     providerStartingLabelMsg: label,
@@ -178,16 +195,19 @@ function providerStarting(
   phase: string | undefined,
   providers: ProviderDrivers | undefined,
 ) {
+  const provider = providers?.find((candidate) => candidate.instanceId === run.providerInstanceId);
   return presentProviderStarting({
     instanceId: run.providerInstanceId,
-    driver:
-      session?.driver ??
-      providers?.find((provider) => provider.instanceId === run.providerInstanceId)?.driver,
+    driver: session?.driver ?? provider?.driver,
     phase,
+    ...(phase === "model-load"
+      ? { model: runModelName(run.modelSelection, provider?.models) }
+      : {}),
   });
 }
 
-// A phase only describes a run that has not answered yet.
+// A phase only describes a run that has not answered yet. A model load can follow notices
+// and retries, so its adapter clears it at the model's first output instead.
 function runHasProviderOutput(projection: ThreadStructure, runId: RunId) {
   return projection.turnItems.some(
     (item) => item.runId === runId && item.providerTurnId !== null && item.type !== "user_message",
@@ -224,7 +244,8 @@ function summarizeThreadRun(
         ? providerStarting(run, session, phase, providers)
         : {}
       : turnStatus === "pending" || turnStatus === "running"
-        ? phase === undefined || runHasProviderOutput(projection, run.id)
+        ? phase === undefined ||
+          (phase !== "model-load" && runHasProviderOutput(projection, run.id))
           ? {}
           : providerStarting(run, session, phase, providers)
         : { turnEnded: true }),

@@ -6,6 +6,7 @@ import {
   type BrowserImportFailureReason,
   type ProjectCloneSnapshot,
   type ProjectCloneStage,
+  type ServerProviderModelLoadState,
   type WorktreeSetupStageId,
   worktreeSetupStageLabel as contractsWorktreeSetupStageLabel,
 } from "@ankielcode/contracts";
@@ -182,4 +183,19 @@ export function sourceControlInstallHintText(
 ): string {
   const known = INSTALL_HINTS.find((entry) => mFallback(entry) === hint);
   return known === undefined ? hint : resolve(known);
+}
+
+const MODEL_LOAD_STATE_LABELS: Record<ServerProviderModelLoadState, string> = {
+  loaded: msg("Loaded", { $context: "a model server holds this model in memory" }),
+  loading: msg("Loading", { $context: "a model server is loading this model into memory" }),
+  unloaded: msg("Not loaded", {
+    $context: "a model server must load this model before its first reply",
+  }),
+};
+
+export function modelLoadStateLabel(
+  state: ServerProviderModelLoadState,
+  resolve: MFunctionType = mFallback,
+): string {
+  return resolve(MODEL_LOAD_STATE_LABELS[state]);
 }

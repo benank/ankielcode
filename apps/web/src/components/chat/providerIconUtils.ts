@@ -1,4 +1,4 @@
-import type { ProviderDriverKind } from "@ankielcode/contracts";
+import type { ProviderDriverKind, ServerProviderModelLoadState } from "@ankielcode/contracts";
 import { resolveModelShortName } from "@ankielcode/client-runtime/provider-clients";
 
 export type ModelEsque = {
@@ -11,6 +11,7 @@ export type ModelEsque = {
   badge?: "new" | undefined;
   isLegacy?: boolean | undefined;
   isUnavailable?: boolean | undefined;
+  loadState?: ServerProviderModelLoadState | undefined;
 };
 
 function escapeRegExp(value: string): string {

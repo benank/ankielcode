@@ -139,6 +139,13 @@ function curatedCauseMessages(cause: unknown): {
         case "ClaudeCodeStartupExitError":
         case "ClaudeConversationNotFoundError":
         case "CursorModelUnavailableError":
+        case "PiModelServerModelUnavailableError":
+        case "PiModelServerInvalidUrlError":
+        case "PiModelServerUnreachableError":
+        case "PiModelServerTimeoutError":
+        case "PiModelServerRejectedKeyError":
+        case "PiModelServerHttpError":
+        case "PiModelServerListingError":
         case "CodexGoalObjectiveTooLongError":
         case "CodexAppServerUnresponsiveError":
         case "CodexAppServerRetiredError":

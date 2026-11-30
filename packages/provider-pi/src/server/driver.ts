@@ -1,5 +1,9 @@
 // User-wide ~/.pi/agent state makes continuation identity use default instance grouping.
-import { ProviderDriverKind, type ServerProvider } from "@ankielcode/contracts";
+import {
+  ProviderDriverKind,
+  settingsSecretLiteral,
+  type ServerProvider,
+} from "@ankielcode/contracts";
 import { PiSettings } from "../settings.ts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -12,7 +16,15 @@ import * as ProviderLatestVersions from "@ankielcode/provider-core/server/Provid
 import * as ProviderHost from "@ankielcode/provider-core/server/ProviderHost";
 import { piUsageReader } from "./usage.ts";
 import { makePiTextGeneration } from "./textGeneration.ts";
-import { PiAdapterV2Driver, type PiAdapterV2DriverEnv } from "./adapter.ts";
+import { createPiAdapterV2, type PiAdapterV2DriverEnv } from "./adapter.ts";
+import { materializePiAnkielMcpExtension } from "./mcpInjection.ts";
+import {
+  makePiModelLoadFollower,
+  makePiModelServer,
+  withRunningCatalogLoadStates,
+  type PiModelLoadFollower,
+  type PiModelServerRunningStates,
+} from "./modelServer.ts";
 import { ProviderDriverError } from "@ankielcode/provider-core/server/errors";
 import {
   buildInitialPiProviderSnapshot,
@@ -122,40 +134,45 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, Path.Path> = {
       ),
     );
 
-    const orchestrationAdapter = yield* PiAdapterV2Driver.create({
-      instanceId,
-      displayName,
-      accentColor,
-      environment,
-      enabled,
-      config,
-    }).pipe(
-      Effect.mapError(
-        (cause) =>
-          new ProviderDriverError({
-            driver: DRIVER_KIND,
-            instanceId,
-            detail: "Failed to build Pi orchestration adapter.",
-            cause,
-          }),
-      ),
-    );
     const textGeneration = yield* makePiTextGeneration(
       effectiveConfig,
       processEnv,
       host.compatibility,
     );
 
-    const checkProvider = fileSystem
-      .makeDirectory(probeCwd, { recursive: true })
-      .pipe(
-        Effect.ignore,
-        Effect.andThen(
-          checkPiProviderStatus(effectiveConfig, processEnv, probeCwd, host.compatibility),
+    const modelServer = yield* makePiModelServer({
+      instanceId,
+      url: effectiveConfig.modelServerUrl,
+      apiKey: settingsSecretLiteral(effectiveConfig.modelServerApiKey),
+    }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
+    // The status probe needs Ankiel's extension only to register the model server's models.
+    const probeModelServer =
+      modelServer === undefined
+        ? Effect.undefined
+        : materializePiAnkielMcpExtension(host.paths.providerStatusCacheDir).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.orElseSucceed(() => undefined),
+            Effect.map((extensionPath) => ({ server: modelServer, extensionPath })),
+          );
+
+    // Made once the snapshot exists; a probe that finishes before then leaves it to the next probe.
+    let loadFollower: PiModelLoadFollower | undefined;
+    const checkProvider = fileSystem.makeDirectory(probeCwd, { recursive: true }).pipe(
+      Effect.ignore,
+      Effect.andThen(probeModelServer),
+      Effect.flatMap((modelServerLaunch) =>
+        checkPiProviderStatus(
+          effectiveConfig,
+          processEnv,
+          probeCwd,
+          host.compatibility,
+          modelServerLaunch,
         ),
-        Effect.map(stampIdentity),
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-      );
+      ),
+      Effect.map(stampIdentity),
+      Effect.tap((probed) => loadFollower?.afterProbe(probed.models) ?? Effect.void),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    );
 
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
     const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<PiSettings>>({
@@ -164,16 +181,24 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, Path.Path> = {
       streamSettings: snapshotSettings.streamSettings,
       haveSettingsChanged: haveProviderSnapshotSettingsChanged,
       initialSnapshot: (settings) =>
-        buildInitialPiProviderSnapshot(settings.provider).pipe(Effect.map(stampIdentity)),
+        buildInitialPiProviderSnapshot(settings.provider, modelServer?.providerName).pipe(
+          Effect.map(stampIdentity),
+        ),
       checkProvider,
-      enrichSnapshot: ({ settings, snapshot: currentSnapshot, publishSnapshot }) =>
+      enrichSnapshot: ({ settings, snapshot: currentSnapshot, getSnapshot, publishSnapshot }) =>
         resolveMaintenance().pipe(
           Effect.flatMap((maintenanceCapabilities) =>
             enrichPiSnapshot({
               snapshot: currentSnapshot,
               maintenanceCapabilities,
               enableProviderUpdateChecks: settings.enableProviderUpdateChecks,
-              publishSnapshot,
+              // Load states can change while enrichment runs; it only adds the version advisory.
+              publishSnapshot: (enriched) =>
+                getSnapshot.pipe(
+                  Effect.flatMap((latest) =>
+                    publishSnapshot({ ...enriched, models: latest.models }),
+                  ),
+                ),
             }),
           ),
           Effect.provideService(HttpClient.HttpClient, httpClient),
@@ -186,6 +211,38 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, Path.Path> = {
             driver: DRIVER_KIND,
             instanceId,
             detail: "Failed to build Pi snapshot.",
+            cause,
+          }),
+      ),
+    );
+
+    const onModelServerRunning = (running: PiModelServerRunningStates) =>
+      modelServer === undefined
+        ? Effect.void
+        : snapshot.updateSnapshot((current) => ({
+            ...current,
+            models: withRunningCatalogLoadStates(current.models, modelServer.providerName, running),
+          }));
+    if (modelServer !== undefined) {
+      loadFollower = yield* makePiModelLoadFollower({
+        server: modelServer,
+        getModels: snapshot.getSnapshot.pipe(Effect.map((current) => current.models)),
+        onRunning: onModelServerRunning,
+      });
+    }
+
+    const orchestrationAdapter = yield* createPiAdapterV2(
+      { instanceId, displayName, accentColor, environment, enabled, config },
+      modelServer === undefined || loadFollower === undefined
+        ? undefined
+        : { modelServer, onModelServerRunning, watchingModelLoad: loadFollower.watching },
+    ).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ProviderDriverError({
+            driver: DRIVER_KIND,
+            instanceId,
+            detail: "Failed to build Pi orchestration adapter.",
             cause,
           }),
       ),
