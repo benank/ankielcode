@@ -561,6 +561,8 @@ export function buildAntigravityAcpSpawnInput(input: {
 }): AcpSessionRuntime.AcpSpawnInput {
   return {
     command: input.installation.executablePath,
+    // Never pass `--agent`: agy bills custom-agent conversations at ~4x quota
+    // (google-antigravity/antigravity-cli#1890). The default agent bills at the standard rate.
     args: [
       "acp",
       "--gemini-dir",
