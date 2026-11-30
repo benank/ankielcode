@@ -274,6 +274,9 @@ function EffortSlider(props: { control: ColumnControl; traits: TraitsSelection; 
   const label =
     choices[index]?.id === value ? choices[index].label : traits.currentLabel(descriptor);
   const disabled = props.locked || last < 1;
+  // A model with one level runs at it, so the bar sits full and grayed out.
+  const fixed = !props.locked && last === 0;
+  const position = fixed ? 1 : last > 0 ? index / last : 0;
 
   return (
     <div className="px-3 pb-2">
@@ -284,14 +287,14 @@ function EffortSlider(props: { control: ColumnControl; traits: TraitsSelection; 
       ) : null}
       {last >= 0 ? (
         <>
-          <div className="relative h-9">
+          <div className={cn("relative h-9", fixed && "opacity-64")}>
             <div
               aria-hidden="true"
               className="pointer-events-none absolute inset-x-0 top-1/2 h-4 -translate-y-1/2 overflow-hidden rounded-full bg-foreground/20"
             >
               <div
                 className="h-full origin-left bg-foreground transition-transform duration-125 ease-out motion-reduce:transition-none"
-                style={{ transform: `scaleX(${last > 0 ? index / last : 0})` }}
+                style={{ transform: `scaleX(${position})` }}
               />
             </div>
             {last > 1 ? (
@@ -310,20 +313,22 @@ function EffortSlider(props: { control: ColumnControl; traits: TraitsSelection; 
                 ))}
               </div>
             ) : null}
-            <div aria-hidden="true" className="pointer-events-none absolute inset-x-3 top-1/2">
-              <div
-                className="transition-transform duration-125 ease-out motion-reduce:transition-none"
-                style={{ transform: `translateX(${last > 0 ? (index / last) * 100 : 0}%)` }}
-              >
-                <div className="absolute size-6 -translate-x-1/2 -translate-y-1/2 rounded-full bg-foreground shadow-sm" />
+            {fixed ? null : (
+              <div aria-hidden="true" className="pointer-events-none absolute inset-x-3 top-1/2">
+                <div
+                  className="transition-transform duration-125 ease-out motion-reduce:transition-none"
+                  style={{ transform: `translateX(${position * 100}%)` }}
+                >
+                  <div className="absolute size-6 -translate-x-1/2 -translate-y-1/2 rounded-full bg-foreground shadow-sm" />
+                </div>
               </div>
-            </div>
+            )}
             <input
               type="range"
               min={0}
               max={Math.max(1, last)}
               step={1}
-              value={index}
+              value={fixed ? 1 : index}
               disabled={disabled}
               aria-label={descriptor.label}
               aria-valuetext={label ?? undefined}

@@ -12,7 +12,7 @@ import {
   getProviderOptionCurrentValue,
 } from "@ankielcode/shared/model";
 
-import { isReasoningSelect } from "./modelTraits.ts";
+import { isReasoningSelect, withFixedReasoningDefault } from "./modelTraits.ts";
 import type { ThreadStructure } from "./state/models.ts";
 import { REASONING_EFFORT_OPTION_IDS } from "./state/threadExecution.ts";
 
@@ -128,7 +128,9 @@ function resolveEffort(
       .find((candidate) => candidate !== undefined);
     return value === undefined ? undefined : { value, label: value };
   }
-  const descriptor = model.capabilities?.optionDescriptors?.find(isReasoningSelect);
+  const descriptor = (
+    model.capabilities ? withFixedReasoningDefault(model.capabilities) : undefined
+  )?.optionDescriptors?.find(isReasoningSelect);
   if (descriptor === undefined) return undefined;
   const value =
     getModelSelectionStringOptionValue(selection, descriptor.id) ??

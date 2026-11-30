@@ -1,4 +1,8 @@
-import type { ModelSelection, ProviderOptionDescriptor } from "@ankielcode/contracts";
+import type {
+  ModelCapabilities,
+  ModelSelection,
+  ProviderOptionDescriptor,
+} from "@ankielcode/contracts";
 import {
   buildProviderOptionSelectionsFromDescriptors,
   getProviderOptionCurrentLabel,
@@ -26,6 +30,46 @@ export function isReasoningSelect(
   descriptor: ProviderOptionDescriptor,
 ): descriptor is Extract<ProviderOptionDescriptor, { type: "select" }> {
   return descriptor.type === "select" && isReasoningControl(descriptor);
+}
+
+/** A reasoning select with exactly one pickable level, which the model always runs at. */
+export function isFixedReasoningSelect(descriptor: ProviderOptionDescriptor): boolean {
+  return isReasoningSelect(descriptor) && selectableProviderOptionChoices(descriptor).length === 1;
+}
+
+/**
+ * Flags a fixed reasoning select's only level as its default when the provider flags none, so the
+ * label, the stored value and a stale saved level all resolve to the level the model runs at.
+ */
+export function withFixedReasoningDefault<Caps extends ModelCapabilities>(caps: Caps): Caps {
+  const descriptors = caps.optionDescriptors;
+  if (!descriptors?.some(needsFixedReasoningDefault)) return caps;
+  return {
+    ...caps,
+    optionDescriptors: descriptors.map((descriptor) =>
+      needsFixedReasoningDefault(descriptor)
+        ? {
+            ...descriptor,
+            options: descriptor.options.map((option) =>
+              selectableProviderOptionChoices(descriptor)[0] === option
+                ? { ...option, isDefault: true }
+                : option,
+            ),
+          }
+        : descriptor,
+    ),
+  };
+}
+
+function needsFixedReasoningDefault(
+  descriptor: ProviderOptionDescriptor,
+): descriptor is Extract<ProviderOptionDescriptor, { type: "select" }> {
+  return (
+    isReasoningSelect(descriptor) &&
+    selectableProviderOptionChoices(descriptor).length === 1 &&
+    descriptor.currentValue === undefined &&
+    !descriptor.options.some((option) => option.isDefault)
+  );
 }
 
 export function replaceDescriptorCurrentValue(

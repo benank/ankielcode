@@ -6,6 +6,7 @@ import type {
   ProviderOptionSelection,
   ServerProviderModel,
 } from "@ankielcode/contracts";
+import { withFixedReasoningDefault } from "@ankielcode/client-runtime/model-traits";
 import {
   buildProviderOptionSelectionsFromDescriptors,
   getProviderOptionDescriptors,
@@ -19,9 +20,10 @@ export function resolveProviderOptionDescriptors(input: {
   if (!input.capabilities) {
     return [];
   }
+  const caps = withFixedReasoningDefault(input.capabilities);
   return getProviderOptionDescriptors({
-    caps: input.capabilities,
-    selections: withImplicitFastModeDefault(input.capabilities, input.selections),
+    caps,
+    selections: withImplicitFastModeDefault(caps, input.selections),
   });
 }
 

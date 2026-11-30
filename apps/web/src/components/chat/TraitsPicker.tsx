@@ -2,6 +2,7 @@ import {
   buildTraitsTriggerDisplay,
   getDescriptorStringValue,
   getTraitSelectChange,
+  isFixedReasoningSelect,
   replaceDescriptorCurrentValue,
   selectableProviderOptionChoices,
   isReasoningSelect,
@@ -451,7 +452,10 @@ const TraitsMenuContent = memo(function TraitsMenuContentImpl(props: TraitsSelec
                   value={option.id}
                   hideIndicator
                   closeOnClick
-                  disabled={ultrathinkInBodyText && descriptor.id === primarySelectDescriptor?.id}
+                  disabled={
+                    isFixedReasoningSelect(descriptor) ||
+                    (ultrathinkInBodyText && descriptor.id === primarySelectDescriptor?.id)
+                  }
                 >
                   <span className="flex w-full min-w-0 flex-col">
                     <span className="flex min-w-0 items-center gap-1">

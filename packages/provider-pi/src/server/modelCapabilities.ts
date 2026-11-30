@@ -51,7 +51,9 @@ function thinkingDescriptor(
 ): ProviderOptionDescriptor | undefined {
   const levels = supportedPiThinkingLevelsFromModel(model);
   if (levels.length === 0) return undefined;
-  const defaultLevel = clampPiThinkingLevel(defaultThinkingLevel, levels);
+  // Pi clamps any level to a model's only one, so that level is always what runs.
+  const defaultLevel =
+    levels.length === 1 ? levels[0] : clampPiThinkingLevel(defaultThinkingLevel, levels);
   return {
     id: "thinking",
     label: "Thinking",

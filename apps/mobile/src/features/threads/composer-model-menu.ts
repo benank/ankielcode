@@ -1,4 +1,5 @@
 import {
+  isFixedReasoningSelect,
   resolveFastModeToggle,
   selectableProviderOptionChoices,
 } from "@ankielcode/client-runtime/model-traits";
@@ -89,6 +90,7 @@ export function buildComposerModelMenu(input: {
       input.selection,
       input.reportedSelection,
     );
+    const fixed = isFixedReasoningSelect(reasoning);
     const choices =
       reasoning.type === "select"
         ? selectableProviderOptionChoices(reasoning).map((choice) => ({
@@ -118,7 +120,7 @@ export function buildComposerModelMenu(input: {
             title: choice.label,
             ...(choice.description ? { subtitle: choice.description } : {}),
             state: !promptControlled && choice.value === current ? "on" : "off",
-            ...(optionsDisabled ? { attributes: { disabled: true } } : {}),
+            ...(optionsDisabled || fixed ? { attributes: { disabled: true } } : {}),
           },
         ),
       );

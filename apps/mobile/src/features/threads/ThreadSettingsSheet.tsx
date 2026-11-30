@@ -1,6 +1,7 @@
 import {
   getPromptControlledTraits,
   getTraitSelectChange,
+  isFixedReasoningSelect,
 } from "@ankielcode/client-runtime/model-traits";
 import { T, useGT, useLocale, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
@@ -855,6 +856,7 @@ function ThreadSettingsReasoningRow(props: { readonly descriptor: ProviderOption
         session.reportedModelSelection,
       );
   const choices = selectableChoices(descriptor);
+  const fixed = isFixedReasoningSelect(descriptor);
 
   return (
     <View className="mx-4 mb-2 mt-1 overflow-hidden rounded-2xl bg-grouped-card">
@@ -865,6 +867,7 @@ function ThreadSettingsReasoningRow(props: { readonly descriptor: ProviderOption
           title: choice.label,
           ...(choice.description ? { subtitle: choice.description } : {}),
           state: choice.id === currentValue ? ("on" as const) : ("off" as const),
+          ...(fixed ? { attributes: { disabled: true } } : {}),
         }))}
         onPressAction={({ nativeEvent }) => {
           void Haptics.selectionAsync();
@@ -1475,7 +1478,7 @@ function ThreadSettingsChoiceContent(props: {
               id: choice.id,
               label: choice.label,
               description: choice.description,
-              disabled: false,
+              disabled: isFixedReasoningSelect(activeDescriptor),
               selected:
                 choice.id ===
                 (session.promptTraits.ultrathinkPromptControlled &&

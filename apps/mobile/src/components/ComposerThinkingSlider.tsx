@@ -15,6 +15,8 @@ import Animated, {
 } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 
+import { cn } from "../lib/cn";
+
 const THUMB_SIZE = 26;
 const DETENT_SPRING = { duration: 300, dampingRatio: 1, reduceMotion: ReduceMotion.System };
 
@@ -31,6 +33,8 @@ export function ComposerThinkingSlider(props: {
   const { index } = props;
   const last = props.choices.length - 1;
   const disabled = props.disabled || last < 1;
+  // A model with one level runs at it, so the bar sits full and grayed out.
+  const fixed = last === 0;
   const width = useSharedValue(0);
   const detent = useSharedValue(index);
   const position = useSharedValue(index);
@@ -89,7 +93,7 @@ export function ComposerThinkingSlider(props: {
     return { transform: [{ translateX: Math.max(0, width.get() - THUMB_SIZE) * progress }] };
   });
   const fillStyle = useAnimatedStyle(() => {
-    const progress = last > 0 ? position.get() / last : 0;
+    const progress = fixed ? 1 : last > 0 ? position.get() / last : 0;
     return { transform: [{ scaleX: progress }] };
   });
 
@@ -107,7 +111,7 @@ export function ComposerThinkingSlider(props: {
           accessibilityValue={{
             min: 0,
             max: last,
-            now: props.index,
+            now: fixed ? last : props.index,
             text: props.valueLabel,
           }}
           accessibilityActions={disabled ? [] : [{ name: "increment" }, { name: "decrement" }]}
@@ -122,7 +126,7 @@ export function ComposerThinkingSlider(props: {
             finish(next);
           }}
           onLayout={onLayout}
-          className="h-12 justify-center"
+          className={cn("h-12 justify-center", fixed && "opacity-50")}
         >
           <View pointerEvents="none" className="h-4 overflow-hidden rounded-full bg-foreground/20">
             <Animated.View className="h-full w-full origin-left bg-foreground" style={fillStyle} />
@@ -142,11 +146,13 @@ export function ComposerThinkingSlider(props: {
               ))}
             </View>
           ) : null}
-          <Animated.View
-            pointerEvents="none"
-            className="absolute left-0 rounded-full bg-foreground shadow-sm"
-            style={[{ width: THUMB_SIZE, height: THUMB_SIZE }, thumbStyle]}
-          />
+          {fixed ? null : (
+            <Animated.View
+              pointerEvents="none"
+              className="absolute left-0 rounded-full bg-foreground shadow-sm"
+              style={[{ width: THUMB_SIZE, height: THUMB_SIZE }, thumbStyle]}
+            />
+          )}
         </View>
       </GestureDetector>
     </View>

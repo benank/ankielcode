@@ -8,6 +8,7 @@ import {
   type ServerProvider,
   type ServerProviderModel,
 } from "@ankielcode/contracts";
+import { withFixedReasoningDefault } from "@ankielcode/client-runtime/model-traits";
 import { createModelCapabilities, resolveSelectableModel } from "@ankielcode/shared/model";
 
 const EMPTY_CAPABILITIES: ModelCapabilities = createModelCapabilities({
@@ -92,7 +93,7 @@ export function getProviderModelCapabilities(
 ): ModelCapabilities {
   const slug = resolveSelectableModel(provider, model, models);
   const selectedModel = models.find((candidate) => candidate.slug === slug);
-  const caps = selectedModel?.capabilities ?? EMPTY_CAPABILITIES;
+  const caps = withFixedReasoningDefault(selectedModel?.capabilities ?? EMPTY_CAPABILITIES);
   if (includePlanAgent) {
     return caps;
   }

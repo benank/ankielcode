@@ -20,6 +20,7 @@ import {
   getProviderOptionDescriptors,
   unlistedModelName,
 } from "@ankielcode/shared/model";
+import { withFixedReasoningDefault } from "@ankielcode/client-runtime/model-traits";
 import { resolveModelShortName } from "@ankielcode/client-runtime/provider-clients";
 import { resolveProvidersForCwd } from "@ankielcode/client-runtime/providerSkills";
 
@@ -131,7 +132,7 @@ function normalizeSelectionOptions(
   }
   const options = buildExplicitProviderOptionSelectionsFromDescriptors(
     getProviderOptionDescriptors({
-      caps: capabilities,
+      caps: withFixedReasoningDefault(capabilities),
       selections: selection.options,
     }),
     selection.options,
