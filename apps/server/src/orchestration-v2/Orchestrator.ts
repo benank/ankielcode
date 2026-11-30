@@ -3295,7 +3295,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         continue;
       }
-      // Stop drops a steer it reached; say so, as the adapter does for steers it still held.
+      // Stop drops a steer it reached; say so, as ingestion does for one a provider reports unconfirmed.
       if (yield* projectionStore.hasRunInterruptRequest(threadId, run.id)) {
         const now = yield* DateTime.now;
         yield* writeSystemEvents([
