@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { formatResetPhrase, type ResetDateFormat } from "./usageLimitsCopy.ts";
+import { formatResetPhrase, resetDateFormat, type ResetDateFormat } from "./usageLimitsCopy.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -36,5 +36,17 @@ describe("formatResetPhrase", () => {
     const record = (date: Date) => (seen.push(date.getTime()), "x");
     formatResetPhrase(2 * HOUR, 1_000, undefined, { ...format, time: record });
     expect(seen).toEqual([1_000 + 2 * HOUR]);
+  });
+});
+
+describe("resetDateFormat", () => {
+  const onTheHour = new Date(2026, 11, 2, 18);
+
+  it("drops the minutes on the hour for 12-hour clocks", () => {
+    expect(resetDateFormat("en-US", true).time(onTheHour)).toBe("6 PM");
+  });
+
+  it("keeps the minutes for 24-hour clocks", () => {
+    expect(resetDateFormat("en-US", false).time(onTheHour)).toBe("18:00");
   });
 });

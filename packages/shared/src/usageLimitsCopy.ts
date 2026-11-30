@@ -180,10 +180,12 @@ export function resetDateFormat(locale?: string, hour12?: boolean): ResetDateFor
     minute: "2-digit",
     ...clock,
   });
+  // "6 PM" reads fine, a bare "18" does not, so only 12-hour clocks drop ":00".
+  const twelveHour = hour.resolvedOptions().hourCycle?.startsWith("h1") === true;
   const weekday = new Intl.DateTimeFormat(locale, { weekday: "short" });
   const monthDay = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" });
   return {
-    time: (date) => (date.getMinutes() === 0 ? hour : hourMinute).format(date),
+    time: (date) => (twelveHour && date.getMinutes() === 0 ? hour : hourMinute).format(date),
     weekday: (date) => weekday.format(date),
     monthDay: (date) => monthDay.format(date),
   };

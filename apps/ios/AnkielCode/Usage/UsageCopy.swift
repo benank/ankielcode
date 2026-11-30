@@ -25,7 +25,9 @@ enum UsageCopy {
   static func resetPhrase(_ seconds: TimeInterval, now: Date) -> String {
     if seconds < 3600 { return String(localized: "resets in \(duration(seconds))") }
     let date = now.addingTimeInterval(seconds)
-    let time = Calendar.current.component(.minute, from: date) == 0
+    // "6 PM" reads fine, a bare "18" does not, so only 12-hour clocks drop ":00".
+    let twelveHour = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current)?.contains("a") == true
+    let time = twelveHour && Calendar.current.component(.minute, from: date) == 0
       ? date.formatted(.dateTime.hour())
       : date.formatted(date: .omitted, time: .shortened)
     if seconds < 12 * 3600 {
