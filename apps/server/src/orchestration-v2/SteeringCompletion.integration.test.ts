@@ -1253,6 +1253,147 @@ it.effect.each([false, true])(
     }),
 );
 
+it.effect.each(["send now", "stop"] as const)(
+  "%s ends a turn that holds a steer and cannot restart",
+  (action) =>
+    Effect.gen(function* () {
+      let dropHeldSteer: Effect.Effect<void> = Effect.void;
+      let holdSteer: (
+        turn: ProviderAdapter.ProviderAdapterV2SteerInput,
+      ) => Effect.Effect<void> = () => Effect.void;
+      const { events, started, steered, interrupted, layer, startFirstTurn } =
+        yield* nextTurnSelectionHarness(
+          `held-steer-${action.replace(" ", "-")}`,
+          false,
+          true,
+          Effect.suspend(() => dropHeldSteer),
+          true,
+          undefined,
+          (turn) => holdSteer(turn),
+        );
+      // Like Claude, the provider holds the steer until its running tool call ends.
+      holdSteer = (turn) =>
+        Queue.offer(events, {
+          type: "steer.updated",
+          driver,
+          threadId: turn.threadId,
+          runId: turn.runId,
+          messageId: turn.message.messageId,
+          status: "pending",
+        }).pipe(Effect.asVoid);
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const threadId = yield* startFirstTurn;
+        const first = started[0]!;
+        const messageId = MessageId.make("message:steer");
+        const held = yield* orchestrator.streamDomainEvents.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "turn-item.updated" &&
+              event.payload.type === "user_message" &&
+              event.payload.messageId === messageId &&
+              event.payload.status === "pending",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("steer"),
+          threadId,
+          messageId,
+          text: "steer",
+          attachments: [],
+          modelSelection: runSelection,
+          dispatchMode: { type: "steer_active", targetRunId: first.runId },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* worker.drain();
+        assert.deepEqual(steered, ["steer"]);
+        yield* Fiber.join(held);
+        const statuses: string[] = [];
+        yield* orchestrator.streamDomainEvents.pipe(
+          Stream.runForEach((event) =>
+            Effect.sync(() => {
+              if (
+                event.type === "turn-item.updated" &&
+                event.payload.type === "user_message" &&
+                event.payload.messageId === messageId
+              ) {
+                statuses.push(event.payload.status);
+              }
+            }),
+          ),
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        // Stop drops the steer the provider still held, and it reports that late.
+        dropHeldSteer = Queue.offer(events, {
+          type: "steer.updated",
+          driver,
+          threadId,
+          runId: first.runId,
+          messageId,
+          status: "cancelled",
+          unconfirmed: true,
+        }).pipe(Effect.asVoid);
+
+        yield* orchestrator.dispatch(
+          action === "send now"
+            ? {
+                type: "steered-message.send-now",
+                commandId: CommandId.make("send-now"),
+                threadId,
+                targetRunId: first.runId,
+                messageId,
+              }
+            : {
+                type: "run.interrupt",
+                commandId: CommandId.make("stop"),
+                threadId,
+                runId: first.runId,
+              },
+        );
+        yield* worker.drain();
+
+        assert.lengthOf(interrupted, 1);
+        const projection = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(projection.runs.find((run) => run.id === first.runId)?.status, "interrupted");
+        const item = projection.turnItems.find(
+          (candidate) => candidate.type === "user_message" && candidate.messageId === messageId,
+        );
+        const notices = projection.turnItems.filter(
+          (candidate) =>
+            candidate.type === "system_notice" &&
+            candidate.title === "Steer delivery not confirmed",
+        );
+        if (action === "stop") {
+          assert.deepEqual(
+            started.map((turn) => turn.message.text),
+            ["first"],
+          );
+          assert.equal(item?.status, "cancelled");
+          assert.lengthOf(notices, 1);
+          assert.equal(notices[0]?.runId, first.runId);
+          return;
+        }
+        assert.deepEqual(
+          started.map((turn) => turn.message.text),
+          ["first", "steer"],
+        );
+        const sent = projection.runs.find((run) => run.userMessageId === messageId);
+        assert.equal(sent?.status, "running");
+        assert.equal(started[1]?.runId, sent?.id);
+        assert.equal(item?.runId, sent?.id);
+        assert.equal(item?.inputIntent, "queued_turn");
+        assert.notInclude(statuses, "cancelled");
+        assert.lengthOf(notices, 0);
+      }).pipe(Effect.provide(layer));
+    }),
+);
+
 it.effect(
   "ends the run as interrupted when the provider finishes before an accepted Stop reaches it",
   () =>

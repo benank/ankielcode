@@ -36,6 +36,7 @@ import * as ProviderAdapter from "@ankielcode/provider-core/server/ProviderAdapt
 import { makeProviderFailureTurnItem } from "@ankielcode/provider-core/server/failure";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { stripUnservedToolOutputImageBytes } from "./toolOutputImageBytes.ts";
+import { makeUnreadSteerNoticeTurnItem } from "./unreadSteerNotice.ts";
 import { boundFileChangeForStorage } from "./WireProjection.ts";
 
 export class ProviderEventNormalizeError extends Schema.TaggedError<ProviderEventNormalizeError>()(
@@ -648,24 +649,44 @@ export const layer: Layer.Layer<
                 threadId: input.event.threadId,
                 itemId: idAllocator.derive.userTurnItem({ messageId: input.event.messageId }),
               });
+              // Send now can move a steer to its own queued run; the old turn no longer owns it.
               if (
                 item?.type !== "user_message" ||
+                item.runId !== input.event.runId ||
                 item.status === input.event.status ||
                 (item.status !== "pending" && item.status !== "completed")
               ) {
                 return [];
               }
               const occurredAt = yield* DateTime.now;
+              const updated = yield* makeDomainEvent(input, {
+                type: "turn-item.updated",
+                threadId: item.threadId,
+                payload: {
+                  ...item,
+                  status: input.event.status,
+                  completedAt: input.event.status === "pending" ? null : occurredAt,
+                  updatedAt: occurredAt,
+                },
+                runId: item.runId,
+                nodeId: item.nodeId,
+                occurredAt,
+              });
+              if (input.event.status !== "cancelled" || input.event.unconfirmed !== true) {
+                return [updated];
+              }
               return [
+                updated,
                 yield* makeDomainEvent(input, {
                   type: "turn-item.updated",
                   threadId: item.threadId,
-                  payload: {
-                    ...item,
-                    status: input.event.status,
-                    completedAt: input.event.status === "pending" ? null : occurredAt,
-                    updatedAt: occurredAt,
-                  },
+                  payload: makeUnreadSteerNoticeTurnItem({
+                    idAllocator,
+                    runId: input.event.runId,
+                    item,
+                    text: item.text,
+                    at: occurredAt,
+                  }),
                   runId: item.runId,
                   nodeId: item.nodeId,
                   occurredAt,

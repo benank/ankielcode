@@ -170,6 +170,7 @@ import * as ProviderContinuationRequests from "@ankielcode/provider-core/server/
 import { makeProviderFailure } from "@ankielcode/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
+import { makeUnreadSteerNoticeTurnItem } from "./unreadSteerNotice.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
 import { isAutomaticCompletionRun, queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
@@ -3314,27 +3315,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
             providerInstanceId: run.providerInstanceId,
             occurredAt: now,
-            payload: {
-              id: idAllocator.derive.runSignalTurnItem({
-                runId: run.id,
-                signal: `unread-steer:${message.id}`,
-              }),
-              threadId,
+            payload: makeUnreadSteerNoticeTurnItem({
+              idAllocator,
               runId: run.id,
-              nodeId: item.nodeId,
-              providerThreadId: item.providerThreadId ?? null,
-              providerTurnId: item.providerTurnId ?? null,
-              nativeItemRef: null,
-              parentItemId: null,
-              ordinal: item.ordinal,
-              type: "system_notice" as const,
-              status: "completed" as const,
-              title: "Steer delivery not confirmed",
-              message: `The agent did not confirm reading your steer before Stop. It may not have been delivered. Resend it if needed: "${message.text}"`,
-              startedAt: now,
-              completedAt: now,
-              updatedAt: now,
-            },
+              item,
+              text: message.text,
+              at: now,
+            }),
           },
         ]);
         continue;
@@ -6326,10 +6313,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return thread;
   });
 
+  type QueuedRunStop = {
+    readonly runId: RunId;
+    readonly reason: string;
+    readonly skipsHeldQueue?: true;
+  };
+
   const dispatchMessage = Effect.fn("Orchestrator.dispatchMessage")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+    options?: { readonly queuedRunStop?: QueuedRunStop },
   ) {
     // A compacted thread reads every run, but attempts, nodes, messages, provider turns and prompts
     // only for its recent runs and the runs this command names. An idle compaction reads in full:
@@ -6775,9 +6769,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       dispatchMode = { type: "queue_after_active" };
     }
-    let queuedRunStop:
-      | { readonly runId: RunId; readonly reason: string; readonly skipsHeldQueue?: true }
-      | undefined;
+    let queuedRunStop = options?.queuedRunStop;
     if (goalCommand !== null) {
       // A goal command never joins a running turn. One that starts or ends goal
       // work stops the run and goes first in the queue; the rest wait. A send
@@ -10782,6 +10774,60 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           commandType: command.type,
           cause: `Message ${command.messageId} was not found.`,
         });
+      }
+      // A provider that can stop a turn but not restart it with new input sends the
+      // steer as the next turn: first in the queue, with the running turn stopped.
+      const turns = providerTurnCapabilities(projection, targetRun);
+      const targetMessage = projection.messages.find(
+        (candidate) => candidate.id === targetRun.userMessageId,
+      );
+      if (
+        targetRun.status === "running" &&
+        turns !== undefined &&
+        turns.supportsInterrupt &&
+        turns.supportsQueuedMessages &&
+        !turns.supportsSteeringByInterruptRestart &&
+        (targetMessage === undefined || !isNativeMaintenanceCommand(targetMessage)) &&
+        !(yield* stopReachedRun(command, command.threadId, targetRun.id))
+      ) {
+        yield* dispatchMessage(
+          {
+            type: "message.dispatch",
+            commandId: command.commandId,
+            threadId: command.threadId,
+            messageId: message.id,
+            steerFollowUpOfRunId: targetRun.id,
+            ...(message.followsThreadSelection === true
+              ? {}
+              : { modelSelection: targetRun.modelSelection }),
+            text: message.text,
+            ...(message.context ? { context: message.context } : {}),
+            attachments: message.attachments,
+            ...(message.delegatedCompletion === undefined
+              ? {}
+              : { delegatedCompletion: message.delegatedCompletion }),
+            ...(message.notification === undefined ? {} : { notification: message.notification }),
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: message.createdBy,
+            creationSource: message.creationSource,
+            ...(message.scheduledTaskId === undefined
+              ? {}
+              : { scheduledTaskId: message.scheduledTaskId }),
+            ...(message.senderThreadId === undefined
+              ? {}
+              : { senderThreadId: message.senderThreadId }),
+          },
+          events,
+          effects,
+          {
+            queuedRunStop: {
+              runId: targetRun.id,
+              reason: "Stopped to send a new message",
+              skipsHeldQueue: true,
+            },
+          },
+        );
+        return;
       }
       yield* dispatchSteerIntoRun({
         command,
