@@ -29,26 +29,21 @@ function frame(
   return grid;
 }
 
-const PERIMETER = [
-  [0, 0],
-  [0, 1],
+const OUTER_RING = [
   [0, 2],
   [0, 3],
-  [0, 4],
   [1, 4],
   [2, 4],
   [3, 4],
-  [4, 4],
   [4, 3],
   [4, 2],
   [4, 1],
-  [4, 0],
   [3, 0],
   [2, 0],
   [1, 0],
+  [0, 1],
 ] as const;
 const INNER_RING = [
-  [1, 1],
   [1, 2],
   [1, 3],
   [2, 3],
@@ -56,20 +51,22 @@ const INNER_RING = [
   [3, 2],
   [3, 1],
   [2, 1],
+  [1, 1],
 ] as const;
 
-// A comet laps the border while a dim spark turns the other way inside it.
-const WORKING = Array.from({ length: 16 }, (_, i) => {
-  const at = (offset: number) => PERIMETER[(i - offset + 16) % 16]!;
-  const inner = INNER_RING[(16 - i) % 8]!;
-  return frame([
-    [...at(0), 3],
-    [...at(1), 2],
-    [...at(2), 1],
-    [...at(3), 1],
-    [...inner, 1],
-    [2, 2, i % 4 < 2 ? 2 : 1],
-  ]);
+const RIM = OUTER_RING.map(([row, col]) => [row, col, 1] as const);
+
+// Both rings start at twelve o'clock and share one revolution despite their different lengths.
+const WORKING = Array.from({ length: 24 }, (_, tick) => {
+  const phase = tick / 24;
+  const arc = (ring: ReadonlyArray<readonly [number, number]>, levels: readonly PixelLevel[]) => {
+    const head = Math.round(phase * ring.length);
+    return levels.map((level, trail) => {
+      const [row, col] = ring[(head - trail + ring.length) % ring.length]!;
+      return [row, col, level] as const;
+    });
+  };
+  return frame([...RIM, ...arc(OUTER_RING, [3, 3, 2]), ...arc(INNER_RING, [3, 2, 1])]);
 });
 
 // A wave rolls across, a column of light behind its crest.
@@ -82,15 +79,17 @@ const THINKING = Array.from({ length: 10 }, (_, i) =>
   ),
 );
 
-// Three dots hop in turn, then rest together.
-const WAITING = Array.from({ length: 12 }, (_, i) => {
-  const hopping = i < 9 ? Math.floor(i / 3) : -1;
-  return frame(
-    [0, 2, 4].map((col, dot) =>
-      dot === hopping ? ([1, col, 3] as const) : ([2, col, hopping === -1 ? 2 : 1] as const),
-    ),
-  );
-});
+const HOP_HEIGHTS = [1, 2, 1, 0] as const;
+
+// The still frames straddle the loop boundary so frame zero also doubles as the reduced-motion pose.
+const WAITING = Array.from({ length: 20 }, (_, tick) =>
+  frame(
+    [0, 2, 4].map((col, dot) => {
+      const height = HOP_HEIGHTS[tick - 4 - dot * HOP_HEIGHTS.length] ?? 0;
+      return [3 - height, col, height > 0 ? 3 : 2] as const;
+    }),
+  ),
+);
 
 const BANG = [
   [0, 2],
