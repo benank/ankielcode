@@ -1,6 +1,9 @@
 import type {
   BackgroundScope,
   ChatAttachment,
+  ProjectId,
+  ProviderInstanceId,
+  ProviderProjectTrust,
   ServerSettings,
   ServerSettingsError,
 } from "@ankielcode/contracts";
@@ -61,5 +64,16 @@ export class ProviderHost extends Context.Service<
     ) => Effect.Effect<ProviderCredentials>;
     /** A driver declares its minimum version in the policy and asks here, not in a constant. */
     readonly compatibility: ProviderCompatibilityLookup;
+    /** Absent where the host keeps no projects; drivers then treat every folder as project-less. */
+    readonly projects?: {
+      /** The project whose folder or worktree `cwd` is, or null. */
+      readonly idForCwd: (cwd: string) => Effect.Effect<ProjectId | null>;
+      /** Stores a person's trust answer in the project's override for `instanceId`. */
+      readonly setProviderProjectTrust: (
+        projectId: ProjectId,
+        instanceId: ProviderInstanceId,
+        trust: ProviderProjectTrust,
+      ) => Effect.Effect<void, ServerSettingsError>;
+    };
   }
 >()("@ankielcode/provider-core/server/ProviderHost") {}

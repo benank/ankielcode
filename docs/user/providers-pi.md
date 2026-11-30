@@ -53,7 +53,30 @@ reporting while a response streams and after it settles.
 Pi skills appear in the composer's `$` menu. This includes user skills and project skills that Pi
 loads for the current workspace; selecting one uses Pi's native skill expansion.
 
-Pi loads its normal user extensions, and project extensions once the folder is trusted in Pi.
+Pi loads its normal user extensions, and project extensions once the project is trusted.
+
+## Project Trust
+
+Some projects bring their own Pi configuration: `.pi/settings.json`, `.pi/mcp.json`, extensions,
+skills, prompts, themes, a `SYSTEM.md`, or `.agents/skills`. Pi loads these only from a project
+you trust, because project extensions run code on your machine.
+
+The first time you send a message in such a project, the thread asks whether to trust it before
+your message reaches Pi. Choose **Trust folder** to load the project's Pi resources, or
+**Don't trust** to run without them. Your message runs either way, and Ankiel Code remembers the
+answer for every thread and worktree in that project. Stopping the turn while the question is open
+decides nothing. Sending another message instead runs both messages without the project's Pi
+resources this time and remembers nothing, so the next message asks again.
+
+Work that no one typed, such as delegated tasks and scheduled tasks, never asks. It uses the
+remembered answer, or runs without the project's Pi resources and shows a notice until someone
+answers in a thread. A folder Pi already trusts, for example one you trusted with `/trust` in a
+terminal, is not asked about.
+
+To change your answer, open **Settings → Providers**, choose the project at the top, select the Pi
+provider, and use **Forget** under **This project**. The next message asks again. Adding
+`--approve` or `--no-approve` to Pi's launch arguments decides for every project and turns the
+question off.
 Blocking `select`, `confirm`, `input`, and `editor` dialogs work in Ankiel Code. Notifications appear in
 the work log. Extensions can publish status text near the composer. Terminal titles and generic
 widgets do not have an Ankiel Code equivalent.
@@ -86,12 +109,14 @@ threads.
 - If no models appear, open Pi directly and confirm its authentication and model configuration.
 - If discovery cannot complete, Ankiel Code keeps Pi available with the `Pi default` model. Start a
   thread to let the interactive Pi session handle any startup prompt.
-- If Pi skips project settings, extensions, skills, prompts, MCP servers, or system prompt files
-  because the folder is not trusted, the thread shows a notice on the first turn of the Pi session.
-  Run the configured Pi binary in that folder on the server machine, using the same provider
-  environment, including `PI_CODING_AGENT_DIR` if set. Trust the folder or its parent with `/trust`,
-  then start a new thread using that same worktree. Launch arguments with `--no-approve` keep
-  project files off without the notice.
+- If Pi skips a project's settings, extensions, skills, prompts, or MCP servers, the project has not
+  been trusted. Send a message in one of its threads and choose **Trust folder**, or forget an
+  earlier **Don't trust** answer in Settings first (see [Project Trust](#project-trust)). A folder
+  that is not added to Ankiel Code as a project shows a notice instead; add it as a project, or set
+  `--approve` in Pi's launch arguments.
+- If Pi fails to start right after you trust a project, a project extension or MCP server may be
+  asking for something Pi cannot show here. Run Pi in that folder in a terminal to see it, or
+  forget the answer in Settings.
 - To see context usage on desktop, turn on **Context window** in **Settings → Appearance →
   Thread details**. It appears once Pi reports usage for the thread. Some model providers only
   report usage when a response completes, so it can wait for the first reply.

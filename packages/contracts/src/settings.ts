@@ -1176,8 +1176,13 @@ export const PROJECT_SCOPED_SERVER_SETTING_KEYS = [
 ] as const;
 export type ProjectScopedServerSettingKey = (typeof PROJECT_SCOPED_SERVER_SETTING_KEYS)[number];
 
+/** A person's answer to whether a provider may load a project's own configuration and code. */
+export const ProviderProjectTrust = Schema.Literals(["trusted", "untrusted"]);
+export type ProviderProjectTrust = typeof ProviderProjectTrust.Type;
+
 export const ProjectProviderInstanceOverride = Schema.Struct({
   enabled: Schema.optionalKey(Schema.Boolean),
+  projectTrust: Schema.optionalKey(ProviderProjectTrust),
 });
 export type ProjectProviderInstanceOverride = typeof ProjectProviderInstanceOverride.Type;
 
@@ -1893,13 +1898,20 @@ export const ClientServerSettingsPatch = ServerSettingsPatch.mapFields(
   Struct.omit(["defaultTheme", "defaultThemeSetAt", "defaultAppearance", "defaultAppearanceSetAt"]),
 );
 
-/** The host runs saved project scripts, some without anyone asking: on worktree creation and on settle. */
+/**
+ * The host runs saved project scripts, some without anyone asking: on worktree creation and on
+ * settle. Trusting a project for a provider likewise lets the project's own extensions run.
+ */
 function carriesProjectScripts(patch: ServerSettingsPatch): boolean {
   return (
     patch.defaultProjectScripts !== undefined ||
     Object.values(patch.projectScriptOverrides ?? {}).some((scripts) => scripts !== null) ||
     Object.values(patch.projectSettingsOverrides ?? {}).some(
-      (overrides) => overrides?.defaultProjectScripts !== undefined,
+      (overrides) =>
+        overrides?.defaultProjectScripts !== undefined ||
+        Object.values(overrides?.providerInstances ?? {}).some(
+          (instance) => instance.projectTrust === "trusted",
+        ),
     )
   );
 }

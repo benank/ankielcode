@@ -2,6 +2,7 @@ import { resolveProviderProbeTimeoutMs } from "@ankielcode/provider-core/server/
 import {
   ProviderDriverKind,
   type CustomModelSetting,
+  type ProviderProjectTrust,
   type ServerProvider,
   type ServerProviderModel,
 } from "@ankielcode/contracts";
@@ -27,6 +28,11 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { buildPiRpcLaunch, resolvePiLaunchArgs } from "./mcpInjection.ts";
+import {
+  hasExplicitPiProjectTrust,
+  piProjectTrustFlag,
+  withPiProjectTrustFlag,
+} from "./projectTrust.ts";
 import {
   makePiRpcConnection,
   PiRpcError,
@@ -233,8 +239,6 @@ const PI_LOGGED_RPC_OPERATIONS = new Set([
   "get_commands",
 ]);
 
-const PI_PROJECT_TRUST_ARGUMENTS = new Set(["--approve", "-a", "--no-approve", "-na"]);
-
 const readPiInventory = Effect.fn("PiProviderStatus.readPiInventory")(function* (
   piSettings: PiSettings,
   environment: NodeJS.ProcessEnv,
@@ -324,7 +328,7 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
       (error) =>
         error._tag === "PiRpcError" &&
         (error.operation === "read" || error.operation === "exit") &&
-        !launchArgs.some((arg) => PI_PROJECT_TRUST_ARGUMENTS.has(arg)),
+        !hasExplicitPiProjectTrust(launchArgs),
       () =>
         readPiInventory(
           piSettings,
@@ -371,8 +375,14 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
   } satisfies PiDiscovery;
 }, Effect.scoped);
 
+/** `trust` is the project's stored answer, so skills listed here match what its threads load. */
 export const discoverPiCommandsForCwd = Effect.fn("discoverPiCommandsForCwd")(
-  function* (piSettings: PiSettings, environment: NodeJS.ProcessEnv, cwd: string) {
+  function* (
+    piSettings: PiSettings,
+    environment: NodeJS.ProcessEnv,
+    cwd: string,
+    trust?: ProviderProjectTrust,
+  ) {
     const launchArgs = resolvePiLaunchArgs(piSettings.launchArgs);
     if (!launchArgs.ok) {
       return yield* new PiRpcError({ operation: "launch", detail: launchArgs.message });
@@ -380,7 +390,7 @@ export const discoverPiCommandsForCwd = Effect.fn("discoverPiCommandsForCwd")(
     const connection = yield* makePiDiscoveryConnection(
       piSettings,
       providerProbeEnvironment(environment),
-      launchArgs.args,
+      withPiProjectTrustFlag(launchArgs.args, piProjectTrustFlag(trust)),
       cwd,
     );
     // A failed read must not replace a previously usable workspace catalog with an empty one.

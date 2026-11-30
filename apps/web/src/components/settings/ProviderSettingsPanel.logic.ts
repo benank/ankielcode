@@ -3,6 +3,7 @@ import {
   AuthProvidersManageScope,
   type EnvironmentId,
   type ProjectId,
+  type ProjectProviderInstanceOverride,
   type ProjectSettingsOverrides,
   type ProviderInstanceId,
   sessionGrantsScope,
@@ -83,20 +84,17 @@ export function resolveRemoteOperateAccess(input: {
 }
 
 /** Send providerInstances even when empty; omission preserves the stored map for older clients. */
-
-export function buildProviderInstanceOverridePatch(
+function patchProviderInstanceOverride(
   settings: Pick<ServerSettings, "projectSettingsOverrides">,
   projectIds: readonly ProjectId[],
   instanceId: ProviderInstanceId,
-  value: boolean | undefined,
+  edit: (instance: ProjectProviderInstanceOverride) => ProjectProviderInstanceOverride,
 ): Record<ProjectId, ProjectSettingsOverrides | null> {
   const patch: Record<ProjectId, ProjectSettingsOverrides | null> = {};
   for (const projectId of projectIds) {
     const current = settings.projectSettingsOverrides[projectId];
     const instances = { ...current?.providerInstances };
-    const instance = { ...instances[instanceId] };
-    if (value === undefined) delete instance.enabled;
-    else instance.enabled = value;
+    const instance = edit({ ...instances[instanceId] });
     if (Object.keys(instance).length > 0) instances[instanceId] = instance;
     else delete instances[instanceId];
 
@@ -106,6 +104,30 @@ export function buildProviderInstanceOverridePatch(
       Object.keys(rest).length === 0 && Object.keys(instances).length === 0 ? null : nextEntry;
   }
   return patch;
+}
+
+export function buildProviderInstanceOverridePatch(
+  settings: Pick<ServerSettings, "projectSettingsOverrides">,
+  projectIds: readonly ProjectId[],
+  instanceId: ProviderInstanceId,
+  value: boolean | undefined,
+): Record<ProjectId, ProjectSettingsOverrides | null> {
+  return patchProviderInstanceOverride(settings, projectIds, instanceId, (instance) => {
+    const { enabled: _enabled, ...rest } = instance;
+    return value === undefined ? rest : { ...rest, enabled: value };
+  });
+}
+
+/** Settings only forget a trust answer; a person gives one when the thread asks. */
+export function forgetProviderProjectTrustPatch(
+  settings: Pick<ServerSettings, "projectSettingsOverrides">,
+  projectIds: readonly ProjectId[],
+  instanceId: ProviderInstanceId,
+): Record<ProjectId, ProjectSettingsOverrides | null> {
+  return patchProviderInstanceOverride(settings, projectIds, instanceId, (instance) => {
+    const { projectTrust: _projectTrust, ...rest } = instance;
+    return rest;
+  });
 }
 
 export function classifyProviderEnvironmentAccess(input: {

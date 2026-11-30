@@ -1,4 +1,8 @@
-import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@ankielcode/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  type ProjectId,
+  type ServerSettings,
+} from "@ankielcode/contracts";
 import {
   noCompatibilityPolicy,
   type ProviderCompatibilityLookup,
@@ -18,6 +22,8 @@ export interface TestProviderHostOptions {
   readonly settings?: ServerSettings;
   readonly runBackgroundWork?: boolean;
   readonly compatibility?: ProviderCompatibilityLookup;
+  /** Folders that belong to a project, by cwd; without it the host keeps no projects. */
+  readonly projects?: Readonly<Record<string, ProjectId>>;
 }
 
 export class TestProviderHostSettings extends Context.Service<
@@ -66,6 +72,33 @@ export const layer = (
           return Effect.succeed(options.runBackgroundWork ?? true);
         }),
         resolveAttachmentPath: (attachment) => path.join(attachmentsDir, attachment.id),
+        ...(options.projects === undefined
+          ? {}
+          : {
+              projects: {
+                idForCwd: (cwd: string) => Effect.succeed(options.projects?.[cwd] ?? null),
+                setProviderProjectTrust: (projectId, instanceId, trust) =>
+                  Ref.update(settings, (current) => {
+                    const entry = current.projectSettingsOverrides[projectId];
+                    return {
+                      ...current,
+                      projectSettingsOverrides: {
+                        ...current.projectSettingsOverrides,
+                        [projectId]: {
+                          ...entry,
+                          providerInstances: {
+                            ...entry?.providerInstances,
+                            [instanceId]: {
+                              ...entry?.providerInstances?.[instanceId],
+                              projectTrust: trust,
+                            },
+                          },
+                        },
+                      },
+                    };
+                  }),
+              },
+            }),
         credentials: Effect.fn("ProviderHost.credentials")(function (namespace, bindingId) {
           return Effect.sync(() => {
             const key = `${namespace}:${bindingId}`;

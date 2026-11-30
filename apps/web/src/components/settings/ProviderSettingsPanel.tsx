@@ -27,6 +27,7 @@ import {
   type ProjectId,
   type ProviderInstanceConfig,
   type ProviderInstanceId,
+  type ProviderProjectTrust,
   type ServerProvider,
   resolveEnvironmentMachineKind,
   resolveProjectProviderInstanceEnabled,
@@ -125,6 +126,7 @@ import {
 import {
   buildProviderEnvironmentOptions,
   buildProviderInstanceOverridePatch,
+  forgetProviderProjectTrustPatch,
   classifyProviderEnvironmentAccess,
   isProviderSettingsEnvironmentAvailable,
   type ProviderEnvironmentAccess,
@@ -953,6 +955,12 @@ function EnvironmentProviderSettings({
     },
   );
 
+  const forgetProjectTrust = useStableCallback((instanceId: ProviderInstanceId) => {
+    updateSettings({
+      projectSettingsOverrides: forgetProviderProjectTrustPatch(settings, projectIds, instanceId),
+    });
+  });
+
   const stableUpdateModelPreferences = useStableCallback(updateModelPreferences);
   const stableToggleModelFavorite = useStableCallback(toggleModelFavorite);
   const actions: ProviderInstanceRowActions = {
@@ -963,6 +971,7 @@ function EnvironmentProviderSettings({
     deleteInstance,
     resetDefaultInstance,
     writeProjectOverride,
+    forgetProjectTrust,
     updateModelPreferences: stableUpdateModelPreferences,
     toggleModelFavorite: stableToggleModelFavorite,
     selectInstance: setSelectedInstanceId,
@@ -996,6 +1005,13 @@ function EnvironmentProviderSettings({
             ? settings.projectSettingsOverrides[representativeProjectId]?.providerInstances?.[
                 row.instanceId
               ]?.enabled
+            : undefined
+        }
+        projectTrust={
+          showProjectOverride
+            ? settings.projectSettingsOverrides[representativeProjectId]?.providerInstances?.[
+                row.instanceId
+              ]?.projectTrust
             : undefined
         }
         projectOverrideEffectiveEnabled={
@@ -1260,12 +1276,50 @@ interface ProviderInstanceRowActions {
     instanceId: ProviderInstanceId,
     next: boolean | undefined,
   ) => void;
+  readonly forgetProjectTrust: (instanceId: ProviderInstanceId) => void;
   readonly updateModelPreferences: ReturnType<typeof useUpdateEnvironmentModelPreferences>;
   readonly toggleModelFavorite: ReturnType<typeof useToggleEnvironmentModelFavorite>;
   readonly selectInstance: (instanceId: ProviderInstanceId) => void;
 }
 
 const NO_MODELS: ReadonlyArray<string> = [];
+
+function PiProjectTrustRow({
+  trust,
+  disabled,
+  onForget,
+}: {
+  readonly trust: ProviderProjectTrust | undefined;
+  readonly disabled: boolean;
+  readonly onForget: () => void;
+}) {
+  const gt = useGT();
+  return (
+    <SettingsRow
+      title={gt("Project trust")}
+      description={
+        trust === "trusted"
+          ? gt(
+              "Trusted. Pi loads this project's own settings, skills, prompts, extensions and MCP servers.",
+            )
+          : trust === "untrusted"
+            ? gt(
+                "Not trusted. Pi skips this project's own settings, skills, prompts, extensions and MCP servers.",
+              )
+            : gt(
+                "Not chosen. If the project has its own Pi resources, Pi asks the next time you send a message.",
+              )
+      }
+      control={
+        trust === undefined ? null : (
+          <Button size="xs" variant="outline" disabled={disabled} onClick={onForget}>
+            {gt("Forget", { $context: "verb, clears a remembered trust choice" })}
+          </Button>
+        )
+      }
+    />
+  );
+}
 
 /** Stable props let this boundary return cached cards even when settings rebuild parent row elements. */
 function ProviderInstanceRow({
@@ -1285,6 +1339,7 @@ function ProviderInstanceRow({
   showProjectOverride,
   projectOverrideValue,
   projectOverrideEffectiveEnabled,
+  projectTrust,
   modelPreferences,
   favorites,
   actions,
@@ -1305,6 +1360,7 @@ function ProviderInstanceRow({
   readonly showProjectOverride: boolean;
   readonly projectOverrideValue: boolean | undefined;
   readonly projectOverrideEffectiveEnabled: boolean;
+  readonly projectTrust: ProviderProjectTrust | undefined;
   readonly modelPreferences:
     | { readonly hiddenModels: ReadonlyArray<string>; readonly modelOrder: ReadonlyArray<string> }
     | undefined;
@@ -1353,6 +1409,15 @@ function ProviderInstanceRow({
       environmentId={environmentId}
       acpProjects={acpProjects}
       projectOverride={projectOverride}
+      projectSection={
+        mode === "editor" && showProjectOverride && driver === "pi" ? (
+          <PiProjectTrustRow
+            trust={projectTrust}
+            disabled={readOnly || !canWriteSettings}
+            onForget={() => actions.forgetProjectTrust(instanceId)}
+          />
+        ) : undefined
+      }
       onAcceptUrlAuth={
         readOnly ? undefined : (action) => actions.acceptUrlAuthentication(instanceId, action)
       }

@@ -27,6 +27,7 @@ import {
   providerHostLayer,
   seedDevReplayInstance,
 } from "./ProviderInstanceRegistryHydration.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderHostLive from "./ProviderHostLive.ts";
 import { ProviderInstanceRegistryMutator } from "./ProviderInstanceRegistryMutator.ts";
 
@@ -183,7 +184,7 @@ describe("providerHostLayer", () => {
   );
 
   effectIt.effect(
-    "gives drivers trackAgent when a host without PortDiscovery was built first",
+    "gives drivers trackAgent and projects when a host without them was built first",
     () =>
       Effect.gen(function* () {
         const seen = new Map<string, ProviderHost.ProviderHost["Service"]>();
@@ -203,6 +204,8 @@ describe("providerHostLayer", () => {
           Layer.provide(
             Layer.mock(PortScanner.PortDiscovery)({ trackAgent: () => () => undefined }),
           ),
+          // Hydration runs with the database, so its host can find a folder's project.
+          Layer.provide(SqlitePersistence.layerMemory),
           Layer.provide(layerHostDeps),
         );
         // Build in order on one memo map, so a reused early host would fail the hydrated check.
@@ -213,6 +216,8 @@ describe("providerHostLayer", () => {
         expect(seen.size).toBe(2);
         expect(seen.get("early")?.trackAgent).toBeUndefined();
         expect(seen.get("hydrated")?.trackAgent).toBeTypeOf("function");
+        expect(seen.get("early")?.projects).toBeUndefined();
+        expect(seen.get("hydrated")?.projects?.idForCwd).toBeTypeOf("function");
       }),
   );
 });

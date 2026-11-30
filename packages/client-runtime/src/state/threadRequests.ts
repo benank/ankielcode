@@ -55,6 +55,8 @@ export interface ThreadPendingApproval {
   readonly requestId: RuntimeRequestId;
   readonly requestKind: ProviderRequestKind;
   readonly createdAt: string;
+  /** A permission request's own question, shown in place of the kind label. */
+  readonly heading?: string;
   readonly detail?: string;
   readonly reason?: string;
   readonly fullAccessOverride?: ProviderApprovalFullAccessOverride;
@@ -67,13 +69,21 @@ export interface ThreadPendingApproval {
 export const FULL_ACCESS_OVERRIDE_QUESTION = msg("Why am I being asked this?");
 
 /** What each approval asks for, shared so every client titles a request the same way. */
-export const APPROVAL_REQUEST_LABEL = {
+const APPROVAL_REQUEST_LABEL = {
   command: msg("Command approval"),
   "file-change": msg("File change approval"),
   "file-read": msg("File read approval"),
   permission: msg("App permission approval"),
   "mcp-elicitation": msg("App access approval"),
 } satisfies Record<ProviderRequestKind, string>;
+
+/** A permission request names its own question; every other request is named by its kind. */
+export function approvalHeading(
+  approval: Pick<ThreadPendingApproval, "heading" | "requestKind">,
+  resolve: MFunctionType = mFallback,
+): string {
+  return approval.heading ?? resolve(APPROVAL_REQUEST_LABEL[approval.requestKind]);
+}
 
 export function fullAccessOverrideExplanation(
   override: ProviderApprovalFullAccessOverride,
@@ -292,6 +302,9 @@ export function derivePendingThreadRequests(
       requestId: request.id,
       requestKind: request.kind,
       createdAt: DateTime.formatIso(request.createdAt),
+      ...(request.kind === "permission" && item?.type === "approval_request" && item.title?.trim()
+        ? { heading: item.title.trim() }
+        : {}),
       ...(item?.type === "approval_request" && item.prompt ? { detail: item.prompt } : {}),
       ...(item?.type === "approval_request" && item.reason ? { reason: item.reason } : {}),
       ...(item?.type === "approval_request" && item.fullAccessOverride

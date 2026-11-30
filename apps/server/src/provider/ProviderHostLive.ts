@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -16,6 +17,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as DocumentText from "./DocumentText.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 import * as ProviderCredentialStore from "./ProviderCredentialStore.ts";
+import * as ProviderProjects from "./ProviderProjects.ts";
 
 export const layer = Layer.effect(
   ProviderHost.ProviderHost,
@@ -34,6 +36,12 @@ export const layer = Layer.effect(
     const portDiscovery = yield* Effect.serviceOption(PortScanner.PortDiscovery);
     // Optional like the services above; without it the bundled policy still applies.
     const manifest = yield* Effect.serviceOption(ModelManifest.ModelManifest);
+    // Optional: only the host providers are hydrated with can read projects.
+    const projects = yield* Option.match(yield* Effect.serviceOption(SqlClient.SqlClient), {
+      onNone: () => Effect.undefined,
+      onSome: (client) =>
+        ProviderProjects.make.pipe(Effect.provideService(SqlClient.SqlClient, client)),
+    });
     const currentManifest = Option.match(manifest, {
       onNone: () => Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
       onSome: (service) => service.current,
@@ -64,6 +72,7 @@ export const layer = Layer.effect(
         onNone: () => ({}),
         onSome: (discovery) => ({ trackAgent: discovery.trackAgent }),
       }),
+      ...(projects === undefined ? {} : { projects }),
       resolveAttachmentPath: (attachment) =>
         resolveAttachmentPath({ attachmentsDir: config.attachmentsDir, attachment }),
       // DocumentText owns the path-resolution span.

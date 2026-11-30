@@ -1,7 +1,9 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  DEFAULT_SERVER_SETTINGS,
   NodeId,
+  ProjectId,
   ProviderInstanceId,
   ProviderSessionId,
   RunAttemptId,
@@ -11,6 +13,7 @@ import {
   type ModelSelection,
   type OrchestrationV2AppThread,
   type OrchestrationV2ProviderThread,
+  type ServerSettings,
 } from "@ankielcode/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -32,10 +35,14 @@ import * as ProviderContinuationRequests from "@ankielcode/provider-core/server/
 import * as McpProviderSessions from "@ankielcode/provider-core/server/McpProviderSessions";
 import * as IdAllocator from "@ankielcode/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@ankielcode/provider-core/server/ProviderAdapter";
+import * as ProviderHost from "@ankielcode/provider-core/server/ProviderHost";
 import * as HostProcess from "@ankielcode/shared/HostProcess";
 import { makePiAdapterV2, PiAdapterV2Driver, type PiAdapterV2Options } from "./adapter.ts";
 import { type PiRpcRecord } from "./rpc.ts";
-import { PI_ANKIEL_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
+import {
+  PI_ANKIEL_PROJECT_TRUST_STATUS,
+  PI_ANKIEL_SERVICE_TIER_COMMAND,
+} from "./mcpExtensionSource.ts";
 import {
   parseModelServerListing,
   PiModelServerModelUnavailableError,
@@ -1157,6 +1164,65 @@ describe("PiAdapterV2 with a model server", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
+  it.effect("shows the model loading after a person trusts the project", () =>
+    Effect.gen(function* () {
+      const { runtime, providerThread, fake, takeEvent, takePhase } = yield* openModelServerRuntime(
+        [running([SERVER_MODEL.slice("ankiel-pi/".length), "starting"])],
+      );
+      yield* fake.emit({
+        type: "extension_ui_request",
+        id: "trust-report",
+        method: "setStatus",
+        statusKey: PI_ANKIEL_PROJECT_TRUST_STATUS,
+        statusText: "untrusted",
+      });
+      // Real Pi reports before any reply; this session already registered, so wait for the pump.
+      yield* fake.emit({
+        type: "extension_ui_request",
+        method: "setStatus",
+        statusKey: "barrier",
+        statusText: "seen",
+      });
+      yield* takeEvent(
+        (event) =>
+          event.type === "provider_session.updated" &&
+          event.providerSession.extensionStatuses?.some((status) => status.key === "barrier") ===
+            true,
+      );
+      yield* startTurn(runtime, providerThread, SERVER_MODEL);
+      const asked = yield* takeEvent(
+        (event) => event.type === "turn_item.updated" && event.turnItem.type === "approval_request",
+      );
+      assert(asked.type === "turn_item.updated" && asked.turnItem.type === "approval_request");
+      yield* runtime.respondToRuntimeRequest({
+        requestId: asked.turnItem.requestId,
+        decision: "accept",
+      });
+      // The answered question settles, so it is not the run's live activity while the model loads.
+      const settled = yield* takeEvent(
+        (event) => event.type === "turn_item.updated" && event.turnItem.id === asked.turnItem.id,
+      );
+      assert(settled.type === "turn_item.updated");
+      assert.strictEqual(settled.turnItem.status, "completed");
+      yield* fake.takeRequest("prompt");
+      yield* takePhase("model-load");
+      assert.strictEqual(runtime.providerSession.startupPhase, "model-load");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          TestProviderHost.layer({
+            cwd: "/workspace/model-server-project",
+            projects: { "/workspace/model-server-project": ProjectId.make("project:loading") },
+          }).pipe(Layer.provide(NodeServices.layer)),
+        ),
+      ),
+    ),
+  );
+
   it.effect("clears the loading phase at the model's first output and stops watching", () =>
     Effect.gen(function* () {
       const { runtime, providerThread, fake, takePhase, reads } = yield* openModelServerRuntime([
@@ -1231,5 +1297,319 @@ describe("PiAdapterV2 with a model server", () => {
       assert.strictEqual(reads(), 1);
       assert.isUndefined(runtime.providerSession.startupPhase);
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+});
+
+describe("PiAdapterV2 project trust", () => {
+  const PROJECT_CWD = "/workspace/trusted-or-not";
+  const PROJECT_ID = ProjectId.make("project:pi-trust");
+  const layerProject = (settings: ServerSettings = DEFAULT_SERVER_SETTINGS) =>
+    Layer.mergeAll(
+      NodeServices.layer,
+      IdAllocator.layer,
+      McpProviderSessions.layer,
+      TestProviderHost.layer({
+        cwd: PROJECT_CWD,
+        settings,
+        projects: { [PROJECT_CWD]: PROJECT_ID },
+      }).pipe(Layer.provide(NodeServices.layer)),
+    );
+  const storedTrust = Effect.gen(function* () {
+    const host = yield* ProviderHost.ProviderHost;
+    const settings = yield* host.settings.get;
+    return settings.projectSettingsOverrides[PROJECT_ID]?.providerInstances?.[PI_INSTANCE_ID]
+      ?.projectTrust;
+  });
+  const sentPrompts = (fake: FakePi) =>
+    fake
+      .allRequests()
+      .filter((request) => request["type"] === "prompt")
+      .map((request) => request["message"]);
+
+  /** Pi reports an undecided folder with protected resources, then a person sends a message. */
+  const askPerson = Effect.fnUntraced(function* () {
+    const fake = yield* makeFakePi;
+    const { runtime, takeEvent } = yield* openRuntime(fake);
+    yield* fake.emit({
+      type: "extension_ui_request",
+      id: "trust-report",
+      method: "setStatus",
+      statusKey: PI_ANKIEL_PROJECT_TRUST_STATUS,
+      statusText: "untrusted",
+    });
+    const providerThread = yield* runtime.ensureThread({
+      threadId: THREAD_ID,
+      modelSelection: modelSelection("default"),
+      runtimePolicy,
+    });
+    yield* startTurn(runtime, providerThread);
+    const asked = yield* takeEvent(
+      (event) => event.type === "turn_item.updated" && event.turnItem.type === "approval_request",
+    );
+    assert(asked.type === "turn_item.updated" && asked.turnItem.type === "approval_request");
+    assert.deepInclude(asked.turnItem, { requestKind: "permission", prompt: PROJECT_CWD });
+    assert.deepEqual(sentPrompts(fake), []);
+    return { fake, runtime, takeEvent, providerThread, question: asked.turnItem };
+  });
+
+  it.effect(
+    "relaunches Pi trusted after a person trusts the folder, then sends their message",
+    () =>
+      Effect.gen(function* () {
+        const { fake, runtime, question } = yield* askPerson();
+        assert.notInclude(fake.lastSpawn().args, "--approve");
+        yield* runtime.respondToRuntimeRequest({
+          requestId: question.requestId,
+          decision: "accept",
+        });
+        const prompt = yield* fake.takeRequest("prompt");
+        assert.strictEqual(prompt["message"], "Hello pi");
+        assert.include(fake.lastSpawn().args, "--approve");
+        assert.includeMembers([...fake.lastSpawn().args], ["--session", FAKE_SESSION_FILE]);
+        assert.strictEqual(yield* storedTrust, "trusted");
+      }).pipe(Effect.scoped, Effect.provide(layerProject())),
+  );
+
+  it.effect("sends the message untrusted after Don't trust, without relaunching Pi", () =>
+    Effect.gen(function* () {
+      const { fake, runtime, question } = yield* askPerson();
+      const launch = fake.lastSpawn();
+      yield* runtime.respondToRuntimeRequest({ requestId: question.requestId, decision: "cancel" });
+      const prompt = yield* fake.takeRequest("prompt");
+      assert.strictEqual(prompt["message"], "Hello pi");
+      assert.strictEqual(fake.lastSpawn(), launch);
+      assert.strictEqual(yield* storedTrust, "untrusted");
+    }).pipe(Effect.scoped, Effect.provide(layerProject())),
+  );
+
+  // Clients decline every open approval when a person sends a message past it.
+  it.effect("runs untrusted without remembering when a message declines the question", () =>
+    Effect.gen(function* () {
+      const { fake, runtime, takeEvent, question } = yield* askPerson();
+      const launch = fake.lastSpawn();
+      yield* runtime.respondToRuntimeRequest({
+        requestId: question.requestId,
+        decision: "decline",
+      });
+      const prompt = yield* fake.takeRequest("prompt");
+      assert.strictEqual(prompt["message"], "Hello pi");
+      assert.strictEqual(fake.lastSpawn(), launch);
+      assert.isUndefined(yield* storedTrust);
+      const notice = yield* takeEvent(
+        (event) => event.type === "turn_item.updated" && event.turnItem.type === "system_notice",
+      );
+      assert(notice.type === "turn_item.updated" && notice.turnItem.type === "system_notice");
+      assert.include(notice.turnItem.message, "Ankiel Code asks the next time");
+    }).pipe(Effect.scoped, Effect.provide(layerProject())),
+  );
+
+  // The orchestrator delivers a client's decline and the steered message as separate calls, in
+  // either order. Pi must start the held message before the steer reaches it.
+  it.effect.each(["decline first", "steer first"] as const)(
+    "delivers both messages in order when a message declines the question (%s)",
+    (order) =>
+      Effect.gen(function* () {
+        const { fake, runtime, takeEvent, providerThread, question } = yield* askPerson();
+        assert.isNotNull(question.providerTurnId);
+        fake.deferNextLifecycle("prompt");
+        const decline = runtime.respondToRuntimeRequest({
+          requestId: question.requestId,
+          decision: "decline",
+        });
+        const steer = runtime.steerTurn({
+          threadId: THREAD_ID,
+          runId: RunId.make(`run:${THREAD_ID}:1`),
+          providerThread,
+          providerTurnId: question.providerTurnId!,
+          message: {
+            messageId: `message:${THREAD_ID}:steer` as never,
+            text: "Also add: second",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        if (order === "decline first") {
+          yield* decline;
+          yield* steer;
+        } else {
+          yield* steer;
+          yield* decline;
+        }
+        const first = yield* fake.takeRequest("prompt");
+        assert.strictEqual(first["message"], "Hello pi");
+        const notice = yield* takeEvent(
+          (event) => event.type === "turn_item.updated" && event.turnItem.type === "system_notice",
+        );
+        assert(notice.type === "turn_item.updated" && notice.turnItem.type === "system_notice");
+        assert.include(notice.turnItem.message, "Ankiel Code asks the next time");
+        assert.deepEqual(sentPrompts(fake), ["Hello pi"]);
+        fake.setStreaming(true);
+        yield* fake.emit({
+          type: "response",
+          id: first["id"],
+          command: "prompt",
+          success: true,
+          data: { disposition: "started" },
+        });
+        const second = yield* fake.takeRequest("prompt");
+        assert.strictEqual(second["message"], "Also add: second");
+        const steered = yield* takeEvent(
+          (event) => event.type === "steer.updated" || event.type === "turn.terminal",
+        );
+        assert.deepInclude(steered, { type: "steer.updated", status: "pending" });
+        assert.isUndefined(yield* storedTrust);
+      }).pipe(Effect.scoped, Effect.provide(layerProject())),
+  );
+
+  it.effect("settles the turn on Stop while asking and remembers nothing", () =>
+    Effect.gen(function* () {
+      const { fake, runtime, takeEvent, providerThread, question } = yield* askPerson();
+      assert.isNotNull(question.providerTurnId);
+      yield* runtime.interruptTurn({ providerThread, providerTurnId: question.providerTurnId! });
+      const cancelled = yield* takeEvent(
+        (event) =>
+          event.type === "runtime_request.updated" &&
+          event.runtimeRequest.id === question.requestId,
+      );
+      assert(cancelled.type === "runtime_request.updated");
+      assert.strictEqual(cancelled.runtimeRequest.status, "cancelled");
+      const terminal = yield* takeEvent((event) => event.type === "turn.terminal");
+      assert.deepInclude(terminal, { status: "interrupted", promptDropped: true });
+      assert.deepEqual(sentPrompts(fake), []);
+      assert.isUndefined(yield* storedTrust);
+    }).pipe(Effect.scoped, Effect.provide(layerProject())),
+  );
+
+  it.effect("settles the question when Pi exits while asking", () =>
+    Effect.gen(function* () {
+      const { fake, takeEvent, question } = yield* askPerson();
+      yield* fake.closeStdout;
+      const cancelled = yield* takeEvent(
+        (event) =>
+          event.type === "runtime_request.updated" &&
+          event.runtimeRequest.id === question.requestId,
+      );
+      assert(cancelled.type === "runtime_request.updated");
+      assert.strictEqual(cancelled.runtimeRequest.status, "cancelled");
+      yield* takeEvent((event) => event.type === "turn.terminal");
+      assert.deepEqual(sentPrompts(fake), []);
+    }).pipe(Effect.scoped, Effect.provide(layerProject())),
+  );
+
+  it.effect("relaunches a live session trusted once another thread stores the answer", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent } = yield* openRuntime(fake);
+      yield* fake.emit({
+        type: "extension_ui_request",
+        id: "trust-report",
+        method: "setStatus",
+        statusKey: PI_ANKIEL_PROJECT_TRUST_STATUS,
+        statusText: "untrusted",
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      const hostSettings = yield* TestProviderHost.TestProviderHostSettings;
+      yield* hostSettings.set({
+        ...DEFAULT_SERVER_SETTINGS,
+        projectSettingsOverrides: {
+          [PROJECT_ID]: { providerInstances: { [PI_INSTANCE_ID]: { projectTrust: "trusted" } } },
+        },
+      });
+      yield* startTurn(runtime, providerThread);
+      const prompt = yield* fake.takeRequest("prompt");
+      assert.strictEqual(prompt["message"], "Hello pi");
+      assert.include(fake.lastSpawn().args, "--approve");
+      const asked = yield* takeEvent(
+        (event) =>
+          event.type === "provider_turn.updated" ||
+          (event.type === "turn_item.updated" && event.turnItem.type === "approval_request"),
+      );
+      assert.strictEqual(asked.type, "provider_turn.updated");
+    }).pipe(Effect.scoped, Effect.provide(layerProject())),
+  );
+
+  it.effect("runs agent-started work untrusted with a notice instead of asking", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent } = yield* openRuntime(fake);
+      yield* fake.emit({
+        type: "extension_ui_request",
+        id: "trust-report",
+        method: "setStatus",
+        statusKey: PI_ANKIEL_PROJECT_TRUST_STATUS,
+        statusText: "untrusted",
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      const appThread = yield* makeAppThread("default");
+      const runId = RunId.make(`run:${THREAD_ID}:1`);
+      yield* runtime.startTurn({
+        appThread,
+        threadId: THREAD_ID,
+        runId,
+        runOrdinal: 1,
+        providerTurnOrdinal: 1,
+        attemptId: RunAttemptId.make(`run-attempt:${runId}:1`),
+        rootNodeId: NodeId.make(`node:${runId}:root`),
+        providerThread,
+        message: {
+          messageId: `message:${THREAD_ID}:1` as never,
+          text: "Hello pi",
+          attachments: [],
+          createdBy: "agent",
+          creationSource: "mcp",
+        },
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      const notice = yield* takeEvent(
+        (event) => event.type === "turn_item.updated" && event.turnItem.type === "system_notice",
+      );
+      assert(notice.type === "turn_item.updated" && notice.turnItem.type === "system_notice");
+      assert.include(notice.turnItem.message, "Ankiel Code asks the next time you send a message");
+      assert.deepEqual(sentPrompts(fake), ["Hello pi"]);
+      assert.isUndefined(yield* storedTrust);
+    }).pipe(Effect.scoped, Effect.provide(layerProject())),
+  );
+
+  it.effect("launches Pi with a stored answer and never asks again", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime } = yield* openRuntime(fake);
+      assert.include(fake.lastSpawn().args, "--approve");
+      yield* fake.emit({
+        type: "extension_ui_request",
+        id: "trust-report",
+        method: "setStatus",
+        statusKey: PI_ANKIEL_PROJECT_TRUST_STATUS,
+        statusText: "trusted",
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* startTurn(runtime, providerThread);
+      const prompt = yield* fake.takeRequest("prompt");
+      assert.strictEqual(prompt["message"], "Hello pi");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerProject({
+          ...DEFAULT_SERVER_SETTINGS,
+          projectSettingsOverrides: {
+            [PROJECT_ID]: { providerInstances: { [PI_INSTANCE_ID]: { projectTrust: "trusted" } } },
+          },
+        }),
+      ),
+    ),
   );
 });

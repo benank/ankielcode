@@ -1,6 +1,6 @@
 import { type ProviderApprovalDecision, type RuntimeRequestId } from "@ankielcode/contracts";
 import {
-  APPROVAL_REQUEST_LABEL,
+  approvalHeading,
   FULL_ACCESS_OVERRIDE_QUESTION,
   fullAccessOverrideExplanation,
 } from "@ankielcode/client-runtime/state/thread-requests";
@@ -44,7 +44,7 @@ export const ComposerPendingApprovalPanel = memo(function ComposerPendingApprova
   className,
 }: ComposerPendingApprovalPanelProps) {
   const m = useMessages();
-  const label = m(APPROVAL_REQUEST_LABEL[approval.requestKind]);
+  const label = approvalHeading(approval, m);
   const canRespond = approval.responseCapability === "live";
   const Detail = approval.requestKind === "mcp-elicitation" ? "span" : "code";
   const warning = approval.options?.find((option) => option.warning)?.warning;

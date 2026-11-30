@@ -18,7 +18,7 @@ import {
   type PiModelServerError,
   type PiModelServerModel,
 } from "./modelServer.ts";
-import { checkPiProviderStatus } from "./status.ts";
+import { checkPiProviderStatus, discoverPiCommandsForCwd } from "./status.ts";
 
 const HOST = "http://spark.local:8080";
 const decodePiSettings = Schema.decodeSync(PiSettings);
@@ -26,10 +26,11 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
 /** Pi 0.90 answering discovery; it lists the model server's models only when the extension registers them. */
-const fakePiSpawner = (registers: boolean) =>
+const fakePiSpawner = (registers: boolean, spawned?: Array<ReadonlyArray<string>>) =>
   ChildProcessSpawner.make((command) =>
     Effect.gen(function* () {
       const args = ChildProcess.isStandardCommand(command) ? command.args.map(String) : [];
+      spawned?.push(args);
       const env = ChildProcess.isStandardCommand(command) ? (command.options.env ?? {}) : {};
       const stdout = yield* Queue.unbounded<Uint8Array, Cause.Done>();
       if (args.includes("--version")) {
@@ -212,6 +213,38 @@ describe("checkPiProviderStatus with a model server", () => {
         message: snapshot.message,
       }).toEqual(expected);
       expect(snapshot.models.some((model) => model.slug === "default")).toBe(false);
+    }),
+  );
+});
+
+describe("discoverPiCommandsForCwd", () => {
+  it.effect.each([
+    { case: "the project's trust", launchArgs: "", trust: "trusted", flags: ["--approve"] },
+    { case: "the project's decline", launchArgs: "", trust: "untrusted", flags: ["--no-approve"] },
+    { case: "no flag without an answer", launchArgs: "", trust: undefined, flags: [] },
+    {
+      case: "the launch arguments over the project's answer",
+      launchArgs: "--no-approve",
+      trust: "trusted",
+      flags: ["--no-approve"],
+    },
+  ] as const)("scans with $case", ({ launchArgs, trust, flags }) =>
+    Effect.gen(function* () {
+      const spawned: Array<ReadonlyArray<string>> = [];
+      yield* discoverPiCommandsForCwd(
+        decodePiSettings({ enabled: true, launchArgs }),
+        {},
+        "/workspace/project",
+        trust,
+      ).pipe(
+        Effect.provideService(
+          ChildProcessSpawner.ChildProcessSpawner,
+          fakePiSpawner(false, spawned),
+        ),
+      );
+      expect(spawned[0]?.filter((arg) => ["--approve", "--no-approve"].includes(arg))).toEqual(
+        flags,
+      );
     }),
   );
 });

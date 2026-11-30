@@ -1,14 +1,20 @@
 // User-wide ~/.pi/agent state makes continuation identity use default instance grouping.
 import {
+  DEFAULT_SERVER_SETTINGS,
   ProviderDriverKind,
   settingsSecretLiteral,
+  type ProjectId,
   type ServerProvider,
+  type ServerSettings,
 } from "@ankielcode/contracts";
 import { PiSettings } from "../settings.ts";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
@@ -18,6 +24,7 @@ import { piUsageReader } from "./usage.ts";
 import { makePiTextGeneration } from "./textGeneration.ts";
 import { createPiAdapterV2, type PiAdapterV2DriverEnv } from "./adapter.ts";
 import { materializePiAnkielMcpExtension } from "./mcpInjection.ts";
+import { readPiProjectTrust } from "./projectTrust.ts";
 import {
   makePiModelLoadFollower,
   makePiModelServer,
@@ -248,6 +255,45 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, Path.Path> = {
       ),
     );
 
+    // A workspace scan launches Pi with the project's trust answer, so a changed answer rescans.
+    const scannedProjects = new Map<string, ProjectId>();
+    const workspaceRescans = yield* Queue.unbounded<string, Cause.Done>();
+    yield* Effect.addFinalizer(() => Queue.end(workspaceRescans));
+    const trustAnswers = (settings: ServerSettings) =>
+      new Map(
+        Object.entries(settings.projectSettingsOverrides).map(([projectId, entry]) => [
+          projectId,
+          entry.providerInstances?.[instanceId]?.projectTrust,
+        ]),
+      );
+    let lastTrustAnswers = trustAnswers(
+      yield* host.settings.get.pipe(Effect.orElseSucceed(() => DEFAULT_SERVER_SETTINGS)),
+    );
+    yield* host.settings.changes.pipe(
+      Stream.runForEach((settings) => {
+        const next = trustAnswers(settings);
+        const changed = [...scannedProjects].filter(
+          ([, projectId]) => next.get(projectId) !== lastTrustAnswers.get(projectId),
+        );
+        lastTrustAnswers = next;
+        return Queue.offerAll(
+          workspaceRescans,
+          changed.map(([cwd]) => cwd),
+        );
+      }),
+      Effect.forkScoped,
+    );
+    const discoverWorkspaceCommands = Effect.fnUntraced(function* (workspaceCwd: string) {
+      const trust = yield* readPiProjectTrust(host, instanceId, workspaceCwd);
+      if (trust.projectId !== null) scannedProjects.set(workspaceCwd, trust.projectId);
+      return yield* discoverPiCommandsForCwd(
+        effectiveConfig,
+        processEnv,
+        workspaceCwd,
+        trust.stored,
+      );
+    });
+
     return {
       instanceId,
       driverKind: DRIVER_KIND,
@@ -261,7 +307,7 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, Path.Path> = {
           ? snapshot.getSnapshot
           : Effect.all([
               snapshot.getSnapshot,
-              discoverPiCommandsForCwd(effectiveConfig, processEnv, workspaceCwd).pipe(
+              discoverWorkspaceCommands(workspaceCwd).pipe(
                 Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
                 Effect.mapError(
                   (cause) =>
@@ -280,6 +326,7 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, Path.Path> = {
                 slashCommandsPending: false,
               })),
             ),
+      workspaceRescans: Stream.fromQueue(workspaceRescans),
       orchestrationAdapter,
       textGeneration,
     } satisfies ProviderInstance;

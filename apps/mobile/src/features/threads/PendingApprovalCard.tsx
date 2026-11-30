@@ -5,7 +5,7 @@ import type {
   RuntimeRequestId,
 } from "@ankielcode/contracts";
 import {
-  APPROVAL_REQUEST_LABEL,
+  approvalHeading,
   FULL_ACCESS_OVERRIDE_QUESTION,
   fullAccessOverrideExplanation,
 } from "@ankielcode/client-runtime/state/thread-requests";
@@ -53,7 +53,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
       <View className="flex-row items-center gap-2">
         <PixelStatus kind="attention" />
         <Text className="min-w-0 flex-1 font-ankiel-medium text-base text-foreground">
-          {m(APPROVAL_REQUEST_LABEL[props.approval.requestKind])}
+          {approvalHeading(props.approval, m)}
         </Text>
       </View>
       {props.approval.appName ? (

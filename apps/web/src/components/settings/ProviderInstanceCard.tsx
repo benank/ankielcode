@@ -679,6 +679,8 @@ interface ProviderInstanceCardProps {
   readonly onAcceptUrlAuth?: ((action: AcpRegistryUrlAuthAction) => void) | undefined;
   readonly environmentId?: EnvironmentId | undefined;
   readonly projectOverride?: ProjectOverrideControl | undefined;
+  /** Rows about this instance in the selected project; shown only while a project is selected. */
+  readonly projectSection?: ReactNode;
   readonly acpProjects?:
     | ReadonlyArray<{
         readonly id: ProjectId;
@@ -749,6 +751,7 @@ export function ProviderInstanceCard({
   environmentId,
   acpProjects = EMPTY_ACP_PROJECTS,
   projectOverride,
+  projectSection,
 }: ProviderInstanceCardProps) {
   const gt = useGT();
   const m = useMessages();
@@ -1315,6 +1318,10 @@ export function ProviderInstanceCard({
           }
         />
       </SettingsSection>
+
+      {projectSection ? (
+        <SettingsSection title={gt("This project")}>{projectSection}</SettingsSection>
+      ) : null}
 
       {setup || environmentFields.length > 0 ? (
         <SettingsSection title={gt("Setup")}>

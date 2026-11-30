@@ -8,6 +8,8 @@ export const ANKIEL_MCP_BEARER_ENV = "ANKIEL_MCP_BEARER_TOKEN";
 export const ANKIEL_PI_RUNTIME_MODE_ENV = "ANKIEL_PI_RUNTIME_MODE";
 export const ANKIEL_PI_MCP_EXTENSION_PATH_ENV = "ANKIEL_PI_MCP_EXTENSION_PATH";
 export const PI_ANKIEL_SERVICE_TIER_COMMAND = "ankiel-service-tier";
+/** A status key Ankiel's adapter reads instead of showing: "trusted" or "untrusted". */
+export const PI_ANKIEL_PROJECT_TRUST_STATUS = "ankiel:project-trust";
 export const ANKIEL_PI_MODEL_SERVER_URL_ENV = "ANKIEL_PI_MODEL_SERVER_URL";
 export const ANKIEL_PI_MODEL_SERVER_PROVIDER_ENV = "ANKIEL_PI_MODEL_SERVER_PROVIDER";
 export const ANKIEL_PI_MODEL_SERVER_MODELS_ENV = "ANKIEL_PI_MODEL_SERVER_MODELS";
@@ -29,6 +31,7 @@ const RUNTIME_MODE_ENV = ${JSON.stringify(ANKIEL_PI_RUNTIME_MODE_ENV)};
 const EXTENSION_PATH_ENV = ${JSON.stringify(ANKIEL_PI_MCP_EXTENSION_PATH_ENV)};
 const ORCHESTRATION_INSTRUCTIONS = ${JSON.stringify(ANKIEL_CODE_ORCHESTRATION_INSTRUCTIONS.trim())};
 const SERVICE_TIER_COMMAND = ${JSON.stringify(PI_ANKIEL_SERVICE_TIER_COMMAND)};
+const PROJECT_TRUST_STATUS = ${JSON.stringify(PI_ANKIEL_PROJECT_TRUST_STATUS)};
 const MODEL_SERVER_URL_ENV = ${JSON.stringify(ANKIEL_PI_MODEL_SERVER_URL_ENV)};
 const MODEL_SERVER_PROVIDER_ENV = ${JSON.stringify(ANKIEL_PI_MODEL_SERVER_PROVIDER_ENV)};
 const MODEL_SERVER_MODELS_ENV = ${JSON.stringify(ANKIEL_PI_MODEL_SERVER_MODELS_ENV)};
@@ -259,18 +262,11 @@ function createMcpClient(endpoint: string, token: string) {
 }
 
 export default async function ankielMcpExtension(pi: ExtensionAPI) {
-  // RPC has no trust prompt, so Pi skips an untrusted folder's protected resources. Session
-  // replacement reruns this factory without project_trust, and Ankiel drops notices outside a turn,
-  // so check each session's first turn. An explicit --no-approve is deliberate and stays quiet.
-  let projectTrustChecked = false;
-  pi.on("before_agent_start", (_event, ctx) => {
-    if (projectTrustChecked) return;
-    projectTrustChecked = true;
-    if (ctx.isProjectTrusted() || process.argv.some((arg) => arg === "--no-approve" || arg === "-na")) return;
-    ctx.ui.notify(
-      \`Pi did not load project settings, extensions, skills, prompts, MCP servers or system prompt files for \${ctx.cwd} because the folder is not trusted. To load them, run the configured Pi binary there with the same PI_CODING_AGENT_DIR (if set), trust the folder or its parent with /trust, then start a new thread in that same worktree. To trust every project, add --approve to Pi's launch arguments in Ankiel Code settings; to keep them off without this notice, add --no-approve.\`,
-      "warning",
-    );
+  // RPC has no trust prompt, so Pi skips an untrusted folder's protected resources. Pi settles
+  // trust before session_start and RPC reads stdin only after it, so Ankiel sees this report
+  // before any reply. Session replacement reruns this factory, so each session reports again.
+  pi.on("session_start", (_event, ctx) => {
+    ctx.ui.setStatus(PROJECT_TRUST_STATUS, ctx.isProjectTrusted() ? "trusted" : "untrusted");
   });
 
   // Keep skill chips in the request. Pi expands only one leading /skill:

@@ -2286,7 +2286,13 @@ function appendToolGroupRows(
   const active = latestActiveActivity !== undefined;
   const live = activeTail || active;
   const latestActivity = latestActiveActivity ?? activities.at(-1)!;
-  const shimmer = activeTail && (active || latestActivity.status === "success");
+  // An answered request was the person's step; the agent's next step or starting label is live.
+  const shimmer =
+    activeTail &&
+    (active ||
+      (latestActivity.status === "success" &&
+        latestActivity.workEntry.itemType !== "approval_request" &&
+        latestActivity.workEntry.itemType !== "user_input_request"));
   // Only the feed's live tail lights up; an open group lights its live call's own row.
   const pixel =
     latestActiveActivity && shimmer && !expanded

@@ -27,7 +27,9 @@ Pi instance for those.
 ## Using the Models
 
 The server's models appear in the model selector under the instance's name, like any other model.
-You can switch a thread to one, and agents can use them as sub-agents.
+You can switch a thread to one, and agents can use them as sub-agents. In a project with its own Pi
+configuration, your first message there asks whether to trust the project; see
+[Project Trust](./providers-pi.md#project-trust).
 
 Thread titles, commit messages, and other background writing do not use these models. They keep
 using your text generation model; see [Text generation](./text-generation.md).

@@ -166,6 +166,42 @@ describe("deriveMessagesTimelineRows", () => {
   );
 });
 
+describe("live activity after an answered request", () => {
+  it.each([
+    ["an answered approval", "approval_request", false],
+    ["a finished tool", "command_execution", true],
+  ] as const)("%s keeps the live row: %s", (_name, itemType, keepsLive) => {
+    const runId = RunId.make("answered-run");
+    const at = "2026-11-30T00:00:00Z";
+    const entry: TimelineEntry = {
+      kind: "work",
+      id: "answered",
+      createdAt: at,
+      entry: {
+        id: "answered",
+        runId,
+        createdAt: at,
+        itemType,
+        label: "Trust this project?",
+        detail: "/workspace/project",
+        tone: "tool",
+        toolLifecycleStatus: "completed",
+      },
+    };
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries: [entry],
+      runningRunId: runId,
+      isWorking: true,
+      activeTurnStartedAt: at,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+    // The thinking row is the one that shows the provider's starting label, like a model load.
+    expect(rows.some((row) => row.kind === "thinking")).toBe(!keepsLive);
+    expect(rows.some((row) => row.kind === "work-live" && row.active)).toBe(keepsLive);
+  });
+});
+
 describe("v2 run and attempt history", () => {
   it("folds settled-turn commentary and work behind a Worked-for row", () => {
     const timelineEntries = [

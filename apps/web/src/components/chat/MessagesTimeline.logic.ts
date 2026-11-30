@@ -1771,9 +1771,13 @@ export function deriveMessagesTimelineRows(
   const latestRunningToolEntry = visibleActiveToolEntries.findLast((entry) =>
     workEntryIsActiveTurnActivity(entry.entry),
   );
+  // An answered request was the person's step, not the agent's, so whatever the agent does next
+  // (or the provider's starting label, such as a model load) takes the live row.
   const latestToolKeepsActivityLive =
     latestRunningToolEntry !== undefined ||
     (latestVisibleToolEntry !== undefined &&
+      latestVisibleToolEntry.entry.itemType !== "approval_request" &&
+      latestVisibleToolEntry.entry.itemType !== "user_input_request" &&
       workEntryIndicatesToolSuccess(latestVisibleToolEntry.entry));
   const latestToolFailed =
     latestRunningToolEntry === undefined &&
