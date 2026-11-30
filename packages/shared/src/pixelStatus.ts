@@ -32,15 +32,19 @@ function frame(
 const OUTER_RING = [
   [0, 2],
   [0, 3],
+  [0, 4],
   [1, 4],
   [2, 4],
   [3, 4],
+  [4, 4],
   [4, 3],
   [4, 2],
   [4, 1],
+  [4, 0],
   [3, 0],
   [2, 0],
   [1, 0],
+  [0, 0],
   [0, 1],
 ] as const;
 const INNER_RING = [
@@ -57,8 +61,8 @@ const INNER_RING = [
 const RIM = OUTER_RING.map(([row, col]) => [row, col, 1] as const);
 
 // Both rings start at twelve o'clock and share one revolution despite their different lengths.
-const WORKING = Array.from({ length: 24 }, (_, tick) => {
-  const phase = tick / 24;
+const WORKING = Array.from({ length: OUTER_RING.length }, (_, tick) => {
+  const phase = tick / OUTER_RING.length;
   const arc = (ring: ReadonlyArray<readonly [number, number]>, levels: readonly PixelLevel[]) => {
     const head = Math.round(phase * ring.length);
     return levels.map((level, trail) => {
