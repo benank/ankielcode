@@ -276,6 +276,8 @@ type ThreadFeedEntryContent =
       readonly providerStartingLabel?: string;
       /** The starting provider's driver, whose logo replaces the thinking icon. */
       readonly providerStartingDriver?: string;
+      /** A model server is loading the run's model. */
+      readonly modelLoading?: true;
     };
 
 export interface ThreadFeedLatestRun {
@@ -287,6 +289,7 @@ export interface ThreadFeedLatestRun {
   readonly providerStartingLabel?: string;
   readonly providerStartingLabelMsg?: string;
   readonly providerStarting?: { readonly driver: string };
+  readonly modelLoading?: true;
 }
 
 /** Long Android headers can ANR despite one-line display; cap labels only, preserving expanded and copied text. */
@@ -1485,7 +1488,8 @@ function latestRunsEqual(left: ThreadFeedLatestRun | null, right: ThreadFeedLate
       left.turnEnded === right.turnEnded &&
       left.providerStartingLabel === right.providerStartingLabel &&
       left.providerStartingLabelMsg === right.providerStartingLabelMsg &&
-      left.providerStarting?.driver === right.providerStarting?.driver)
+      left.providerStarting?.driver === right.providerStarting?.driver &&
+      left.modelLoading === right.modelLoading)
   );
 }
 
@@ -1979,6 +1983,7 @@ export function deriveThreadFeedPresentation(
           ? latestRun?.providerStartingLabel
           : resolve(latestRun.providerStartingLabelMsg),
         latestRun?.providerStarting?.driver,
+        latestRun?.modelLoading === true,
       ),
     );
   }
@@ -2103,6 +2108,7 @@ function thinkingRow(
   label: string | null,
   providerStartingLabel: string | undefined,
   providerStartingDriver: string | undefined,
+  modelLoading: boolean,
 ) {
   if (
     cachedThinkingRow?.createdAt !== createdAt ||
@@ -2110,7 +2116,8 @@ function thinkingRow(
     (cachedThinkingRow.waiting ?? false) !== waiting ||
     (cachedThinkingRow.label ?? null) !== label ||
     cachedThinkingRow.providerStartingLabel !== providerStartingLabel ||
-    cachedThinkingRow.providerStartingDriver !== providerStartingDriver
+    cachedThinkingRow.providerStartingDriver !== providerStartingDriver ||
+    (cachedThinkingRow.modelLoading ?? false) !== modelLoading
   ) {
     cachedThinkingRow = {
       type: "thinking",
@@ -2123,6 +2130,7 @@ function thinkingRow(
       ...(providerStartingLabel === undefined || providerStartingDriver === undefined
         ? {}
         : { providerStartingDriver }),
+      ...(modelLoading ? { modelLoading: true as const } : {}),
     };
   }
   return cachedThinkingRow;

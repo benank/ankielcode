@@ -2117,6 +2117,7 @@ function renderFeedEntry(
         waiting={entry.waiting === true}
         providerStartingLabel={entry.providerStartingLabel}
         providerStartingDriver={entry.providerStartingDriver}
+        modelLoading={entry.modelLoading === true}
       />
     );
   }

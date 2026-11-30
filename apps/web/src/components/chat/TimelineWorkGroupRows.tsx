@@ -436,6 +436,7 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
     liveAnswerPreview,
     providerStartingLabel,
     providerStarting,
+    modelLoading,
   } = use(TimelineRowActivityCtx);
   if (isPreparingWorktree || isCompacting) return <WorkLogRow label="" />;
   const activity = (
@@ -448,16 +449,18 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
       }
       iconName="brain"
       pixelKind={
-        providerStarting !== null
-          ? undefined
-          : providerStartingLabel !== null
-            ? "preparing"
-            : row.label
-              ? "waiting"
-              : "thinking"
+        modelLoading
+          ? "loading"
+          : providerStarting !== null
+            ? undefined
+            : providerStartingLabel !== null
+              ? "preparing"
+              : row.label
+                ? "waiting"
+                : "thinking"
       }
       iconNode={
-        providerStarting === null ? undefined : (
+        modelLoading || providerStarting === null ? undefined : (
           <ProviderStartingIcon
             environmentId={ctx.activeThreadEnvironmentId ?? null}
             instanceId={providerStarting.instanceId}

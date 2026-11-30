@@ -18,6 +18,7 @@ export type PixelStatusKind =
   | "reading"
   | "writing"
   | "command"
+  | "loading"
   | "woke";
 
 // 0 is an unlit dot; 1–3 light it brighter.
@@ -74,8 +75,6 @@ const INNER_RING = [
   [1, 1],
 ] as const;
 
-const RIM = OUTER_RING.map(([row, col]) => [row, col, 1] as const);
-
 // Both rings start at twelve o'clock and share one revolution despite their different lengths.
 const WORKING = Array.from({ length: OUTER_RING.length }, (_, tick) => {
   const phase = tick / OUTER_RING.length;
@@ -86,7 +85,7 @@ const WORKING = Array.from({ length: OUTER_RING.length }, (_, tick) => {
       return [row, col, level] as const;
     });
   };
-  return frame([...RIM, ...arc(OUTER_RING, [3, 3, 2]), ...arc(INNER_RING, [3, 2, 1])]);
+  return frame([...arc(OUTER_RING, [3, 3, 2, 1]), ...arc(INNER_RING, [3, 2, 1])]);
 });
 
 type Dot = (row: number, col: number, level?: PixelLevel) => void;
@@ -273,6 +272,26 @@ const COMMAND = sketch(6, (tick, dot) => {
   dot(3, 4, tick < 3 ? 3 : 1);
 });
 
+// Full-width bars drop in and stack like memory filling, flash once full, then clear.
+const LOADING_FLASH = 2;
+const LOADING_DROPS = Array.from({ length: SIZE }, (_, bar) =>
+  Array.from({ length: SIZE - bar }, (_, fall) => [bar, fall] as const),
+).flat();
+const LOADING = sketch(LOADING_DROPS.length + LOADING_FLASH + 1, (tick, dot) => {
+  const line = (row: number, level: PixelLevel) => {
+    for (let col = 0; col < SIZE; col++) dot(row, col, level);
+  };
+  const drop = LOADING_DROPS[tick];
+  if (drop === undefined) {
+    if (tick < LOADING_DROPS.length + LOADING_FLASH)
+      for (let row = 0; row < SIZE; row++) line(row, 3);
+    return;
+  }
+  const [stacked, fall] = drop;
+  for (let bar = 0; bar < stacked; bar++) line(SIZE - 1 - bar, 2);
+  line(fall, 3);
+});
+
 // One ripple announces the wake, then a small core stays lit.
 const WOKE = sketch(7, (tick, dot) => {
   dot(2, 2, 3);
@@ -324,6 +343,7 @@ export const PIXEL_ANIMATIONS: Record<PixelStatusKind, PixelAnimation> = {
   reading: { frames: READING, durationMs: 1800, iterations: "infinite", tone: "active" },
   writing: { frames: WRITING, durationMs: 2040, iterations: "infinite", tone: "active" },
   command: { frames: COMMAND, durationMs: 1200, iterations: "infinite", tone: "active" },
+  loading: { frames: LOADING, durationMs: 1620, iterations: "infinite", tone: "active" },
   woke: { frames: WOKE, durationMs: 560, iterations: 1, tone: "attention" },
 };
 

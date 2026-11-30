@@ -162,7 +162,7 @@ export function presentProviderStarting(input: {
   readonly model?: string | undefined;
 }): Pick<
   ThreadRunSummary,
-  "providerStartingLabel" | "providerStartingLabelMsg" | "providerStarting"
+  "providerStartingLabel" | "providerStartingLabelMsg" | "providerStarting" | "modelLoading"
 > {
   const name = input.driver === undefined ? undefined : PROVIDER_DISPLAY_NAMES[input.driver];
   const label =
@@ -172,6 +172,7 @@ export function presentProviderStarting(input: {
   return {
     providerStartingLabel: markedTextEnglish([label]),
     providerStartingLabelMsg: label,
+    ...(name !== undefined && input.phase === "model-load" ? { modelLoading: true as const } : {}),
     ...(input.driver === undefined
       ? {}
       : { providerStarting: { instanceId: input.instanceId, driver: input.driver } }),

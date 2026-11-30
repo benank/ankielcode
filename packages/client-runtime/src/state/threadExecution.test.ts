@@ -120,13 +120,22 @@ describe("deriveThreadActivityRun", () => {
     ).toBe("Loading Qwen3 Coder");
   });
 
-  it("drops the loading label once the model answers and Pi clears the phase", () => {
+  it("flags only a model load for the loading light", () => {
     expect(
-      deriveThreadActivityRun(
-        openedTurnProjection(null, ["system_notice", "assistant_message"]),
-        providers,
-      )?.providerStartingLabel,
+      deriveThreadActivityRun(openedTurnProjection("model-load", []), providers)?.modelLoading,
+    ).toBe(true);
+    expect(
+      deriveThreadActivityRun(openedTurnProjection("mcp", []), providers)?.modelLoading,
     ).toBeUndefined();
+  });
+
+  it("drops the loading label once the model answers and Pi clears the phase", () => {
+    const run = deriveThreadActivityRun(
+      openedTurnProjection(null, ["system_notice", "assistant_message"]),
+      providers,
+    );
+    expect(run?.providerStartingLabel).toBeUndefined();
+    expect(run?.modelLoading).toBeUndefined();
   });
 
   it("still hides other startup phases once the run has any provider item", () => {

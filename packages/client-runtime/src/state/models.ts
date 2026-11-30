@@ -101,6 +101,8 @@ export interface ThreadRunSummary {
     readonly instanceId: ProviderInstanceId;
     readonly driver: ProviderDriverKind;
   };
+  /** A model server is loading the run's model; clients show the loading light instead of the logo. */
+  readonly modelLoading?: true;
   readonly sourcePlanRef?: {
     readonly threadId: ThreadId;
     readonly planId: PlanId;

@@ -1535,10 +1535,11 @@ export function ThreadThinkingRow(props: {
   readonly providerStartingLabel?: string | undefined;
   /** The starting provider, whose logo replaces the thinking icon. */
   readonly providerStartingDriver?: string | undefined;
+  readonly modelLoading?: boolean;
 }) {
   const gt = useGT();
   const label = props.providerStartingLabel ?? props.label ?? gt("Thinking");
-  const driver = props.providerStartingDriver;
+  const driver = props.modelLoading ? undefined : props.providerStartingDriver;
   return (
     <View
       accessible
@@ -1558,13 +1559,15 @@ export function ThreadThinkingRow(props: {
         iconSubtleColor={props.iconSubtleColor}
         label={label}
         pixel={
-          driver !== undefined
-            ? undefined
-            : props.providerStartingLabel !== undefined
-              ? "preparing"
-              : props.waiting
-                ? "waiting"
-                : "thinking"
+          props.modelLoading
+            ? "loading"
+            : driver !== undefined
+              ? undefined
+              : props.providerStartingLabel !== undefined
+                ? "preparing"
+                : props.waiting
+                  ? "waiting"
+                  : "thinking"
         }
         showIcon
       />
