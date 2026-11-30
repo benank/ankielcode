@@ -100,7 +100,7 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
 
   const horizontal = props.horizontal;
   const itemClass = horizontal
-    ? "flex h-9 cursor-pointer items-center gap-1.5 rounded-full px-3 text-sm text-muted-foreground outline-none hover:bg-foreground/8 focus-visible:bg-foreground/8 aria-pressed:bg-foreground/12 aria-pressed:text-foreground"
+    ? "flex size-9 cursor-pointer items-center justify-center rounded-full text-sm text-muted-foreground outline-none hover:bg-foreground/8 focus-visible:bg-foreground/8 aria-pressed:bg-foreground/12 aria-pressed:text-foreground"
     : "relative isolate flex w-full cursor-pointer aspect-square items-center justify-center rounded-md transition-colors hover:bg-foreground/10 focus-visible:bg-foreground/10 focus-visible:outline-none";
   const tooltipSide = horizontal ? "top" : PICKER_TOOLTIP_SIDE;
   return (
@@ -134,7 +134,7 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
           ref={sidebarContentRef}
           className={cn(
             "relative flex gap-1 p-1",
-            horizontal ? "w-max min-w-full" : "min-h-full flex-col",
+            horizontal ? "w-max min-w-full justify-center" : "min-h-full flex-col",
           )}
         >
           {!horizontal && selectedIndicatorTop !== null ? (
@@ -239,7 +239,6 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
                   }
                   {...(entry.accentColor ? { badgeClassName: "h-3 min-w-3 px-0.5 text-5xs" } : {})}
                 />
-                {horizontal ? <span>{entry.displayName}</span> : null}
               </Toolbar.Button>
             );
 

@@ -175,6 +175,8 @@ function adjacentModelPickerProvider(input: {
 
 const EMPTY_MODEL_JUMP_LABELS = new Map<string, string>();
 const MODEL_LIST_ESTIMATED_ITEM_SIZE = 32;
+const COMPOSER_LIST_PADDING_PX = 20;
+const COMPOSER_LIST_MAX_HEIGHT_PX = 244;
 // Rendered heights in `--spacing` units. Chrome is the search box and list padding, plus a 1px border.
 const ROW_UNITS = 8;
 const ROW_SEPARATOR_UNITS = 0.5;
@@ -307,13 +309,8 @@ function ModelPickerList({
         "relative min-h-0 overflow-hidden pr-px",
         focusRef &&
           "rounded-lg has-[>[role=listbox]:focus-visible]:outline-2 has-[>[role=listbox]:focus-visible]:-outline-offset-2 has-[>[role=listbox]:focus-visible]:outline-ring",
-        itemKeys.length === 0 ? "h-0" : focusRef ? "shrink" : "flex-1",
+        itemKeys.length === 0 ? "h-0" : "flex-1",
       )}
-      style={
-        focusRef && itemKeys.length > 0
-          ? { height: Math.min(244, itemKeys.length * MODEL_LIST_ESTIMATED_ITEM_SIZE + 20) }
-          : undefined
-      }
     >
       <ComboboxListVirtualized
         {...(focusRef ? { ref: focusRef, tabIndex: 0, "aria-label": gt("Models") } : {})}
@@ -1084,6 +1081,13 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                 ? "shrink bg-transparent"
                 : cn("flex-1 bg-muted/40", showSidebar && "border-l border-border/70"),
             )}
+            style={
+              props.composerLayout
+                ? {
+                    height: `min(calc(var(--spacing) * ${tallestTabUnits} + ${COMPOSER_LIST_PADDING_PX}px), ${COMPOSER_LIST_MAX_HEIGHT_PX}px)`,
+                  }
+                : undefined
+            }
           >
             {!props.composerLayout ? (
               <ComboboxSearchInput
