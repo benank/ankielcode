@@ -161,8 +161,76 @@ export function resetCreditChoice(
   };
 }
 
+/** Formats the parts of a reset time; clients supply their locale and 12/24-hour setting. */
+export interface ResetDateFormat {
+  /** Clock time, e.g. "6 PM" or "6:30 PM". */
+  readonly time: (date: Date) => string;
+  /** Short weekday, e.g. "Wed". */
+  readonly weekday: (date: Date) => string;
+  /** Short month and day, e.g. "Dec 11". */
+  readonly monthDay: (date: Date) => string;
+}
+
+/** @public */
+export function resetDateFormat(locale?: string, hour12?: boolean): ResetDateFormat {
+  const clock = hour12 === undefined ? {} : { hour12 };
+  const hour = new Intl.DateTimeFormat(locale, { hour: "numeric", ...clock });
+  const hourMinute = new Intl.DateTimeFormat(locale, {
+    hour: "numeric",
+    minute: "2-digit",
+    ...clock,
+  });
+  const weekday = new Intl.DateTimeFormat(locale, { weekday: "short" });
+  const monthDay = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" });
+  return {
+    time: (date) => (date.getMinutes() === 0 ? hour : hourMinute).format(date),
+    weekday: (date) => weekday.format(date),
+    monthDay: (date) => monthDay.format(date),
+  };
+}
+
+let defaultResetDateFormat: ResetDateFormat | undefined;
+
 /**
- * `full` reads "resets in 2h 5m", `in` reads "in 2h 5m", `refill` reads "↻ 2h 5m".
+ * "resets in 30m" under an hour, "resets at 6 PM" under 12 hours,
+ * "resets on Wed at 6 PM" under a week, then "resets on Dec 11".
+ * @public
+ */
+export function formatResetPhrase(
+  ms: number,
+  now: number,
+  resolve: MFunctionType = mFallback,
+  format: ResetDateFormat = (defaultResetDateFormat ??= resetDateFormat()),
+): string {
+  if (ms < HOUR) {
+    return resolve(msg("resets in {duration}", { duration: formatDuration(ms, resolve) }));
+  }
+  // @effect-diagnostics-next-line globalDate:off -- Intl formats the reset in the viewer's wall clock.
+  const date = new Date(now + ms);
+  const time = format.time(date);
+  if (ms < 12 * HOUR) {
+    return resolve(msg("resets at {time}", { time, $context: "usage limit, a clock time today" }));
+  }
+  if (ms < 7 * DAY) {
+    return resolve(
+      msg("resets on {day} at {time}", {
+        day: format.weekday(date),
+        time,
+        $context: "usage limit, a weekday and clock time",
+      }),
+    );
+  }
+  return resolve(
+    msg("resets on {date}", {
+      date: format.monthDay(date),
+      $context: "usage limit, a month and day",
+    }),
+  );
+}
+
+/**
+ * `full` reads "resets at 6 PM" (see `formatResetPhrase`), `in` reads "in 2h 5m",
+ * `refill` reads "↻ 2h 5m".
  * @public
  */
 export function formatResetsIn(
@@ -170,17 +238,18 @@ export function formatResetsIn(
   now: number,
   resolve: MFunctionType = mFallback,
   style: "full" | "in" | "refill" = "full",
+  format?: ResetDateFormat,
 ): string | null {
   const countdown = resetCountdown(window, now);
   if (countdown === null) return null;
   if (countdown.kind === "now") return resolve(msg("resets now"));
   if (countdown.kind === "momentarily") return resolve(msg("Resets momentarily"));
+  if (style === "full") return formatResetPhrase(countdown.ms, now, resolve, format);
   const duration = formatDuration(countdown.ms, resolve);
   if (style === "in") {
     return resolve(
       msg("in {duration}", { duration, $context: "time until a usage window resets" }),
     );
   }
-  if (style === "refill") return resolve(msg("↻ {duration}", { duration }));
-  return resolve(msg("resets in {duration}", { duration }));
+  return resolve(msg("↻ {duration}", { duration }));
 }

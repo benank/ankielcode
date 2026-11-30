@@ -150,7 +150,7 @@ function UsageLimitsBreakdown({
           return (
             <section
               key={account.key}
-              className="col-span-3 grid grid-cols-subgrid gap-y-1 border-t border-border/60 pt-2"
+              className="col-span-3 grid grid-cols-subgrid gap-y-1 border-t border-border/60 pt-2 first:border-t-0 first:pt-0"
             >
               <h3 className="col-span-3 flex min-w-0 items-center gap-2 text-xs font-medium">
                 <ProviderInstanceIcon
@@ -274,8 +274,9 @@ function ContextWindowUsage({ usage }: { readonly usage: ContextWindowSnapshot }
               {gt("{used}% used", { used })}
             </span>
             <span className="text-muted-foreground tabular-nums">
-              {gt("{tokens} tokens left", {
-                tokens: formatContextWindowTokens(usage.remainingTokens),
+              {gt("{used} of {max} tokens", {
+                used: usedTokens,
+                max: formatContextWindowTokens(maxTokens),
               })}
             </span>
           </div>
@@ -295,12 +296,6 @@ function ContextWindowUsage({ usage }: { readonly usage: ContextWindowSnapshot }
               style={{ width: `${used}%` }}
             />
           </div>
-          <span className="text-xs text-muted-foreground tabular-nums">
-            {gt("{used} of {max} tokens", {
-              used: formatContextWindowTokens(usage.usedTokens),
-              max: formatContextWindowTokens(maxTokens),
-            })}
-          </span>
         </>
       ) : (
         <span className="text-xs text-muted-foreground tabular-nums">

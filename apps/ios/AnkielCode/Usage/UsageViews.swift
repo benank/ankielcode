@@ -108,7 +108,7 @@ struct UsageAccountCard: View {
   }
 }
 
-/// The thread's context window: used and left, a meter, the token breakdown when the provider
+/// The thread's context window: used of max, a meter, the token breakdown when the provider
 /// reports one, and compaction (RN `ContextWindowCard`).
 struct ContextWindowCard: View {
   let window: ContextWindowSnapshot
@@ -128,12 +128,8 @@ struct ContextWindowCard: View {
       }
       if let maxTokens = window.maxTokens, maxTokens > 0 {
         CapsuleMeter(value: window.usedPercentage ?? 0, tint: window.tint, height: 8)
-        HStack {
-          TechLabel(String(localized: "\(window.usedTokens.formatted()) of \(maxTokens.formatted()) tokens"), small: true)
-          Spacer(minLength: Spacing.sm)
-          TechLabel(String(localized: "\(ContextWindow.formatTokens(window.remainingTokens)) tokens left"), small: true)
-        }
-        .foregroundStyle(Palette.textTertiary)
+        TechLabel(String(localized: "\(ContextWindow.formatTokens(window.usedTokens)) of \(ContextWindow.formatTokens(maxTokens)) tokens"), small: true)
+          .foregroundStyle(Palette.textTertiary)
       } else {
         TechLabel(String(localized: "\(ContextWindow.formatTokens(window.usedTokens)) tokens used"))
           .foregroundStyle(Palette.textSecondary)

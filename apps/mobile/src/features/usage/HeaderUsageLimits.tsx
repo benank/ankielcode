@@ -230,8 +230,9 @@ function ContextWindowCard({ target }: { readonly target: UsageLimitsRouteParams
               {gt("{used}% used", { used })}
             </Text>
             <Text className="text-xs font-ankiel-medium tabular-nums text-foreground">
-              {gt("{tokens} tokens left", {
-                tokens: formatContextWindowTokens(usage.remainingTokens),
+              {gt("{used} of {max} tokens", {
+                used: formatContextWindowTokens(usage.usedTokens),
+                max: formatContextWindowTokens(maxTokens),
               })}
             </Text>
           </View>
@@ -252,12 +253,6 @@ function ContextWindowCard({ target }: { readonly target: UsageLimitsRouteParams
             />
             <View style={{ flex: 100 - used }} />
           </View>
-          <Text className="text-right text-xs tabular-nums text-foreground-tertiary">
-            {gt("{used} of {max} tokens", {
-              used: formatContextWindowTokens(usage.usedTokens),
-              max: formatContextWindowTokens(maxTokens),
-            })}
-          </Text>
         </View>
       ) : (
         <Text className="text-xs tabular-nums text-foreground-muted">

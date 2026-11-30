@@ -17,7 +17,7 @@ import {
   type ResetCreditChoice,
 } from "@ankielcode/shared/usageLimits";
 import { GaugeIcon, TrendingDownIcon, TrendingUpIcon } from "lucide-react";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useLocale, useMessages } from "gt-react";
 import { Fragment, useLayoutEffect, useState } from "react";
 
 import { usePrimarySettings } from "../../hooks/useSettings";
@@ -26,7 +26,7 @@ import { environmentPresentations } from "../../state/presentation";
 import { useEnvironmentScope, readEnvironmentScope } from "../../state/session";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { formatUpcomingTimestamp } from "../../timestampFormat";
+import { formatUpcomingTimestamp, usageResetDateFormat } from "../../timestampFormat";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -120,6 +120,11 @@ export function usePaceMark(timeLeft: number | null) {
   return [setBar, roomy ? paceMarkStyles(timeLeft) : null] as const;
 }
 
+export function useResetDateFormat() {
+  const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
+  return usageResetDateFormat(timestampFormat, useLocale());
+}
+
 function WindowBar({
   color,
   window,
@@ -134,7 +139,8 @@ function WindowBar({
   const m = useMessages();
   const remaining = remainingPercent(window);
   const timeLeft = paceRemainingPercent(window, now);
-  const resetsIn = formatResetsIn(window, now, m);
+  const resetsIn = formatResetsIn(window, now, m, "full", useResetDateFormat());
+  const countdown = formatResetsIn(window, now, m, "in");
   const resetsAt = window.resetsAt
     ? formatUpcomingTimestamp(window.resetsAt, timestampFormat, now, undefined, m)
     : null;
@@ -186,8 +192,8 @@ function WindowBar({
           </span>
           {resetsAt ? (
             <span className="text-muted-foreground">
-              {resetsIn
-                ? gt("Resets {resetsAt} · {resetsIn}", { resetsAt, resetsIn })
+              {countdown
+                ? gt("Resets {resetsAt} · {resetsIn}", { resetsAt, resetsIn: countdown })
                 : gt("Resets {resetsAt}", { resetsAt })}
             </span>
           ) : null}
@@ -216,6 +222,7 @@ export function LimitWindows({
   const color = normalizeProviderAccentColor(accentColor) ?? barColor(driver);
   const gt = useGT();
   const m = useMessages();
+  const resetFormat = useResetDateFormat();
   return (
     <div
       className={
@@ -223,11 +230,11 @@ export function LimitWindows({
           ? "col-span-3 grid grid-cols-subgrid gap-y-0.5"
           : compact
             ? "grid grid-cols-[minmax(0,15rem)_minmax(3rem,1fr)_auto] gap-x-3 gap-y-0.5"
-            : "grid grid-cols-[11rem_minmax(0,1fr)_7rem] gap-x-4 gap-y-1"
+            : "grid grid-cols-[11rem_minmax(0,1fr)_auto] gap-x-4 gap-y-1"
       }
     >
       {windows.map((window) => {
-        const resetsIn = formatResetsIn(window, now, m);
+        const resetsIn = formatResetsIn(window, now, m, "full", resetFormat);
         return (
           <Fragment key={window.id}>
             <span className="flex min-w-0 items-center gap-2 text-xs">
@@ -237,7 +244,7 @@ export function LimitWindows({
               </span>
             </span>
             <WindowBar color={color} window={window} now={now} />
-            <span className="text-end text-xs whitespace-nowrap text-muted-foreground tabular-nums">
+            <span className="self-center text-end text-xs whitespace-nowrap text-muted-foreground tabular-nums">
               {resetsIn ?? ""}
             </span>
           </Fragment>

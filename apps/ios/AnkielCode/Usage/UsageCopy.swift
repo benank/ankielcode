@@ -10,14 +10,33 @@ enum UsageCopy {
     return Duration.seconds(Int(seconds)).formatted(.units(allowed: units, width: .narrow, maximumUnitCount: 2, zeroValueUnits: .show(length: 1)))
   }
 
-  /// "resets in 2h 5m" (`full`) or just "2h 5m" (`compact`).
+  /// "resets at 6 PM" (`full`, see `resetPhrase`) or just "2h 5m" (`compact`).
   static func reset(_ window: UsageWindow, now: Date, compact: Bool = false) -> String? {
     switch UsageLimits.resetCountdown(window, now: now) {
     case nil: nil
     case .now: String(localized: "resets now", comment: "usage limit")
     case .momentarily: String(localized: "Resets momentarily")
-    case .after(let seconds): compact ? duration(seconds) : String(localized: "resets in \(duration(seconds))")
+    case .after(let seconds): compact ? duration(seconds) : resetPhrase(seconds, now: now)
     }
+  }
+
+  /// "resets in 30m" under an hour, "resets at 6 PM" under 12 hours, "resets on Wed at 6 PM" under
+  /// a week, then "resets on Dec 11" (RN `formatResetPhrase`).
+  static func resetPhrase(_ seconds: TimeInterval, now: Date) -> String {
+    if seconds < 3600 { return String(localized: "resets in \(duration(seconds))") }
+    let date = now.addingTimeInterval(seconds)
+    let time = Calendar.current.component(.minute, from: date) == 0
+      ? date.formatted(.dateTime.hour())
+      : date.formatted(date: .omitted, time: .shortened)
+    if seconds < 12 * 3600 {
+      return String(localized: "resets at \(time)", comment: "usage limit, a clock time today")
+    }
+    if seconds < 7 * 86_400 {
+      let day = date.formatted(.dateTime.weekday(.abbreviated))
+      return String(localized: "resets on \(day) at \(time)", comment: "usage limit, a weekday and clock time")
+    }
+    let monthDay = date.formatted(.dateTime.month(.abbreviated).day())
+    return String(localized: "resets on \(monthDay)", comment: "usage limit, a month and day")
   }
 
   /// "↻ +40% in 2h 5m": a pooled window's next refill.

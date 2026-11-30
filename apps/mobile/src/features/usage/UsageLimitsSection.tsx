@@ -19,6 +19,7 @@ import {
 } from "@ankielcode/shared/usageLimits";
 import {
   formatDuration,
+  formatResetPhrase,
   limitsNotice,
   resetCreditChoice,
 } from "@ankielcode/shared/usageLimitsCopy";
@@ -391,8 +392,10 @@ export function resetLabels(
     const momentarily = resolve(msg("Resets momentarily"));
     return { full: momentarily, compact: momentarily };
   }
-  const duration = formatDuration(countdown.ms, resolve);
-  return { full: resolve(msg("resets in {duration}", { duration })), compact: duration };
+  return {
+    full: formatResetPhrase(countdown.ms, now, resolve),
+    compact: formatDuration(countdown.ms, resolve),
+  };
 }
 
 export function refillLabel(

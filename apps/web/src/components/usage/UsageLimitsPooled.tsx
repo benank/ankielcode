@@ -39,7 +39,14 @@ import { Button } from "../ui/button";
 import { ClaudeAI, OpenAI } from "../Icons";
 import { Alert, AlertDescription } from "../ui/alert";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
+import {
+  PaceIcon,
+  ResetCreditDialog,
+  barColor,
+  usePaceMark,
+  useResetCredit,
+  useResetDateFormat,
+} from "./UsageLimits";
 import {
   collectExternalUsageLinks,
   collectLimitNotices,
@@ -333,7 +340,7 @@ function SegmentTriggers({
   const timeLeft = paceRemainingPercent(window, now);
   const [segmentRef, paceMark] = usePaceMark(timeLeft);
   const m = useMessages();
-  const resetsIn = formatResetsIn(window, now, m);
+  const resetsIn = formatResetsIn(window, now, m, "full", useResetDateFormat());
   const refillIn = formatResetsIn(window, now, m, "refill");
   const credits = account.limits.resetCredits?.availableCount ?? 0;
   const gt = useGT();

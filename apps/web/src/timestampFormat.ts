@@ -1,4 +1,5 @@
 import { type TimestampFormat } from "@ankielcode/contracts/settings";
+import { type ResetDateFormat, resetDateFormat } from "@ankielcode/shared/usageLimitsCopy";
 import { msg } from "gt-react";
 
 import { DEFAULT_LOCALE } from "./i18n/locales";
@@ -199,6 +200,27 @@ export function formatDateTimeTimestamp(isoDate: string, timestampFormat: Timest
     dateTimeFormatterCache.set(timestampFormat, formatter);
   }
   return formatter.format(date);
+}
+
+const resetDateFormatCache = new Map<string, ResetDateFormat>();
+
+/** Clock time in the regional locale and 12/24-hour setting; day and month names in the UI language. */
+export function usageResetDateFormat(
+  timestampFormat: TimestampFormat,
+  uiLocale: string,
+): ResetDateFormat {
+  const key = `${timestampFormat}:${uiLocale}`;
+  let format = resetDateFormatCache.get(key);
+  if (!format) {
+    const clock = resetDateFormat(
+      timestampLocale,
+      timestampFormat === "locale" ? undefined : timestampFormat === "12-hour",
+    );
+    const names = resetDateFormat(uiLocale);
+    format = { time: clock.time, weekday: names.weekday, monthDay: names.monthDay };
+    resetDateFormatCache.set(key, format);
+  }
+  return format;
 }
 
 /** A wall-clock `H:MM` or `HH:MM` that names no date or zone, such as a daily schedule's time. */
