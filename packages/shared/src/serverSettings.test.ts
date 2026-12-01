@@ -10,7 +10,9 @@ import { resolveProjectScripts } from "./projectScripts.ts";
 import {
   applyServerSettingsPatch,
   fallbackTextGenerationModelSelection,
+  findLocalModelServerProviders,
   modelPreferencesMigrationPatch,
+  permissionReviewFallbackModelSelections,
   resolveModelPreferences,
   isModelSelectionProviderEnabled,
   resolveSourceControlWriterModelSelection,
@@ -72,6 +74,69 @@ describe("fallbackTextGenerationModelSelection", () => {
       (instanceId) => instanceId === configured,
     );
     expect(fallback).toEqual({ instanceId: configured, model: "claude-haiku-5-5" });
+  });
+});
+
+describe("permissionReviewFallbackModelSelections", () => {
+  const claudeWork = ProviderInstanceId.make("claude_work");
+  const providerInstances = {
+    [claudeWork]: { driver: ProviderDriverKind.make("claudeAgent"), config: {} },
+  };
+
+  it("tries Sonnet, then Luna, then the text generation model when nothing is pinned", () => {
+    const textGenerationModelSelection = { instanceId: claudeWork, model: "claude-haiku-5-5" };
+    const selections = permissionReviewFallbackModelSelections(
+      { ...DEFAULT_SERVER_SETTINGS, providerInstances, textGenerationModelSelection },
+      (instanceId) => instanceId !== "claudeAgent",
+    );
+    expect(selections.slice(0, 3)).toEqual([
+      { instanceId: claudeWork, model: "claude-sonnet-5-5" },
+      { instanceId: "codex", model: "gpt-6-luna" },
+      textGenerationModelSelection,
+    ]);
+  });
+
+  it("puts a pinned model first and lists each candidate once", () => {
+    const pinned = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6-luna" };
+    const selections = permissionReviewFallbackModelSelections(
+      { ...DEFAULT_SERVER_SETTINGS, permissionReviewModelSelection: pinned },
+      () => true,
+    );
+    expect(selections[0]).toEqual(pinned);
+    expect(selections.filter((selection) => selection.model === "gpt-6-luna")).toHaveLength(1);
+  });
+
+  it("round-trips the setting through a patch", () => {
+    const pinned = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6-luna" };
+    const settings = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      permissionReviewModelSelection: pinned,
+    });
+    expect(settings.permissionReviewModelSelection).toEqual(pinned);
+    expect(
+      applyServerSettingsPatch(settings, { permissionReviewModelSelection: null })
+        .permissionReviewModelSelection,
+    ).toBeNull();
+  });
+});
+
+describe("findLocalModelServerProviders", () => {
+  it("finds enabled instances with a model server URL", () => {
+    const pi = ProviderDriverKind.make("pi");
+    expect(
+      findLocalModelServerProviders({
+        [ProviderInstanceId.make("pi_spark")]: {
+          driver: pi,
+          enabled: true,
+          config: { modelServerUrl: "http://spark:9292/v1", modelServerApiKey: "key" },
+        },
+        [ProviderInstanceId.make("pi_off")]: {
+          driver: pi,
+          enabled: false,
+          config: { modelServerUrl: "http://off:8080/v1" },
+        },
+        [ProviderInstanceId.make("pi_plain")]: { driver: pi, config: { modelServerUrl: "" } },
+      }),
+    ).toEqual([{ instanceId: "pi_spark", baseUrl: "http://spark:9292/v1", apiKey: "key" }]);
   });
 });
 

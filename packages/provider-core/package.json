@@ -31,6 +31,10 @@
       "types": "./src/server/collectStreamText.ts",
       "import": "./src/server/collectStreamText.ts"
     },
+    "./server/decisionModelClient": {
+      "types": "./src/server/decisionModelClient.ts",
+      "import": "./src/server/decisionModelClient.ts"
+    },
     "./server/driver": {
       "types": "./src/server/driver.ts",
       "import": "./src/server/driver.ts"
@@ -142,6 +146,14 @@
     "./server/selectionTransition": {
       "types": "./src/server/selectionTransition.ts",
       "import": "./src/server/selectionTransition.ts"
+    },
+    "./server/shellCommandSafety": {
+      "types": "./src/server/shellCommandSafety.ts",
+      "import": "./src/server/shellCommandSafety.ts"
+    },
+    "./server/ToolApprovalReviews": {
+      "types": "./src/server/ToolApprovalReviews.ts",
+      "import": "./src/server/ToolApprovalReviews.ts"
     },
     "./server/snapshot": {
       "types": "./src/server/snapshot.ts",

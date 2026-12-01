@@ -325,10 +325,7 @@ export function buildPiRpcLaunch(input: {
         ? { [ANKIEL_PI_MCP_EXTENSION_PATH_ENV]: input.extensionPath }
         : {}),
       ...(hasAnkielExtension && input.runtimeMode !== undefined
-        ? {
-            [ANKIEL_PI_RUNTIME_MODE_ENV]:
-              input.runtimeMode === "auto" ? "approval-required" : input.runtimeMode,
-          }
+        ? { [ANKIEL_PI_RUNTIME_MODE_ENV]: input.runtimeMode }
         : {}),
       ...(hasAnkielMcp && input.mcpSession !== undefined
         ? {

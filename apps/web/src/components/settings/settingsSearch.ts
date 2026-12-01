@@ -311,6 +311,16 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "permission-review-model",
+    title: msg("Permission review model"),
+    to: "/settings/threads",
+    scope: "environment",
+    environmentOnly: true,
+    searchTerms: [
+      msg("auto permissions reviewer shell command approval safety local model spark sonnet luna"),
+    ],
+  },
+  {
     id: "color-scheme",
     title: msg("Color scheme"),
     to: "/settings/appearance",

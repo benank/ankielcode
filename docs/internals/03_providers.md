@@ -32,6 +32,10 @@ clients read declared capabilities, never provider names.
   context handoff for forks). A capability left enabled that fails at runtime is a bug.
 - **Never emulate missing permission modes.** Expose only modes the provider enforces natively; do
   not fake a mode by auto-answering approvals in Ankiel. Unoffered stored modes fall back to Supervised.
+  The exception is a provider whose blocking tool hook Ankiel owns (Pi). In every mode but Full
+  access, its adapter confirms shell commands `classifyShellCommand` proves read-only, and Auto asks
+  [`ToolApprovalReviewer`](../../apps/server/src/permissionReview/ToolApprovalReviewer.ts) through
+  `ToolApprovalReviews`. Both act only on a call the adapter received in full; anything unsure asks.
   Pass native approval and question option IDs through unchanged, and ensure every request can be
   declined.
 - **Hide plan mode unless it produces proposed-plan cards.**

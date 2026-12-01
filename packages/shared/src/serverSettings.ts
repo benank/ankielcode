@@ -12,12 +12,14 @@ import {
   resolveTextGenerationSelectionEnabled,
   textGeneratorForSelection,
   isProviderTextGenerationCapable,
+  isSecretReference,
   type ModelSelection,
   type ProjectId,
   type ProjectScopedServerSettingKey,
   ProjectSettingsOverrides,
   ProviderDriverKind,
   ProviderInstanceId,
+  type SecretReference,
   type ServerProvider,
   ServerSettings,
   type ServerSettingsPatch,
@@ -147,6 +149,84 @@ export function resolveSpeechPostProcessingModelSelection(
     isTextGenerationTargetUsable(settings, providers, selection.instanceId)
     ? selection
     : settings.textGenerationModelSelection;
+}
+
+/** Auto permission review tries these, in order, on every enabled instance of their driver. */
+export const PERMISSION_REVIEW_FALLBACK_MODELS = [
+  { driver: ProviderDriverKind.make("claudeAgent"), model: "claude-sonnet-5-5" },
+  { driver: ProviderDriverKind.make("codex"), model: "gpt-6-luna" },
+] as const;
+
+/**
+ * Models to ask for a permission review, best first: the pinned model, then the built-in fallbacks
+ * on enabled instances, then the text generation model and the general text fallback.
+ */
+export function permissionReviewFallbackModelSelections(
+  settings: Pick<
+    ServerSettings,
+    "permissionReviewModelSelection" | "providerInstances" | "textGenerationModelSelection"
+  >,
+  isEnabled: (instanceId: ProviderInstanceId, driver: ProviderDriverKind, model: string) => boolean,
+): ModelSelection[] {
+  const { providerInstances } = settings;
+  const instancesFor = (driver: ProviderDriverKind) => [
+    defaultInstanceIdForDriver(driver),
+    ...Object.entries(providerInstances).flatMap(([instanceId, instance]) =>
+      instance.driver === driver ? [ProviderInstanceId.make(instanceId)] : [],
+    ),
+  ];
+  const builtIn = PERMISSION_REVIEW_FALLBACK_MODELS.flatMap(({ driver, model }) =>
+    instancesFor(driver).flatMap((instanceId) => {
+      const instance = providerInstances[instanceId];
+      return (instance === undefined || instance.driver === driver) &&
+        isEnabled(instanceId, driver, model)
+        ? [{ instanceId, model }]
+        : [];
+    }),
+  );
+  const candidates = [
+    settings.permissionReviewModelSelection,
+    ...builtIn,
+    settings.textGenerationModelSelection,
+    fallbackTextGenerationModelSelection(providerInstances, isEnabled),
+  ];
+  const seen = new Set<string>();
+  return candidates.filter((selection): selection is ModelSelection => {
+    if (!selection) return false;
+    const key = `${selection.instanceId}\u0000${selection.model}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+export interface LocalModelServerProvider {
+  readonly instanceId: ProviderInstanceId;
+  readonly baseUrl: string;
+  readonly apiKey: string | SecretReference | null;
+}
+
+/** Enabled instances pointed at an OpenAI-compatible model server, such as Pi on a local vLLM. */
+export function findLocalModelServerProviders(
+  providerInstances: ServerSettings["providerInstances"],
+): LocalModelServerProvider[] {
+  return Object.entries(providerInstances).flatMap(([instanceId, instance]) => {
+    if (!resolveProviderInstanceEnabled(instance) || !Predicate.isObject(instance.config)) {
+      return [];
+    }
+    const { modelServerUrl, modelServerApiKey } = instance.config as {
+      readonly modelServerUrl?: unknown;
+      readonly modelServerApiKey?: unknown;
+    };
+    const baseUrl = typeof modelServerUrl === "string" ? modelServerUrl.trim() : "";
+    if (baseUrl === "") return [];
+    const apiKey =
+      isSecretReference(modelServerApiKey) ||
+      (typeof modelServerApiKey === "string" && modelServerApiKey.trim() !== "")
+        ? modelServerApiKey
+        : null;
+    return [{ instanceId: ProviderInstanceId.make(instanceId), baseUrl, apiKey }];
+  });
 }
 
 function shouldReplaceTextGenerationModelSelection(
@@ -544,6 +624,9 @@ export function applyServerSettingsPatch(
       : {}),
     ...(patch.speechPostProcessingModelSelection !== undefined
       ? { speechPostProcessingModelSelection: patch.speechPostProcessingModelSelection }
+      : {}),
+    ...(patch.permissionReviewModelSelection !== undefined
+      ? { permissionReviewModelSelection: patch.permissionReviewModelSelection }
       : {}),
     ...(patch.defaultProjectScripts !== undefined
       ? { defaultProjectScripts: patch.defaultProjectScripts }

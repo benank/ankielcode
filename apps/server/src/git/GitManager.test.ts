@@ -192,6 +192,7 @@ function createTextGeneration(
       }),
     generateTranscriptionPostProcessing: () =>
       Effect.succeed({ transcription: "processed transcript" }),
+    reviewToolApproval: () => Effect.succeed({ decision: "ask", reason: "test" }),
     ...overrides,
   };
 
@@ -231,6 +232,7 @@ function createTextGeneration(
       ),
     generateTranscriptionPostProcessing: (input) =>
       implementation.generateTranscriptionPostProcessing(input),
+    reviewToolApproval: (input) => implementation.reviewToolApproval(input),
   };
 }
 

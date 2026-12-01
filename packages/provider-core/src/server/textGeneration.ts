@@ -7,6 +7,7 @@ import type {
 } from "@ankielcode/contracts";
 import type * as Effect from "effect/Effect";
 
+import type { ToolReviewRequest } from "./decisionModelClient.ts";
 import type { TextGenerationPolicy } from "./textGenerationPolicy.ts";
 import type { ThreadTitleForkSource } from "./textGenerationPrompts.ts";
 
@@ -68,6 +69,15 @@ export interface TranscriptionPostProcessingResult {
   transcription: string;
 }
 
+export interface ToolApprovalReviewInput extends ToolReviewRequest {
+  modelSelection: ModelSelection;
+}
+
+export interface ToolApprovalReviewOutput {
+  decision: "allow" | "deny" | "ask";
+  reason: string;
+}
+
 export interface ProviderTextGeneration {
   readonly generateTranscriptionPostProcessing: (
     input: TranscriptionPostProcessingInput,
@@ -84,4 +94,8 @@ export interface ProviderTextGeneration {
   readonly generateThreadTitle: (
     input: ThreadTitleGenerationInput,
   ) => Effect.Effect<ThreadTitleGenerationResult, TextGenerationError>;
+
+  readonly reviewToolApproval: (
+    input: ToolApprovalReviewInput,
+  ) => Effect.Effect<ToolApprovalReviewOutput, TextGenerationError>;
 }

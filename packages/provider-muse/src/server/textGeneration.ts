@@ -24,6 +24,7 @@ import { museModelCapabilities, resolveMuseReasoningEffort } from "./modelCatalo
 import { isMuseUsageLimitFailure } from "./usageLimits.ts";
 import type { ProviderTextGeneration } from "@ankielcode/provider-core/server/textGeneration";
 import {
+  buildToolApprovalReviewPrompt,
   generatedThreadTitle,
   TranscriptionPostProcessingOutput,
 } from "@ankielcode/provider-core/server/textGenerationOperations";
@@ -379,10 +380,20 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
         modelSelection: input.modelSelection,
       });
     });
+  const reviewToolApproval: ProviderTextGeneration["reviewToolApproval"] = Effect.fn(
+    "MuseTextGeneration.reviewToolApproval",
+  )(function* (input) {
+    return yield* runMuseJson({
+      operation: "reviewToolApproval",
+      ...buildToolApprovalReviewPrompt(input),
+      modelSelection: input.modelSelection,
+    });
+  });
   return {
     generateCommitMessage,
     generateBranchName,
     generateThreadTitle,
     generateTranscriptionPostProcessing,
+    reviewToolApproval,
   } satisfies ProviderTextGeneration;
 });

@@ -248,6 +248,7 @@
     "speechModelUnloadTimeout": "min_15",
     "speechProjectCustomWords": [],
     "speechPostProcessingModelSelection": null,
+    "permissionReviewModelSelection": null,
     "projectAgentBrowserAccessOverrides": {},
     "defaultAutoPull": false,
     "defaultProjectScripts": [],

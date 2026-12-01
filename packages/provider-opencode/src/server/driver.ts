@@ -226,6 +226,11 @@ function selectOpenCodeRuntimeTextGeneration(
         v1: v1.generateTranscriptionPostProcessing(input),
         v2: v2.generateTranscriptionPostProcessing(input),
       }),
+    reviewToolApproval: (input) =>
+      byOpenCodeRuntime(resolve, {
+        v1: v1.reviewToolApproval(input),
+        v2: v2.reviewToolApproval(input),
+      }),
   };
 }
 

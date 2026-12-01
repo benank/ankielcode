@@ -88,6 +88,15 @@ function toolInputSummary(input: unknown): string {
     " more characters not shown (sha256 " + hash + ")";
 }
 
+// Pi also expands "~" and strips a leading "@"; those paths are left to the approval prompt.
+function isInsideWorkspace(input: unknown, cwd: unknown): boolean {
+  if (typeof cwd !== "string" || cwd === "") return false;
+  const path = typeof input === "object" && input !== null ? (input as { path?: unknown }).path : undefined;
+  if (typeof path !== "string" || path.trim() === "" || /^[~@]/.test(path)) return false;
+  const relative = NodePath.relative(NodePath.resolve(cwd), NodePath.resolve(cwd, path));
+  return relative !== "" && relative !== ".." && !relative.startsWith(".." + NodePath.sep) && !NodePath.isAbsolute(relative);
+}
+
 function parseSseOrJson(body: string, contentType: string): JsonRpcResponse {
   if (contentType.includes("text/event-stream")) {
     for (const line of body.split("\\n")) {
@@ -371,6 +380,10 @@ export default async function ankielMcpExtension(pi: ExtensionAPI) {
       return;
     }
     if (mode === "auto-accept-edits" && FILE_CHANGE_TOOLS.has(event.toolName)) {
+      return;
+    }
+    // Auto allows edits inside the workspace; anything else goes to Ankiel's reviewer.
+    if (mode === "auto" && FILE_CHANGE_TOOLS.has(event.toolName) && isInsideWorkspace(event.input, ctx.cwd)) {
       return;
     }
     const approved = await ctx.ui.confirm(

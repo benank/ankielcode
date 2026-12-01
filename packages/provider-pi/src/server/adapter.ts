@@ -55,6 +55,11 @@ import { mergeProviderInstanceEnvironment } from "@ankielcode/provider-core/serv
 import * as IdAllocator from "@ankielcode/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@ankielcode/provider-core/server/ProviderAdapter";
 import * as ProviderContinuationRequests from "@ankielcode/provider-core/server/ProviderContinuationRequests";
+import * as ToolApprovalReviews from "@ankielcode/provider-core/server/ToolApprovalReviews";
+import {
+  classifyShellCommand,
+  normalizeCommandApprovalPattern,
+} from "@ankielcode/provider-core/server/shellCommandSafety";
 import {
   ProviderAdapterDriverCreateError,
   type ProviderAdapterDriver,
@@ -234,6 +239,10 @@ export interface PiAdapterV2Options {
       request: ProviderContinuationRequests.ProviderContinuationRequest,
     ) => Effect.Effect<void>;
   };
+  /** Decides tool calls in Auto mode; without it, Auto asks like Supervised. */
+  readonly reviewToolApproval?: (
+    request: ToolApprovalReviews.ToolApprovalReviewRequest,
+  ) => Effect.Effect<ToolApprovalReviews.ToolApprovalReviewResult>;
 }
 
 function contentText(content: unknown): string {
@@ -442,6 +451,8 @@ interface PendingPiPrompt {
   readonly method: "select" | "confirm" | "input" | "editor";
   readonly questionId: string;
   readonly approvalKey: string;
+  /** Set for a single-command bash call, so "Always allow" also covers its subcommand. */
+  readonly commandPattern?: string | undefined;
   readonly expiresAt: number | null;
   expirationFiber: Fiber.Fiber<void> | null;
   runtimeRequest: OrchestrationV2RuntimeRequest;
@@ -468,6 +479,35 @@ function piApprovalRequestKind(title: string): "command" | "file-change" {
     (PI_FILE_CHANGE_TOOLS as ReadonlyArray<string>).includes(toolName)
     ? "file-change"
     : "command";
+}
+
+const decodeToolInputSummary = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
+);
+
+/**
+ * Only Ankiel's own tool hook asks "Allow <tool>?" with the input as JSON. A summary cut for length
+ * does not parse, so the part a reviewer would not see always goes to the person.
+ */
+function piToolCallApproval(title: string, message: string | undefined) {
+  const toolName = /^Allow (\S+)\?$/.exec(title)?.[1];
+  if (toolName === undefined || message === undefined) return undefined;
+  const toolInput = Option.getOrUndefined(decodeToolInputSummary(message));
+  return toolInput === undefined ? undefined : { toolName, toolInput };
+}
+
+const PI_SHELL_TOOLS = new Set(["bash", "sh", "zsh"]);
+
+function piShellCommand(call: { readonly toolName: string; readonly toolInput: unknown }) {
+  const command = PI_SHELL_TOOLS.has(call.toolName)
+    ? recordField(call.toolInput, "command")
+    : undefined;
+  return typeof command === "string" ? command : undefined;
+}
+
+/** The person's words for this turn, without inline handoff context or any tool output. */
+function piTurnUserPrompt(turn: ActivePiTurn) {
+  return turn.turnInput.message.text.slice(turn.turnInput.inlineContextLength ?? 0);
 }
 
 /** Pi 1.4.0 rejects prompts with this when they race a compaction it already started. */
@@ -714,6 +754,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       // FIFO per prefix: the extension asks each follow-up right after its own select is answered.
       const customAnswerFollowUps = new Map<string, string[]>();
       const sessionApprovals = new Set<string>();
+      const sessionCommandPatterns = new Set<string>();
+      // Auto-mode reviews in flight, by Pi's dialog id; Stop and relaunch interrupt them.
+      const toolReviews = new Map<string, Fiber.Fiber<void>>();
       // Async pi-subagents runs launched in this session, by async id, until they settle.
       const piAsyncRuns = new Map<
         string,
@@ -1873,6 +1916,12 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         const pending = Array.from(pendingPrompts.values());
         pendingPrompts.clear();
         customAnswerFollowUps.clear();
+        const reviews = Array.from(toolReviews.values());
+        toolReviews.clear();
+        // Not awaited: a provider CLI's teardown must not hold up Stop.
+        yield* Effect.forEach(reviews, (review) => Effect.forkIn(Fiber.interrupt(review), scope), {
+          discard: true,
+        });
         yield* Effect.forEach(pending, (prompt) => cancelPrompt(prompt, resolvedAt), {
           discard: true,
         });
@@ -1984,18 +2033,98 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           return;
         }
         const approvalTitle = recordString(event, "title") ?? "";
-        const approvalKey = `${approvalTitle.length}:${approvalTitle}${recordString(event, "message") ?? ""}`;
-        if (method === "confirm" && sessionApprovals.has(approvalKey)) {
-          yield* connection.send({
-            type: "extension_ui_response",
-            id: nativeRequestId,
-            confirmed: true,
-          });
+        const approvalMessage = recordString(event, "message");
+        const approvalKey = `${approvalTitle.length}:${approvalTitle}${approvalMessage ?? ""}`;
+        const toolCall =
+          method === "confirm" ? piToolCallApproval(approvalTitle, approvalMessage) : undefined;
+        const command = toolCall === undefined ? undefined : piShellCommand(toolCall);
+        const commandPattern =
+          command === undefined ? undefined : normalizeCommandApprovalPattern(command);
+        const confirm = (confirmed: boolean) =>
+          connection.send({ type: "extension_ui_response", id: nativeRequestId, confirmed });
+        const presentPrompt = (createdAt: DateTime.Utc) =>
+          presentPromptFor(event, method, nativeRequestId, approvalKey, commandPattern, createdAt);
+        if (
+          method === "confirm" &&
+          (sessionApprovals.has(approvalKey) ||
+            (commandPattern !== undefined && sessionCommandPatterns.has(commandPattern)))
+        ) {
+          yield* confirm(true);
           return;
         }
+        const runtimeMode = input.runtimePolicy.runtimeMode;
+        if (toolCall !== undefined && runtimeMode !== "full-access") {
+          if (command !== undefined && classifyShellCommand(command).safe) {
+            yield* confirm(true);
+            return;
+          }
+          const reviewToolApproval = options.reviewToolApproval;
+          if (runtimeMode === "auto" && reviewToolApproval !== undefined) {
+            const requestConnection = connection;
+            const requestTurn = threadState?.activeTurn ?? null;
+            const receivedAt = yield* DateTime.now;
+            // Reviews can take seconds; holding the event permit would stall Stop and other events.
+            const review = yield* reviewToolApproval({
+              userPrompt: requestTurn === null ? "" : piTurnUserPrompt(requestTurn),
+              cwd,
+              toolName: toolCall.toolName,
+              toolInput: toolCall.toolInput,
+            }).pipe(
+              Effect.flatMap((result) =>
+                sessionEventPermit.withPermits(1)(
+                  Effect.gen(function* () {
+                    // Cleared by a cancel that may land before this fiber sees its interrupt.
+                    if (!toolReviews.delete(nativeRequestId)) return;
+                    if (
+                      connection !== requestConnection ||
+                      (requestTurn !== null && threadState?.activeTurn !== requestTurn)
+                    ) {
+                      return;
+                    }
+                    if (result.decision === "ask") {
+                      yield* presentPrompt(receivedAt);
+                      return;
+                    }
+                    // Only this exact call: one reviewed `git push` must not clear `git push --force`.
+                    if (result.decision === "allow") sessionApprovals.add(approvalKey);
+                    if (result.decision === "deny" && requestTurn !== null) {
+                      yield* emitSystemNotice(
+                        requestTurn,
+                        `auto-review:${nativeRequestId}`,
+                        `Auto mode declined ${toolCall.toolName}${result.reason ? `: ${result.reason}` : "."}`,
+                        "warning",
+                      );
+                    }
+                    yield* requestConnection.send({
+                      type: "extension_ui_response",
+                      id: nativeRequestId,
+                      confirmed: result.decision === "allow",
+                    });
+                  }),
+                ),
+              ),
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Pi could not answer a reviewed tool call.", { cause }),
+              ),
+              Effect.forkIn(scope),
+            );
+            toolReviews.set(nativeRequestId, review);
+            return;
+          }
+        }
+        yield* presentPrompt(yield* DateTime.now);
+      });
+
+      const presentPromptFor = Effect.fnUntraced(function* (
+        event: PiRpcRecord,
+        method: PendingPiPrompt["method"],
+        nativeRequestId: string,
+        approvalKey: string,
+        commandPattern: string | undefined,
+        createdAt: DateTime.Utc,
+      ) {
         const state = threadState;
         const turn = state?.activeTurn ?? null;
-        const createdAt = yield* DateTime.now;
         const timeout = recordNumber(event, "timeout");
         // Pi treats zero as no timeout and negative durations as immediate expiry.
         const expiresAt =
@@ -2081,6 +2210,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           method,
           questionId: nativeRequestId,
           approvalKey,
+          commandPattern,
           expiresAt,
           expirationFiber: null,
           runtimeRequest,
@@ -4479,6 +4609,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             if (pending.expirationFiber !== null) yield* Fiber.interrupt(pending.expirationFiber);
             if (pending.method === "confirm" && requestInput.decision === "acceptForSession") {
               sessionApprovals.add(pending.approvalKey);
+              if (pending.commandPattern !== undefined) {
+                sessionCommandPatterns.add(pending.commandPattern);
+              }
             }
             const resolvedAt = yield* DateTime.now;
             pending.runtimeRequest = {
@@ -5375,11 +5508,13 @@ export const createPiAdapterV2 = Effect.fn("PiAdapterV2Driver.create")(
   ) {
     const hostEnvironment = yield* HostProcess.Environment;
     const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+    const toolApprovalReviews = yield* ToolApprovalReviews.ToolApprovalReviews;
     return yield* makePiAdapterV2({
       instanceId: input.instanceId,
       settings: { ...input.config, enabled: input.enabled },
       environment: yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),
       continuationRequests,
+      reviewToolApproval: toolApprovalReviews.review,
       ...modelServer,
     });
   },

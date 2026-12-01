@@ -29,6 +29,8 @@ export type {
   CommitMessageGenerationResult,
   ThreadTitleGenerationInput,
   ThreadTitleGenerationResult,
+  ToolApprovalReviewInput,
+  ToolApprovalReviewOutput,
   TranscriptionPostProcessingInput,
   TranscriptionPostProcessingResult,
 } from "@ankielcode/provider-core/server/textGeneration";
@@ -41,7 +43,8 @@ type TextGenerationOp =
   | "generateCommitMessage"
   | "generateBranchName"
   | "generateThreadTitle"
-  | "generateTranscriptionPostProcessing";
+  | "generateTranscriptionPostProcessing"
+  | "reviewToolApproval";
 
 const resolveInstance = (
   registry: ProviderInstanceRegistry.ProviderInstanceRegistry["Service"],
@@ -102,6 +105,13 @@ export const make = Effect.gen(function* () {
           (selected.status === "error" &&
             (!selected.installed || selected.auth.status === "unauthenticated"))));
     if (unusable || exhaustedUsageWindow(selected, now, selection.model)) {
+      // The permission reviewer walks its own candidate list; a silent swap would misreport the model.
+      if (operation === "reviewToolApproval") {
+        return yield* new TextGenerationError({
+          operation,
+          detail: `Model '${selection.model}' on '${selection.instanceId}' cannot review now.`,
+        });
+      }
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.mapError(
           (cause) =>
@@ -177,6 +187,11 @@ export const make = Effect.gen(function* () {
         null,
         (service, modelSelection) =>
           service.generateTranscriptionPostProcessing({ ...input, modelSelection }),
+      );
+    }),
+    reviewToolApproval: Effect.fn("TextGeneration.reviewToolApproval")(function (input) {
+      return generate("reviewToolApproval", input.modelSelection, null, (service, modelSelection) =>
+        service.reviewToolApproval({ ...input, modelSelection }),
       );
     }),
     generateThreadTitle: Effect.fn("TextGeneration.generateThreadTitle")(function (input) {

@@ -9,7 +9,8 @@ import {
 import { formatGeneratedBranchName, sanitizeFeatureBranchName } from "@ankielcode/shared/git";
 import { extractJsonObject } from "@ankielcode/shared/schemaJson";
 
-import type { ProviderTextGeneration } from "./textGeneration.ts";
+import { buildToolReviewState, TOOL_REVIEW_RUBRIC } from "./decisionModelClient.ts";
+import type { ProviderTextGeneration, ToolApprovalReviewInput } from "./textGeneration.ts";
 import {
   buildBranchNamePrompt,
   buildCommitMessagePrompt,
@@ -18,6 +19,21 @@ import {
 import { sanitizeCommitSubject, sanitizeThreadTitle } from "./textGenerationUtils.ts";
 
 export const TranscriptionPostProcessingOutput = Schema.Struct({ transcription: Schema.String });
+
+export const ToolApprovalReviewOutput = Schema.Struct({
+  decision: Schema.Literals(["allow", "deny", "ask"]),
+  reason: Schema.String,
+});
+
+/** Only the user's words and the pending call; earlier tool output never reaches the reviewer. */
+export const buildToolApprovalReviewPrompt = (input: ToolApprovalReviewInput) => ({
+  prompt: [
+    TOOL_REVIEW_RUBRIC,
+    'Return only JSON: {"decision":"allow"|"ask"|"deny","reason":"<one sentence>"}.',
+    buildToolReviewState(input),
+  ].join("\n\n"),
+  outputSchema: ToolApprovalReviewOutput,
+});
 
 export type Operation = keyof ProviderTextGeneration;
 
@@ -142,10 +158,22 @@ export function fromRunner(name: string, run: Runner): ProviderTextGeneration {
       });
     });
 
+  const reviewToolApproval: ProviderTextGeneration["reviewToolApproval"] = Effect.fn(
+    `${name}.reviewToolApproval`,
+  )(function* (input) {
+    return yield* run({
+      operation: "reviewToolApproval",
+      cwd: input.cwd,
+      modelSelection: input.modelSelection,
+      ...buildToolApprovalReviewPrompt(input),
+    });
+  });
+
   return {
     generateCommitMessage,
     generateBranchName,
     generateThreadTitle,
     generateTranscriptionPostProcessing,
+    reviewToolApproval,
   } satisfies ProviderTextGeneration;
 }

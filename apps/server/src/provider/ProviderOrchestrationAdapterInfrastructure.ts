@@ -11,6 +11,7 @@ import * as CursorAgentSdkProcessRunner from "@ankielcode/provider-cursor/server
 import * as CursorSdk from "@ankielcode/provider-cursor/server/CursorSdk";
 import * as IdAllocator from "@ankielcode/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@ankielcode/provider-core/server/ProviderContinuationRequests";
+import * as ToolApprovalReviews from "@ankielcode/provider-core/server/ToolApprovalReviews";
 import * as HostProcess from "@ankielcode/shared/HostProcess";
 
 export type ProviderOrchestrationAdapterInfrastructure =
@@ -73,4 +74,6 @@ export const layer = Layer.mergeAll(
   CursorSdk.layer,
   layerIdAllocator,
   ProviderContinuationRequests.layer,
+  // server.ts registers the permission reviewer into this same reference.
+  ToolApprovalReviews.layer,
 );

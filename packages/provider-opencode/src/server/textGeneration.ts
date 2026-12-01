@@ -23,6 +23,7 @@ const OpenCodeTextGenerationOperation = Schema.Literals([
   "generateBranchName",
   "generateThreadTitle",
   "generateTranscriptionPostProcessing",
+  "reviewToolApproval",
 ]);
 
 const openCodeTextGenerationErrorContext = {

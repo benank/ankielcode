@@ -91,13 +91,19 @@ widgets do not have an Ankiel Code equivalent.
 
 Ankiel Code applies the composer permission mode through Pi's blocking tool hook:
 
-- **Supervised** asks before commands, file changes, and extension tools. Read-only tools continue.
+- **Supervised** asks before commands, file changes, and extension tools. Read-only tools and
+  shell commands that only read, such as `cat` or `git diff`, continue.
 - **Auto-accept edits** allows Pi's edit and write tools, but asks before commands and extension
   tools.
+- **Auto** allows edits to files inside the project. Ankiel Code reviews every other call against
+  your message for the turn: a local model server first (a Clef decision model when it lists one),
+  then Claude Sonnet 5.5, GPT-6 Luna, and your text generation model. Allowed calls run, declined
+  calls tell Pi to try something else, and anything the reviewer is unsure about asks you. Choose
+  a fixed reviewer in Settings.
 - **Full access** allows tools without Ankiel Code approval prompts.
 
-The **Auto** option is not shown for Pi because Pi does not expose an AI approval reviewer.
-Threads that already stored Auto before Pi support was added behave and display as Supervised.
+**Always allow this session** on a single command such as `npm test` also covers later runs of
+the same subcommand with other arguments. Chained commands are always asked about again.
 
 Changing the mode restarts the Pi provider session and resumes the same native conversation. The
 policy covers Pi tool calls; it is not an operating-system sandbox, and code that a trusted Pi
