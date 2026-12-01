@@ -79,8 +79,16 @@ describe("workEntryTiming", () => {
   it("measures finished work", () => {
     expect(workEntryTiming(entry("2026-01-01T00:00:00.000Z", "2026-01-01T00:01:05.300Z"))).toEqual({
       startedAt: "2026-01-01T00:00:00.000Z",
-      durationMs: 65_300,
+      durationMs: 65_000,
     });
+  });
+
+  it("rounds to whole seconds but keeps sub-second milliseconds", () => {
+    const at = (completedAt: string) =>
+      workEntryTiming(entry("2026-01-01T00:00:00.000Z", completedAt))?.durationMs;
+    expect(at("2026-01-01T00:00:02.400Z")).toBe(2_000);
+    expect(at("2026-01-01T00:00:02.500Z")).toBe(3_000);
+    expect(at("2026-01-01T00:00:00.300Z")).toBe(300);
   });
 
   it("leaves running work open", () => {

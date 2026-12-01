@@ -300,7 +300,7 @@ export function toolApprovalSummary(
   }
 }
 
-/** When the entry's work started, and how long it took once done (null while running). */
+/** When the entry's work started, and how long it took once done (null while running), rounded to whole seconds. */
 export function workEntryTiming(
   entry: TimelineWorkEntry,
 ): { readonly startedAt: string; readonly durationMs: number | null } | null {
@@ -311,5 +311,10 @@ export function workEntryTiming(
   const durationMs =
     DateTime.toEpochMillis(item.completedAt) - DateTime.toEpochMillis(item.startedAt);
   // Instant items (notices, checkpoints) have nothing worth timing.
-  return durationMs > 0 ? { startedAt, durationMs } : null;
+  if (durationMs <= 0) return null;
+  // Whole seconds only: "2s", never "2.4s". Sub-second work keeps its milliseconds.
+  return {
+    startedAt,
+    durationMs: durationMs < 1_000 ? durationMs : Math.round(durationMs / 1_000) * 1_000,
+  };
 }
