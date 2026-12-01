@@ -264,9 +264,10 @@ function ShimmerWorkContent(props: {
         <LiveElapsedText
           environmentId={props.environmentId}
           since={props.elapsedSince}
+          // The sweep rests just past the label, so the highlighted copy only holds the timer's place.
           className={cn(
             props.compact ? "text-xs" : "text-sm",
-            props.highlighted ? "text-foreground" : "text-foreground-muted",
+            props.highlighted ? "opacity-0" : "text-foreground-muted",
           )}
         />
       ) : null}
