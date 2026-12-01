@@ -111,6 +111,42 @@ function toTitleCaseWords(value: string): string {
   return parts.join(" ");
 }
 
+function isGenericClaudeMaxSubscription(subscriptionType: string): boolean {
+  const normalized = subscriptionType.toLowerCase().replace(/[\s_-]+/g, "");
+  return normalized === "max" || normalized === "maxplan" || normalized === "claudemaxsubscription";
+}
+
+function isClaudeMaxFamilySubscription(subscriptionType: string): boolean {
+  const normalized = subscriptionType.toLowerCase().replace(/[\s_-]+/g, "");
+  return (
+    isGenericClaudeMaxSubscription(subscriptionType) ||
+    normalized === "max5" ||
+    normalized === "max20" ||
+    normalized === "claudemax5xsubscription" ||
+    normalized === "claudemax20xsubscription"
+  );
+}
+
+/**
+ * `init.account.subscriptionType` can lag behind plan changes in cached CLI credentials, while
+ * `get_usage.subscription_type` reflects the live plan but collapses Max 5x/20x into `"max"`.
+ */
+export function resolveClaudeSubscriptionType(
+  accountSubscriptionType: string | undefined,
+  usageSubscriptionType: string | null | undefined,
+): string | undefined {
+  const account = accountSubscriptionType
+    ? nonEmptyProbeString(accountSubscriptionType)
+    : undefined;
+  const usage = usageSubscriptionType ? nonEmptyProbeString(usageSubscriptionType) : undefined;
+  if (!usage) return account;
+  if (!account) return usage;
+  if (isGenericClaudeMaxSubscription(usage) && isClaudeMaxFamilySubscription(account)) {
+    return account;
+  }
+  return usage;
+}
+
 function claudeSubscriptionLabel(subscriptionType: string | undefined): string | undefined {
   const normalized = subscriptionType?.toLowerCase().replace(/[\s_-]+/g, "");
   if (!normalized) return undefined;
@@ -315,7 +351,9 @@ export type ClaudeCapabilitiesProbe = {
   readonly slashCommands: ReadonlyArray<ServerProviderSlashCommand>;
   readonly models?: ReadonlyArray<ClaudeModelInfo>;
   /** Undefined means get_usage failed; absent windows on success mean no subscription windows, as with API keys. */
-  readonly usage?: Pick<SDKControlGetUsageResponse, "rate_limits_available" | "rate_limits">;
+  readonly usage?: Pick<SDKControlGetUsageResponse, "rate_limits_available" | "rate_limits"> & {
+    readonly subscription_type?: SDKControlGetUsageResponse["subscription_type"];
+  };
   readonly usageCheckedAt?: string;
   /** Each settings source's `maxEffortLevel` caps; Claude Code clamps every higher effort. */
   readonly effortCapSources?: ReadonlyArray<ClaudeEffortCapSource>;
@@ -571,6 +609,7 @@ const probeClaudeCapabilities = (
             ? {
                 rate_limits_available: usageResult.success.rate_limits_available,
                 rate_limits: usageResult.success.rate_limits,
+                subscription_type: usageResult.success.subscription_type,
               }
             : undefined;
         const effortCapSources = parseClaudeEffortCapSources(
@@ -587,7 +626,10 @@ const probeClaudeCapabilities = (
           | undefined;
         return {
           email: account?.email,
-          subscriptionType: account?.subscriptionType,
+          subscriptionType: resolveClaudeSubscriptionType(
+            account?.subscriptionType,
+            usage?.subscription_type,
+          ),
           tokenSource: account?.tokenSource,
           apiKeySource: account?.apiKeySource,
           apiProvider: account?.apiProvider,
@@ -818,13 +860,20 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     });
   }
 
+  const subscriptionType = resolveClaudeSubscriptionType(
+    capabilities.subscriptionType,
+    capabilities.usage?.subscription_type,
+  );
   // First-party account fields cannot verify custom endpoint credentials.
   const baseUrl =
     (yield* readClaudeSettingsEnv(claudeSettings, cwd, resolvedEnvironment)).ANTHROPIC_BASE_URL ??
     resolvedEnvironment.ANTHROPIC_BASE_URL;
   const customApiEndpoint = customClaudeApiEndpointHost(baseUrl) !== undefined;
   const endpoint = customApiEndpoint ? URL.parse(baseUrl?.trim() ?? "")?.origin : undefined;
-  if (!customApiEndpoint && claudeAuthStatus(capabilities) === "unauthenticated") {
+  if (
+    !customApiEndpoint &&
+    claudeAuthStatus({ ...capabilities, subscriptionType }) === "unauthenticated"
+  ) {
     const path = yield* Path.Path;
     const configDir = (yield* makeClaudeEnvironment(claudeSettings, resolvedEnvironment))
       .CLAUDE_CONFIG_DIR;
@@ -856,7 +905,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
       ? { type: "customEndpoint", label: "Custom API endpoint", ...(endpoint ? { endpoint } : {}) }
       : undefined) ??
     claudeAuthMetadata({
-      subscriptionType: capabilities.subscriptionType,
+      subscriptionType,
       authMethod: capabilities.tokenSource,
       apiKeySource: capabilities.apiKeySource,
     });
@@ -874,7 +923,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
         }).limits;
   // Subscribers can only see and redeem limit resets on claude.ai.
   const usageLimits =
-    capabilities.subscriptionType && readUsageLimits.unavailable?.reason !== "unsupported"
+    subscriptionType && readUsageLimits.unavailable?.reason !== "unsupported"
       ? { ...readUsageLimits, externalUsage: CLAUDE_USAGE_LINK }
       : readUsageLimits;
   return buildServerProvider({
