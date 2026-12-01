@@ -76,10 +76,11 @@ const modelIdOnServer = (selection: ModelSelection) => {
     : selection.model;
 };
 
-const clefEndpoints = (baseUrl: string) => {
+// A Clef server answers at `<base>/systemone`; llama-swap only passes it through `/upstream/<model>`.
+const clefEndpoints = (baseUrl: string, model: string) => {
   const base = joinBase(baseUrl);
   const origin = URL.parse(base)?.origin;
-  return [...new Set([`${base}/decisions`, ...(origin ? [`${origin}/v1/decisions`] : [])])];
+  return [`${base}/systemone`, ...(origin ? [`${origin}/upstream/${model}/v1/systemone`] : [])];
 };
 
 const reviewOnServer = Effect.fn("ToolApprovalReviewer.reviewOnServer")(function* (
@@ -99,10 +100,9 @@ const reviewOnServer = Effect.fn("ToolApprovalReviewer.reviewOnServer")(function
     });
     return { ...review, tier: "local_http", model } satisfies Verdict;
   }
-  const [first, ...rest] = clefEndpoints(server.baseUrl);
+  const [first, ...rest] = clefEndpoints(server.baseUrl, model);
   const ask = (endpoint: string) =>
     reviewWithClef({ endpoint, model, state, riskFlags: true, ...(apiKey ? { apiKey } : {}) });
-  // Clef servers mount the decision route at the API root or beside the OpenAI routes.
   const verdict = yield* rest.reduce(
     (attempt, endpoint) =>
       attempt.pipe(

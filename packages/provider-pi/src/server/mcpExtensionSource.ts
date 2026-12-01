@@ -82,9 +82,9 @@ function toolInputSummary(input: unknown): string {
   } catch {
     text = String(input);
   }
-  if (text.length <= 4_000) return text;
+  if (text.length <= 12_000) return text;
   const hash = NodeCrypto.createHash("sha256").update(text, "utf16le").digest("hex");
-  return text.slice(0, 4_000) + "\\n... " + (text.length - 4_000) +
+  return text.slice(0, 12_000) + "\\n... " + (text.length - 12_000) +
     " more characters not shown (sha256 " + hash + ")";
 }
 

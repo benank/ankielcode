@@ -51,10 +51,16 @@ const listing =
     json({ data: ids.map((id) => ({ id })) });
 const clefVerdict = (allow: number, ask: number, deny: number) => () =>
   json({
-    decisions: {
-      verdict: { allow, ask, deny },
-      is_destructive: { true: 0.01 },
-      is_exfiltration: { true: 0.01 },
+    model: "clef-flash",
+    answers: {
+      verdict: {
+        type: "choice",
+        choice: "allow",
+        confidence: allow,
+        probabilities: { allow, ask, deny },
+      },
+      is_destructive: { type: "noul", noul: 0.01 },
+      is_exfiltration: { type: "noul", noul: 0.01 },
     },
   });
 const chatVerdict = (decision: string, reason: string) => () =>
@@ -171,7 +177,7 @@ describe("ToolApprovalReviewer", () => {
     const { requests, reviewCalls, layer, review } = setup({
       server: {
         "/v1/models": listing("qwen3-30b-a3b", "clef-flash"),
-        "/v1/decisions": clefVerdict(0.95, 0.03, 0.02),
+        "/v1/systemone": clefVerdict(0.95, 0.03, 0.02),
       },
     });
     return Effect.gen(function* () {
@@ -190,12 +196,29 @@ describe("ToolApprovalReviewer", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect("reaches Clef behind llama-swap through its upstream route", () => {
+    const { requests, layer, review } = setup({
+      server: {
+        "/v1/models": listing("inkling-pi", "clef-flash"),
+        "/upstream/clef-flash/v1/systemone": clefVerdict(0.95, 0.03, 0.02),
+      },
+    });
+    return Effect.gen(function* () {
+      const result = yield* review("bash", { command: "npm install left-pad" });
+      assert.deepInclude(result, { decision: "allow", tier: "clef_decision", model: "clef-flash" });
+      assert.deepStrictEqual(
+        requests.filter((url) => url.endsWith("/systemone")),
+        [`${SPARK}/systemone`, "http://spark.local:9292/upstream/clef-flash/v1/systemone"],
+      );
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("returns Clef's deny and escalates its uncertainty to the fallback models", () =>
     Effect.gen(function* () {
       const deny = setup({
         server: {
           "/v1/models": listing("clef-flash"),
-          "/v1/decisions": clefVerdict(0.02, 0.08, 0.9),
+          "/v1/systemone": clefVerdict(0.02, 0.08, 0.9),
         },
       });
       const denied = yield* deny
@@ -206,7 +229,7 @@ describe("ToolApprovalReviewer", () => {
       const unsure = setup({
         server: {
           "/v1/models": listing("clef-flash"),
-          "/v1/decisions": clefVerdict(0.5, 0.4, 0.1),
+          "/v1/systemone": clefVerdict(0.5, 0.4, 0.1),
         },
         reviews: { "claude-sonnet-5-5": { decision: "allow", reason: "builds the project" } },
       });

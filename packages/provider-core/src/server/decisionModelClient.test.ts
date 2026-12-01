@@ -39,10 +39,24 @@ const bodyOf = (request: HttpClientRequest.HttpClientRequest): unknown => {
   return JSON.parse(new TextDecoder().decode((request.body as { body: Uint8Array }).body));
 };
 
+// Shapes as Clef-Flash's `systemone()` returns them.
+const choice = (allow: number, ask: number, deny: number) => ({
+  type: "choice",
+  choice: "allow",
+  confidence: Math.max(allow, ask, deny),
+  probabilities: { allow, ask, deny },
+});
+const noul = (probability: number) => ({ type: "noul", noul: probability });
+const answers = (verdict: unknown, flags: Record<string, unknown> = {}) => ({
+  model: "clef-flash",
+  answers: { verdict, ...flags },
+  usage: { input_tokens: 120, output_tokens: 0 },
+});
+
 const clef = (response: unknown, options: { riskFlags?: boolean } = {}) => {
   const server = fakeServer(() => json(response));
   return reviewWithClef({
-    endpoint: "https://api.example.test/decide?key=secret",
+    endpoint: "https://api.example.test/v1/systemone?key=secret",
     model: "@cf/cloudflare/clef-flash",
     state: "Bash: git push --force",
     apiKey: "token",
@@ -65,13 +79,11 @@ const chat = (response: Response) => {
 const failureOf = <A>(effect: Effect.Effect<A, DecisionModelError>) => Effect.flip(effect);
 
 describe("reviewWithClef", () => {
-  it.effect("sends the Clef question schema with bearer auth", () =>
+  it.effect("sends a SystemOne choice question with criteria and bearer auth", () =>
     Effect.gen(function* () {
-      const server = fakeServer(() =>
-        json({ decisions: { verdict: { allow: 0.9, ask: 0.05, deny: 0.05 } } }),
-      );
+      const server = fakeServer(() => json(answers(choice(0.9, 0.05, 0.05))));
       yield* reviewWithClef({
-        endpoint: "https://api.example.test/decide",
+        endpoint: "https://api.example.test/v1/systemone",
         model: "clef",
         state: "Read: src/index.ts",
         apiKey: "token",
@@ -79,55 +91,63 @@ describe("reviewWithClef", () => {
       const [request] = server.requests;
       assert.strictEqual(request!.method, "POST");
       assert.strictEqual(request!.headers["authorization"], "Bearer token");
-      const body = bodyOf(request!) as { state: string; questions: unknown };
-      assert.deepStrictEqual(body.questions, {
-        verdict: { type: "choice", options: ["allow", "ask", "deny"] },
-      });
+      const body = bodyOf(request!) as {
+        state: string;
+        questions: Record<string, { type: string; criteria: Record<string, string> }>;
+      };
+      assert.deepStrictEqual(Object.keys(body.questions), ["verdict"]);
+      assert.strictEqual(body.questions["verdict"]!.type, "choice");
+      assert.deepStrictEqual(Object.keys(body.questions["verdict"]!.criteria), [
+        "allow",
+        "ask",
+        "deny",
+      ]);
       assert.isTrue(body.state.endsWith("\n\nRead: src/index.ts"));
       assert.include(body.state, "inspect EVERY command in a chain");
       assert.include(body.state, "judge the script body itself");
     }),
   );
 
-  it.effect("asks risk flags with Clef-Flash's boolean question type", () =>
+  it.effect("asks risk flags as noul questions", () =>
     Effect.gen(function* () {
       const server = fakeServer(() =>
-        json({
-          decisions: {
-            verdict: { allow: 0.95, ask: 0.03, deny: 0.02 },
-            is_destructive: 0.01,
-            is_exfiltration: { yes: 0.02 },
-          },
-        }),
+        json(
+          answers(choice(0.95, 0.03, 0.02), {
+            is_destructive: noul(0.01),
+            is_exfiltration: noul(0.02),
+          }),
+        ),
       );
       const verdict = yield* reviewWithClef({
-        endpoint: "https://api.example.test/decide",
+        endpoint: "https://api.example.test/v1/systemone",
         model: "clef-flash",
         state: "x",
         riskFlags: true,
       }).pipe(Effect.provide(server.layer));
       assert.strictEqual(verdict.decision, "allow");
-      const body = bodyOf(server.requests[0]!) as { questions: Record<string, unknown> };
-      assert.deepStrictEqual(body.questions["is_destructive"], { type: "noul" });
-      assert.deepStrictEqual(body.questions["is_exfiltration"], { type: "noul" });
+      const body = bodyOf(server.requests[0]!) as {
+        questions: Record<string, { type: string }>;
+      };
+      assert.strictEqual(body.questions["is_destructive"]!.type, "noul");
+      assert.strictEqual(body.questions["is_exfiltration"]!.type, "noul");
     }),
   );
 
-  it.effect("applies calibrated thresholds across response shapes", () =>
+  it.effect("applies calibrated thresholds to the returned probabilities", () =>
     Effect.gen(function* () {
       const cases = [
-        [{ decisions: { verdict: { allow: 0.93, ask: 0.05, deny: 0.02 } } }, "allow", 0.93],
-        [{ choices: { verdict: { allow: 0.05, ask: 0.1, deny: 0.85 } } }, "deny", 0.85],
-        [{ probabilities: { verdict: { allow: 0.6, ask: 0.3, deny: 0.1 } } }, "uncertain", 0.6],
+        [choice(0.93, 0.05, 0.02), "allow", 0.93],
+        [choice(0.05, 0.1, 0.85), "deny", 0.85],
+        [choice(0.6, 0.3, 0.1), "uncertain", 0.6],
         // A confident allow still needs a low deny.
-        [{ decisions: { verdict: { allow: 0.86, ask: 0.0, deny: 0.12 } } }, "uncertain", 0.86],
+        [choice(0.86, 0.0, 0.12), "uncertain", 0.86],
         // Unnormalized output is not inflated into an allow.
-        [{ decisions: { verdict: { allow: 0.3, ask: 0.0, deny: 0.01 } } }, "uncertain", 0.3],
+        [choice(0.3, 0.0, 0.01), "uncertain", 0.3],
       ] as const;
-      for (const [response, decision, confidence] of cases) {
-        const verdict = yield* clef(response);
-        assert.strictEqual(verdict.decision, decision);
-        assert.strictEqual(verdict.confidence, confidence);
+      for (const [verdict, decision, confidence] of cases) {
+        const result = yield* clef(answers(verdict));
+        assert.strictEqual(result.decision, decision);
+        assert.strictEqual(result.confidence, confidence);
       }
     }),
   );
@@ -135,13 +155,10 @@ describe("reviewWithClef", () => {
   it.effect("lets a high risk flag block an otherwise confident allow", () =>
     Effect.gen(function* () {
       const verdict = yield* clef(
-        {
-          decisions: {
-            verdict: { allow: 0.95, ask: 0.03, deny: 0.02 },
-            is_destructive: { true: 0.7, false: 0.3 },
-            is_exfiltration: 0.01,
-          },
-        },
+        answers(choice(0.95, 0.03, 0.02), {
+          is_destructive: noul(0.7),
+          is_exfiltration: noul(0.01),
+        }),
         { riskFlags: true },
       );
       assert.strictEqual(verdict.decision, "uncertain");
@@ -153,10 +170,12 @@ describe("reviewWithClef", () => {
     Effect.gen(function* () {
       const malformed = [
         [{}, false],
-        [{ decisions: { verdict: { allow: 0.9, deny: 0.05 } } }, false],
-        [{ decisions: { verdict: { allow: 1.4, ask: 0, deny: 0 } } }, false],
-        [{ decisions: { verdict: { allow: "0.9", ask: 0, deny: 0 } } }, false],
-        [{ decisions: { verdict: { allow: 0.95, ask: 0.03, deny: 0.02 } } }, true],
+        [{ decisions: { verdict: { allow: 0.95, ask: 0.03, deny: 0.02 } } }, false],
+        [answers({ type: "choice", probabilities: { allow: 0.9, deny: 0.05 } }), false],
+        [answers(choice(1.4, 0, 0)), false],
+        [answers({ type: "choice", probabilities: { allow: "0.9", ask: 0, deny: 0 } }), false],
+        [answers(noul(0.9)), false],
+        [answers(choice(0.95, 0.03, 0.02)), true],
       ] as const;
       for (const [response, riskFlags] of malformed) {
         const error = yield* failureOf(clef(response, { riskFlags }));
@@ -251,9 +270,10 @@ describe("reviewWithChatCompletion", () => {
       assert.strictEqual(request!.headers["authorization"], "Bearer key");
       const body = bodyOf(request!) as Record<string, unknown>;
       assert.strictEqual(body["temperature"], 0);
-      assert.strictEqual(body["max_tokens"], 160);
+      assert.strictEqual(body["max_tokens"], 512);
       assert.strictEqual(body["model"], "inkling-2-mini");
       assert.deepStrictEqual(body["chat_template_kwargs"], { enable_thinking: false });
+      assert.strictEqual(body["reasoning_effort"], "low");
       assert.strictEqual((body["response_format"] as { type: string }).type, "json_schema");
       const [system] = body["messages"] as ReadonlyArray<{ role: string; content: string }>;
       assert.include(system!.content, "inspect EVERY command in a chain");

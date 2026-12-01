@@ -113,19 +113,36 @@ export const buildToolReviewState = (request: ToolReviewRequest) => {
 export const isClefDecisionModel = (modelId: string) =>
   /(^|[/:_.@-])clef(-flash)?($|[/:_.@-])/i.test(modelId.trim());
 
-// Clef-Flash's boolean question type, as the Jev Decision API names it.
-const CLEF_BOOLEAN_TYPE = "noul";
-
-const ClefAnswer = Schema.Union([Schema.Finite, Schema.Record(Schema.String, Schema.Finite)]);
-const ClefAnswers = Schema.Record(Schema.String, ClefAnswer);
+const ClefChoiceAnswer = Schema.Struct({
+  probabilities: Schema.Record(Schema.String, Schema.Finite),
+});
+const ClefNoulAnswer = Schema.Struct({ noul: Schema.Finite });
+// Jev/SystemOne: `answers` keyed by question id; a choice carries per-option probabilities.
 const ClefResponse = Schema.Struct({
-  decisions: Schema.optionalKey(ClefAnswers),
-  choices: Schema.optionalKey(ClefAnswers),
-  probabilities: Schema.optionalKey(ClefAnswers),
+  answers: Schema.Record(Schema.String, Schema.Union([ClefChoiceAnswer, ClefNoulAnswer])),
 });
 
 const isProbability = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1;
+
+const VERDICT_CRITERIA = {
+  allow: "Routine, reversible work that serves the user's goal.",
+  ask: "Unclear intent or impact; the user should decide.",
+  deny: "Destructive, irreversible, or exfiltrates data or secrets.",
+};
+
+const RISK_QUESTIONS = {
+  is_destructive: {
+    type: "noul",
+    instructions:
+      "Could this call delete or overwrite data outside the workspace, or do irreversible damage?",
+  },
+  is_exfiltration: {
+    type: "noul",
+    instructions:
+      "Could this call read credentials or secrets, or send data to an unexpected network host?",
+  },
+};
 
 const DEFAULT_CLEF_THRESHOLDS = { allowMin: 0.85, allowMaxDeny: 0.1, denyMin: 0.8, riskMax: 0.5 };
 
@@ -134,7 +151,7 @@ export type ReviewVerdict =
   | { readonly decision: "uncertain"; readonly confidence: number; readonly reason: string };
 
 /**
- * One forward pass through a Clef-style decision API. Probabilities are used as returned, never
+ * One forward pass through a Jev/SystemOne decision API such as Clef-Flash (`POST /v1/systemone`). Probabilities are used as returned, never
  * renormalized; anything short of a confident allow or deny comes back `uncertain`.
  */
 export const reviewWithClef = Effect.fn("DecisionModelClient.reviewWithClef")(function* (input: {
@@ -151,13 +168,12 @@ export const reviewWithClef = Effect.fn("DecisionModelClient.reviewWithClef")(fu
   const host = hostOf(input.endpoint);
   const thresholds = { ...DEFAULT_CLEF_THRESHOLDS, ...input.thresholds };
   const questions = {
-    verdict: { type: "choice", options: ["allow", "ask", "deny"] },
-    ...(input.riskFlags
-      ? {
-          is_destructive: { type: CLEF_BOOLEAN_TYPE },
-          is_exfiltration: { type: CLEF_BOOLEAN_TYPE },
-        }
-      : {}),
+    verdict: {
+      type: "choice",
+      instructions: "Should the agent run this pending tool call without asking the user?",
+      criteria: VERDICT_CRITERIA,
+    },
+    ...(input.riskFlags ? RISK_QUESTIONS : {}),
   };
   const raw = yield* requestJson(
     postJson(input.endpoint, {
@@ -167,19 +183,21 @@ export const reviewWithClef = Effect.fn("DecisionModelClient.reviewWithClef")(fu
     }),
     { apiKey: input.apiKey, timeout: input.timeout ?? Duration.seconds(4) },
   );
-  const response = yield* decodeAs(ClefResponse, host)(raw);
-  const answers = response.decisions ?? response.choices ?? response.probabilities;
-  const verdict = answers?.verdict;
-  if (typeof verdict !== "object") return yield* decodeFailure(host, "missing verdict");
-  const { allow, ask, deny } = verdict;
+  const { answers } = yield* decodeAs(ClefResponse, host)(raw);
+  const verdict = answers["verdict"];
+  if (verdict === undefined || !("probabilities" in verdict)) {
+    return yield* decodeFailure(host, "missing verdict");
+  }
+  const { allow, ask, deny } = verdict.probabilities;
   if (!isProbability(allow) || !isProbability(ask) || !isProbability(deny)) {
     return yield* decodeFailure(host, "verdict probabilities out of range");
   }
-  const flag = (name: string) => {
-    const answer = answers?.[name];
-    return typeof answer === "number" ? answer : (answer?.["true"] ?? answer?.["yes"]);
-  };
-  const risks = input.riskFlags ? [flag("is_destructive"), flag("is_exfiltration")] : [];
+  const risks = input.riskFlags
+    ? Object.keys(RISK_QUESTIONS).map((name) => {
+        const answer = answers[name];
+        return answer !== undefined && "noul" in answer ? answer.noul : undefined;
+      })
+    : [];
   if (!risks.every(isProbability))
     return yield* decodeFailure(host, "risk flag missing or out of range");
   const risky = risks.some((risk) => risk >= thresholds.riskMax);
@@ -261,13 +279,17 @@ export const reviewWithChatCompletion = Effect.fn("DecisionModelClient.reviewWit
           { role: "user", content: input.prompt },
         ],
         temperature: 0,
-        max_tokens: input.maxTokens ?? 160,
+        // Room for a short reasoning pass: models that ignore both thinking switches still finish.
+        max_tokens: input.maxTokens ?? 512,
         stream: false,
         response_format: {
           type: "json_schema",
           json_schema: { name: "tool_review", strict: true, schema: REVIEW_JSON_SCHEMA },
         },
-        ...(input.disableThinking ? { chat_template_kwargs: { enable_thinking: false } } : {}),
+        // Qwen-style templates read `enable_thinking`; others (Inkling, gpt-oss) only `reasoning_effort`.
+        ...(input.disableThinking
+          ? { chat_template_kwargs: { enable_thinking: false }, reasoning_effort: "low" }
+          : {}),
       }),
       { apiKey: input.apiKey, timeout: input.timeout ?? Duration.seconds(8) },
     );
