@@ -3,6 +3,7 @@ import type {
   ServerProviderModel,
   ServerProviderModelLoadState,
 } from "@ankielcode/contracts";
+import { isClefDecisionModel } from "@ankielcode/provider-core/server/decisionModelClient";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -143,6 +144,8 @@ export function parseModelServerListing(
   for (const entry of data) {
     const model = modelFromListingEntry(entry);
     if (model === undefined) return undefined;
+    // Decision models like Clef-Flash answer typed questions, not chats; the reviewer lists them itself.
+    if (isClefDecisionModel(model.definition.id)) continue;
     if (seen.has(model.definition.id)) continue;
     seen.add(model.definition.id);
     models.push(model);

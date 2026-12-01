@@ -111,6 +111,13 @@ describe("parseModelServerListing", () => {
     expect(parseModelServerListing(listing)).toEqual(expected);
   });
 
+  it("leaves Clef decision models out of the chat models", () => {
+    const models = parseModelServerListing({
+      data: [{ id: "inkling-pi" }, { id: "clef-flash" }, { id: "@cf/cloudflare/clef" }],
+    });
+    expect(models?.map((model) => model.definition.id)).toEqual(["inkling-pi"]);
+  });
+
   it("takes only model-shape Pi overrides from the listing", () => {
     const compat = { thinkingFormat: "chat-template", maxTokensField: "max_tokens" };
     const thinkingLevelMap = { minimal: null, high: "high" };
