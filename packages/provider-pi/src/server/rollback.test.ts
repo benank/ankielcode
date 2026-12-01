@@ -8,11 +8,11 @@ import {
   ProviderTurnId,
   ThreadId,
   type OrchestrationV2ProviderTurn,
-} from "@t3tools/contracts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
+} from "@ankielcode/contracts";
+import * as IdAllocator from "@ankielcode/provider-core/server/IdAllocator";
+import * as McpProviderSessions from "@ankielcode/provider-core/server/McpProviderSessions";
+import * as ProviderAdapter from "@ankielcode/provider-core/server/ProviderAdapter";
+import * as TestProviderHost from "@ankielcode/provider-testing/TestProviderHost";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -188,7 +188,14 @@ it.effect.each([
     const instanceId = ProviderInstanceId.make("pi");
     const adapter = yield* makePiAdapterV2({
       instanceId,
-      settings: { enabled: true, binaryPath: "pi", launchArgs: "", customModels: [] },
+      settings: {
+        enabled: true,
+        binaryPath: "pi",
+        launchArgs: "",
+        modelServerUrl: "",
+        modelServerApiKey: "",
+        customModels: [],
+      },
       environment: {},
     }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
     const threadId = ThreadId.make("pi-rollback");
