@@ -479,21 +479,23 @@ const JQ_VALUE_FLAGS: Record<string, number> = {
   "--slurpfile": 2,
   "--rawfile": 2,
   "--indent": 1,
-  "-L": 1,
 };
 
+// Program files and modules are never read here, so they could hide an env read.
 const jqRule: ArgRule = (args) => {
   const denied = denyFlags({ long: ["--argfile"] })(args);
   if (denied) return denied;
+  const programFile = deniedFlag(args, { short: "fL", long: ["--from-file", "--library-path"] });
+  if (programFile) return `jq ${programFile} loads a program that is not checked`;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
-    if (arg === "-f" || arg.startsWith("--from-file")) return undefined;
     const skip = JQ_VALUE_FLAGS[arg];
     if (skip !== undefined) {
       i += skip;
       continue;
     }
     if (arg.startsWith("-") && arg !== "-") continue;
+    if (/\b(import|include)\b/.test(arg)) return "jq modules are not checked";
     return /\$ENV|(^|[^A-Za-z0-9_$])env\b/.test(arg) ? "reads environment variables" : undefined;
   }
   return undefined;

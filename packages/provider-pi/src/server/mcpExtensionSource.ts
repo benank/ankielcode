@@ -89,12 +89,38 @@ function toolInputSummary(input: unknown): string {
 }
 
 // Pi also expands "~" and strips a leading "@"; those paths are left to the approval prompt.
-function isInsideWorkspace(input: unknown, cwd: unknown): boolean {
+// Symlinks are resolved so a link inside the workspace cannot carry an edit outside it.
+async function isInsideWorkspace(input: unknown, cwd: unknown): Promise<boolean> {
   if (typeof cwd !== "string" || cwd === "") return false;
   const path = typeof input === "object" && input !== null ? (input as { path?: unknown }).path : undefined;
   if (typeof path !== "string" || path.trim() === "" || /^[~@]/.test(path)) return false;
-  const relative = NodePath.relative(NodePath.resolve(cwd), NodePath.resolve(cwd, path));
-  return relative !== "" && relative !== ".." && !relative.startsWith(".." + NodePath.sep) && !NodePath.isAbsolute(relative);
+  try {
+    const root = await NodeFSP.realpath(cwd);
+    const target = await realpathOfNearestExisting(NodePath.resolve(cwd, path));
+    const relative = NodePath.relative(root, target);
+    return relative !== "" && relative !== ".." && !relative.startsWith(".." + NodePath.sep) && !NodePath.isAbsolute(relative);
+  } catch {
+    return false;
+  }
+}
+
+// A new file's directories may not exist yet; resolve the deepest one that does. A dangling
+// symlink throws, since writing through it creates its target wherever that points.
+async function realpathOfNearestExisting(path: string): Promise<string> {
+  const missing: string[] = [];
+  let current = path;
+  for (;;) {
+    try {
+      return NodePath.join(await NodeFSP.realpath(current), ...missing);
+    } catch (error) {
+      const parent = NodePath.dirname(current);
+      if ((error as { code?: unknown }).code !== "ENOENT" || parent === current) throw error;
+      const dangling = await NodeFSP.lstat(current).then(() => true, () => false);
+      if (dangling) throw error;
+      missing.unshift(NodePath.basename(current));
+      current = parent;
+    }
+  }
 }
 
 function parseSseOrJson(body: string, contentType: string): JsonRpcResponse {
@@ -383,7 +409,7 @@ export default async function ankielMcpExtension(pi: ExtensionAPI) {
       return;
     }
     // Auto allows edits inside the workspace; anything else goes to Ankiel's reviewer.
-    if (mode === "auto" && FILE_CHANGE_TOOLS.has(event.toolName) && isInsideWorkspace(event.input, ctx.cwd)) {
+    if (mode === "auto" && FILE_CHANGE_TOOLS.has(event.toolName) && (await isInsideWorkspace(event.input, ctx.cwd))) {
       return;
     }
     const approved = await ctx.ui.confirm(
