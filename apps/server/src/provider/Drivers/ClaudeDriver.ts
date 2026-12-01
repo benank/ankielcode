@@ -213,12 +213,26 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       () =>
         probeClaudeCapabilities(effectiveConfig, processEnv, stateDir).pipe(
           Effect.flatMap((capabilities) =>
-            ClaudeAccountConfig.readClaudeOrganizationId(accountConfigPath).pipe(
-              Effect.map((workspaceId) => ({
-                _tag: "fresh" as const,
-                capabilities:
-                  workspaceId === undefined ? capabilities : { ...capabilities, workspaceId },
-              })),
+            ClaudeAccountConfig.readClaudeOauthAccount(accountConfigPath).pipe(
+              Effect.map((oauthAccount) => {
+                const workspaceId = oauthAccount?.organizationUuid?.trim() || undefined;
+                const configEmail = oauthAccount?.emailAddress?.trim().toLowerCase();
+                const probeEmail = capabilities.email?.trim().toLowerCase();
+                const emailMatches = !configEmail || !probeEmail || configEmail === probeEmail;
+                const accountConfigSubscriptionType = emailMatches
+                  ? ClaudeAccountConfig.claudeAccountSubscriptionType(oauthAccount)
+                  : undefined;
+                return {
+                  _tag: "fresh" as const,
+                  capabilities: {
+                    ...capabilities,
+                    ...(workspaceId === undefined ? {} : { workspaceId }),
+                    ...(accountConfigSubscriptionType === undefined
+                      ? {}
+                      : { accountConfigSubscriptionType }),
+                  },
+                };
+              }),
             ),
           ),
           Effect.tap(({ capabilities }) =>

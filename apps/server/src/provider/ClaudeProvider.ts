@@ -111,72 +111,109 @@ function toTitleCaseWords(value: string): string {
   return parts.join(" ");
 }
 
-function isGenericClaudeMaxSubscription(subscriptionType: string): boolean {
-  const normalized = subscriptionType.toLowerCase().replace(/[\s_-]+/g, "");
-  return normalized === "max" || normalized === "maxplan" || normalized === "claudemaxsubscription";
+function normalizeClaudeSubscriptionToken(subscriptionType: string): string {
+  return subscriptionType.toLowerCase().replace(/[\s_-]+/g, "");
 }
 
-function isClaudeMaxFamilySubscription(subscriptionType: string): boolean {
-  const normalized = subscriptionType.toLowerCase().replace(/[\s_-]+/g, "");
+function isGenericClaudeMaxSubscription(subscriptionType: string): boolean {
+  const normalized = normalizeClaudeSubscriptionToken(subscriptionType);
   return (
-    isGenericClaudeMaxSubscription(subscriptionType) ||
-    normalized === "max5" ||
-    normalized === "max20" ||
-    normalized === "claudemax5xsubscription" ||
-    normalized === "claudemax20xsubscription"
+    normalized === "max" ||
+    normalized === "maxplan" ||
+    normalized === "claudemax" ||
+    normalized === "claudemaxsubscription"
   );
 }
 
-/**
- * `init.account.subscriptionType` can lag behind plan changes in cached CLI credentials, while
- * `get_usage.subscription_type` reflects the live plan but collapses Max 5x/20x into `"max"`.
- */
-export function resolveClaudeSubscriptionType(
-  accountSubscriptionType: string | undefined,
-  usageSubscriptionType: string | null | undefined,
-): string | undefined {
-  const account = accountSubscriptionType
-    ? nonEmptyProbeString(accountSubscriptionType)
-    : undefined;
-  const usage = usageSubscriptionType ? nonEmptyProbeString(usageSubscriptionType) : undefined;
-  if (!usage) return account;
-  if (!account) return usage;
-  if (isGenericClaudeMaxSubscription(usage) && isClaudeMaxFamilySubscription(account)) {
-    return account;
-  }
-  return usage;
+function isClaudeMaxFamilySubscription(subscriptionType: string): boolean {
+  const normalized = normalizeClaudeSubscriptionToken(subscriptionType);
+  return (
+    isGenericClaudeMaxSubscription(subscriptionType) ||
+    normalized === "max5" ||
+    normalized === "max5x" ||
+    normalized === "claudemax5x" ||
+    normalized === "claudemax5xsubscription" ||
+    normalized === "max20" ||
+    normalized === "max20x" ||
+    normalized === "claudemax20x" ||
+    normalized === "claudemax20xsubscription" ||
+    normalized === "ultra" ||
+    normalized === "claudeultra" ||
+    normalized === "claudeultrasubscription"
+  );
 }
 
-function claudeSubscriptionLabel(subscriptionType: string | undefined): string | undefined {
-  const normalized = subscriptionType?.toLowerCase().replace(/[\s_-]+/g, "");
+function preferMoreSpecificSubscription(
+  fallback: string | undefined,
+  preferred: string | undefined,
+): string | undefined {
+  if (!preferred) return fallback;
+  if (!fallback) return preferred;
+  if (isGenericClaudeMaxSubscription(preferred) && isClaudeMaxFamilySubscription(fallback)) {
+    return fallback;
+  }
+  return preferred;
+}
+
+/**
+ * Reconciles Claude's subscription sources: `~/.claude.json`'s synced `oauthAccount` updates when
+ * Claude CLI fetches `/api/oauth/profile`, whereas Keychain-backed SDK fields (`init.account` and
+ * `get_usage.subscription_type`) can lag behind plan changes until OAuth credentials refresh.
+ */
+export function resolveClaudeSubscriptionType(input: {
+  readonly accountSubscriptionType?: string | undefined;
+  readonly usageSubscriptionType?: string | null | undefined;
+  readonly accountConfigSubscriptionType?: string | undefined;
+}): string | undefined {
+  const account = input.accountSubscriptionType
+    ? nonEmptyProbeString(input.accountSubscriptionType)
+    : undefined;
+  const usage = input.usageSubscriptionType
+    ? nonEmptyProbeString(input.usageSubscriptionType)
+    : undefined;
+  const accountConfig = input.accountConfigSubscriptionType
+    ? nonEmptyProbeString(input.accountConfigSubscriptionType)
+    : undefined;
+  const sdkSubscription = preferMoreSpecificSubscription(account, usage);
+  return preferMoreSpecificSubscription(sdkSubscription, accountConfig);
+}
+
+export function claudeSubscriptionLabel(subscriptionType: string | undefined): string | undefined {
+  const normalized = subscriptionType ? normalizeClaudeSubscriptionToken(subscriptionType) : "";
   if (!normalized) return undefined;
 
   switch (normalized) {
+    case "claudemax":
     case "claudemaxsubscription":
+    case "claudemax5x":
     case "claudemax5xsubscription":
-      return "Max";
-    case "claudemax20xsubscription":
-      return "Ultra";
-    case "claudeenterprisesubscription":
-      return "Enterprise";
-    case "claudeteamsubscription":
-      return "Team";
-    case "claudeprosubscription":
-      return "Pro";
-    case "claudefreesubscription":
-      return "Free";
     case "max":
     case "maxplan":
     case "max5":
+    case "max5x":
       return "Max";
+    case "claudeultra":
+    case "claudeultrasubscription":
+    case "claudemax20x":
+    case "claudemax20xsubscription":
+    case "ultra":
     case "max20":
+    case "max20x":
       return "Ultra";
+    case "claudeenterprise":
+    case "claudeenterprisesubscription":
     case "enterprise":
       return "Enterprise";
+    case "claudeteam":
+    case "claudeteamsubscription":
     case "team":
       return "Team";
+    case "claudepro":
+    case "claudeprosubscription":
     case "pro":
       return "Pro";
+    case "claudefree":
+    case "claudefreesubscription":
     case "free":
       return "Free";
     default:
@@ -344,6 +381,7 @@ export type ClaudeCapabilitiesProbe = {
   readonly email: string | undefined;
   readonly workspaceId?: string | undefined;
   readonly subscriptionType: string | undefined;
+  readonly accountConfigSubscriptionType?: string | undefined;
   readonly tokenSource: string | undefined;
   readonly apiKeySource: string | undefined;
   /** OAuth applies only to firstParty; Bedrock uses external AWS credentials and omits subscription/token fields. */
@@ -626,10 +664,10 @@ const probeClaudeCapabilities = (
           | undefined;
         return {
           email: account?.email,
-          subscriptionType: resolveClaudeSubscriptionType(
-            account?.subscriptionType,
-            usage?.subscription_type,
-          ),
+          subscriptionType: resolveClaudeSubscriptionType({
+            accountSubscriptionType: account?.subscriptionType,
+            usageSubscriptionType: usage?.subscription_type,
+          }),
           tokenSource: account?.tokenSource,
           apiKeySource: account?.apiKeySource,
           apiProvider: account?.apiProvider,
@@ -860,10 +898,11 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     });
   }
 
-  const subscriptionType = resolveClaudeSubscriptionType(
-    capabilities.subscriptionType,
-    capabilities.usage?.subscription_type,
-  );
+  const subscriptionType = resolveClaudeSubscriptionType({
+    accountSubscriptionType: capabilities.subscriptionType,
+    usageSubscriptionType: capabilities.usage?.subscription_type,
+    accountConfigSubscriptionType: capabilities.accountConfigSubscriptionType,
+  });
   // First-party account fields cannot verify custom endpoint credentials.
   const baseUrl =
     (yield* readClaudeSettingsEnv(claudeSettings, cwd, resolvedEnvironment)).ANTHROPIC_BASE_URL ??
