@@ -85,7 +85,11 @@ import {
   thoughtPreviewMarkdown,
   THOUGHT_PREVIEW_SOURCE_MAX_LENGTH,
   toolApprovalSummary,
+  workEntryTiming,
 } from "./TimelineWorkEntryRow.logic";
+import { formatLiveElapsedNow } from "./TimelineWorkGroupRows.logic";
+import { formatDuration } from "@ankielcode/shared/orchestrationTimingCopy";
+import { tickTextContent } from "~/lib/tickTextContent";
 
 export function useThreadReadTarget(entry: TimelineWorkEntry, environmentId: EnvironmentId) {
   const rawThreadId = threadReadTargetId(entry);
@@ -244,6 +248,30 @@ function ToolApprovalShield({ approval }: { approval: OrchestrationV2ToolApprova
         </div>
       </TooltipPopup>
     </Tooltip>
+  );
+}
+
+// Its own component so activity changes re-render only the timer, not the row.
+function WorkEntryElapsed({ entry }: { entry: TimelineWorkEntry }) {
+  const { activeThreadEnvironmentId } = use(TimelineRowCtx);
+  const { isWorking, latestRunId } = use(TimelineRowActivityCtx);
+  const m = useMessages();
+  const timing = workEntryTiming(entry);
+  if (!timing) return null;
+  const className = "shrink-0 text-muted-foreground text-xs tabular-nums";
+  if (timing.durationMs !== null) {
+    return <span className={className}>{formatDuration(timing.durationMs, m)}</span>;
+  }
+  // An unfinished item from a run that is no longer working would otherwise count up forever.
+  const live =
+    isWorking && entry.runId === latestRunId && entry.toolLifecycleStatus === "inProgress";
+  if (!live) return null;
+  const { startedAt } = timing;
+  return (
+    <span
+      ref={tickTextContent(() => formatLiveElapsedNow(startedAt, activeThreadEnvironmentId), true)}
+      className={cn(className, "empty:hidden")}
+    />
   );
 }
 
@@ -708,6 +736,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             <XIcon aria-hidden className={cn("size-3 shrink-0", failedToolIconClassName)} />
           ) : null}
           {workEntry.approval ? <ToolApprovalShield approval={workEntry.approval} /> : null}
+          <WorkEntryElapsed entry={workEntry} />
           {canExpandProjectedItem ? (
             <span className="flex size-4 shrink-0 items-center justify-center" aria-hidden>
               <ChevronRightIcon

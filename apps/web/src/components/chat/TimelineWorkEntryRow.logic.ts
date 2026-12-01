@@ -1,4 +1,5 @@
 import { msg } from "gt-react";
+import * as DateTime from "effect/DateTime";
 import type { OrchestrationV2ToolApproval } from "@ankielcode/contracts";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import {
@@ -292,4 +293,18 @@ export function toolApprovalSummary(
       };
     }
   }
+}
+
+/** When the entry's work started, and how long it took once done (null while running). */
+export function workEntryTiming(
+  entry: TimelineWorkEntry,
+): { readonly startedAt: string; readonly durationMs: number | null } | null {
+  const item = entry.projectedItem?.item;
+  if (!item?.startedAt) return null;
+  const startedAt = DateTime.formatIso(item.startedAt);
+  if (!item.completedAt) return { startedAt, durationMs: null };
+  const durationMs =
+    DateTime.toEpochMillis(item.completedAt) - DateTime.toEpochMillis(item.startedAt);
+  // Instant items (notices, checkpoints) have nothing worth timing.
+  return durationMs > 0 ? { startedAt, durationMs } : null;
 }

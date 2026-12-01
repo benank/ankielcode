@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
-import { toolApprovalSummary } from "./TimelineWorkEntryRow.logic";
+import * as DateTime from "effect/DateTime";
+import type { TimelineWorkEntry } from "./timelineRowContext";
+import { toolApprovalSummary, workEntryTiming } from "./TimelineWorkEntryRow.logic";
 
 describe("toolApprovalSummary", () => {
   it.each([
@@ -48,5 +50,42 @@ describe("toolApprovalSummary", () => {
     ],
   ] as const)("describes %o", (approval, expected) => {
     expect(toolApprovalSummary(approval)).toEqual(expected);
+  });
+});
+
+describe("workEntryTiming", () => {
+  const entry = (startedAt: string | null, completedAt: string | null) =>
+    ({
+      id: "entry",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      label: "Ran command",
+      tone: "tool",
+      projectedItem: {
+        item: {
+          startedAt: startedAt ? DateTime.makeUnsafe(startedAt) : null,
+          completedAt: completedAt ? DateTime.makeUnsafe(completedAt) : null,
+        },
+      },
+    }) as never as TimelineWorkEntry;
+
+  it("measures finished work", () => {
+    expect(workEntryTiming(entry("2026-01-01T00:00:00.000Z", "2026-01-01T00:01:05.300Z"))).toEqual({
+      startedAt: "2026-01-01T00:00:00.000Z",
+      durationMs: 65_300,
+    });
+  });
+
+  it("leaves running work open", () => {
+    expect(workEntryTiming(entry("2026-01-01T00:00:00.000Z", null))).toEqual({
+      startedAt: "2026-01-01T00:00:00.000Z",
+      durationMs: null,
+    });
+  });
+
+  it("skips untimed and instant items", () => {
+    expect(workEntryTiming(entry(null, null))).toBeNull();
+    expect(
+      workEntryTiming(entry("2026-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z")),
+    ).toBeNull();
   });
 });
