@@ -238,6 +238,24 @@ describe("ToolApprovalReviewer", () => {
         .pipe(Effect.provide(unsure.layer));
       assert.deepInclude(escalated, { decision: "allow", tier: "llm_fallback" });
       assert.deepStrictEqual(unsure.reviewCalls, ["claudeAgent/claude-sonnet-5-5"]);
+
+      // With no fallback able to decide, the person sees that Clef sent the call to them.
+      const stuck = setup({
+        server: {
+          "/v1/models": listing("clef-flash"),
+          "/v1/systemone": clefVerdict(0.5, 0.4, 0.1),
+        },
+      });
+      const asked = yield* stuck
+        .review("bash", { command: "make build" })
+        .pipe(Effect.provide(stuck.layer));
+      assert.deepInclude(asked, {
+        decision: "ask",
+        tier: "fail_closed",
+        askedBy: "clef_decision",
+        model: "clef-flash",
+      });
+      assert.isNumber(asked.confidence);
     }),
   );
 

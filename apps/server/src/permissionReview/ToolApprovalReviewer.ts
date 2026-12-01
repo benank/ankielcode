@@ -198,6 +198,8 @@ const make = Effect.gen(function* () {
     }
     const settings = yield* settingsService.getSettings.pipe(Effect.orElseSucceed(() => undefined));
     if (settings === undefined) return failClosed("Could not read the permission review settings.");
+    // The person sees which reviewer sent the call to them, so the first unsure answer is kept.
+    let unsure: Verdict | undefined;
     const servers = findLocalModelServerProviders(settings.providerInstances);
     const pinned = settings.permissionReviewModelSelection;
     const pinnedServer =
@@ -215,6 +217,7 @@ const make = Effect.gen(function* () {
         const verdict = yield* onServer(server, model, request);
         // A small local model's "ask" or Clef's "uncertain" escalates to a stronger reviewer.
         if (verdict !== undefined && verdict.decision !== "ask") return verdict;
+        if (verdict !== undefined) unsure ??= verdict;
       }
     }
 
@@ -252,7 +255,7 @@ const make = Effect.gen(function* () {
         return { ...review, tier: "llm_fallback", model: modelSelection.model } satisfies Verdict;
       }
     }
-    return failClosed("No permission reviewer could decide.");
+    return unsure ?? failClosed("No permission reviewer could decide.");
   });
 
   const review = Effect.fn("ToolApprovalReviewer.review")(function* (
@@ -268,7 +271,12 @@ const make = Effect.gen(function* () {
     // An unsure reviewer ends like no reviewer: the person decides. Its model and reason stay.
     const result: ToolApprovalReviews.ToolApprovalReviewResult = {
       ...verdict,
-      ...(verdict.decision === "ask" ? { tier: "fail_closed" } : {}),
+      ...(verdict.decision === "ask"
+        ? {
+            tier: "fail_closed",
+            ...(verdict.tier === "fail_closed" ? {} : { askedBy: verdict.tier }),
+          }
+        : {}),
       latencyMs: (yield* Clock.currentTimeMillis) - startedAt,
     };
     // Never the tool input or keys: the reason is the reviewer's one sentence, capped.

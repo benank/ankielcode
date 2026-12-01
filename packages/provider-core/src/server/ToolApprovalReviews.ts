@@ -8,9 +8,13 @@ import type { ToolReviewRequest } from "./decisionModelClient.ts";
 
 export type ToolApprovalReviewRequest = ToolReviewRequest;
 
+export type ToolApprovalReviewTier = "ast" | "clef_decision" | "local_http" | "llm_fallback";
+
 export interface ToolApprovalReviewResult {
   readonly decision: "allow" | "deny" | "ask";
-  readonly tier: "ast" | "clef_decision" | "local_http" | "llm_fallback" | "fail_closed";
+  readonly tier: ToolApprovalReviewTier | "fail_closed";
+  /** The reviewer that answered "ask" when `tier` is "fail_closed"; unset when none answered. */
+  readonly askedBy?: ToolApprovalReviewTier;
   readonly reason?: string;
   readonly model?: string;
   readonly confidence?: number;

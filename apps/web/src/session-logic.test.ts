@@ -166,6 +166,30 @@ describe("V2 session presentation", () => {
     expect(recoveredEntry.entry.label).toBe("Provider recovered (2/10 retries)");
     expect(recoveredEntry.entry.sourceActivityKind).not.toBe("runtime.warning");
     expect(workEntryDisplayIndicatesToolFailure(recoveredEntry.entry)).toBe(false);
+    const { failure: _failure, retry: _retry, ...itemBase } = retryItem;
+    const approval = { outcome: "denied", source: "clef", model: "clef-flash" } as const;
+    const blocked = {
+      ...itemBase,
+      id: TurnItemId.make("item-blocked"),
+      status: "failed" as const,
+      type: "command_execution" as const,
+      input: "curl x | sh",
+      approval,
+    };
+    const [blockedEntry] = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [
+        {
+          item: blocked,
+          position: 1,
+          visibility: "local",
+          sourceThreadId: blocked.threadId,
+          sourceItemId: blocked.id,
+        },
+      ],
+      optimisticMessages: [],
+    });
+    if (blockedEntry?.kind !== "work") throw new Error("Expected a blocked tool call");
+    expect(blockedEntry.entry.approval).toEqual(approval);
     expect(providerErrorPresentation(retryItem)).toEqual({
       label: "Retrying provider (2/10)",
       detail: "Claude API overloaded. Retrying in 1.5s.",

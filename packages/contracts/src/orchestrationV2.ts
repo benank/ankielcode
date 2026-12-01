@@ -1594,6 +1594,35 @@ export const OrchestrationV2FileChangeDetail = Schema.Struct({
 });
 export type OrchestrationV2FileChangeDetail = typeof OrchestrationV2FileChangeDetail.Type;
 
+export const OrchestrationV2ToolApprovalSource = Schema.Literals([
+  "ast",
+  "session",
+  "clef",
+  "local_model",
+  "llm",
+  "user",
+  "workspace",
+  "read_only",
+]);
+export type OrchestrationV2ToolApprovalSource = typeof OrchestrationV2ToolApprovalSource.Type;
+
+const toolApprovalDeciderFields = {
+  source: OrchestrationV2ToolApprovalSource,
+  model: Schema.optional(Schema.String),
+  /** Calibrated probability in 0..1, when the reviewer reports one. */
+  confidence: Schema.optional(Schema.Number),
+  reason: Schema.optional(Schema.String),
+};
+
+/** How a tool call was let through or stopped, recorded by adapters that gate tool calls. */
+export const OrchestrationV2ToolApproval = Schema.Struct({
+  outcome: Schema.Literals(["allowed", "denied", "asked"]),
+  ...toolApprovalDeciderFields,
+  /** The reviewer that sent the call to the person, kept after they answer. */
+  escalatedBy: Schema.optional(Schema.Struct(toolApprovalDeciderFields)),
+});
+export type OrchestrationV2ToolApproval = typeof OrchestrationV2ToolApproval.Type;
+
 export const OrchestrationV2ProviderFailureClass = Schema.Literals([
   "usage_limit",
   "provider_error",
@@ -1828,6 +1857,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
     type: Schema.Literal("file_change"),
+    approval: Schema.optional(OrchestrationV2ToolApproval),
     fileName: TrimmedNonEmptyString,
     additions: Schema.optional(NonNegativeInt),
     deletions: Schema.optional(NonNegativeInt),
@@ -1839,6 +1869,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
     type: Schema.Literal("command_execution"),
+    approval: Schema.optional(OrchestrationV2ToolApproval),
     input: Schema.String,
     output: Schema.optional(Schema.String),
     /** Set on the wire when output was withheld; fetch it with getTurnItem. */
@@ -1984,6 +2015,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
     type: Schema.Literal("dynamic_tool"),
+    approval: Schema.optional(OrchestrationV2ToolApproval),
     toolName: Schema.NullOr(TrimmedNonEmptyString),
     viewedImagePath: Schema.optional(TrimmedNonEmptyString),
     input: Schema.Unknown,
@@ -2716,6 +2748,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,
     type: Schema.Literal("file_change"),
+    approval: Schema.optional(OrchestrationV2ToolApproval),
     fileName: TrimmedNonEmptyString,
     additions: Schema.optional(NonNegativeInt),
     deletions: Schema.optional(NonNegativeInt),
@@ -2727,6 +2760,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,
     type: Schema.Literal("command_execution"),
+    approval: Schema.optional(OrchestrationV2ToolApproval),
     input: Schema.String,
     output: Schema.optional(Schema.String),
     /** Set on the wire when output was withheld; fetch it with getTurnItem. */
@@ -2865,6 +2899,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,
     type: Schema.Literal("dynamic_tool"),
+    approval: Schema.optional(OrchestrationV2ToolApproval),
     toolName: Schema.NullOr(TrimmedNonEmptyString),
     viewedImagePath: Schema.optional(TrimmedNonEmptyString),
     input: Schema.Unknown,

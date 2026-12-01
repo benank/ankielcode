@@ -17,6 +17,7 @@ export const ANKIEL_PI_MODEL_SERVER_KEY_ENV = "ANKIEL_PI_MODEL_SERVER_KEY";
 
 // These tools trigger file-change approvals, bypassed by Auto-accept edits.
 export const PI_FILE_CHANGE_TOOLS = ["edit", "write"] as const;
+export const PI_READ_ONLY_TOOLS = ["read", "grep", "find", "ls"] as const;
 
 export const PI_ANKIEL_MCP_EXTENSION_SOURCE = `\
 import { stripFrontmatter, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -37,7 +38,7 @@ const MODEL_SERVER_PROVIDER_ENV = ${JSON.stringify(ANKIEL_PI_MODEL_SERVER_PROVID
 const MODEL_SERVER_MODELS_ENV = ${JSON.stringify(ANKIEL_PI_MODEL_SERVER_MODELS_ENV)};
 const MODEL_SERVER_KEY_ENV = ${JSON.stringify(ANKIEL_PI_MODEL_SERVER_KEY_ENV)};
 const PROTOCOL = "2025-06-18";
-const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls"]);
+const READ_ONLY_TOOLS = new Set(${JSON.stringify(PI_READ_ONLY_TOOLS)});
 const FILE_CHANGE_TOOLS = new Set(${JSON.stringify(PI_FILE_CHANGE_TOOLS)});
 
 type RuntimeMode = "approval-required" | "auto-accept-edits" | "auto" | "full-access";

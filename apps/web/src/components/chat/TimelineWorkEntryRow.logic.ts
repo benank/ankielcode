@@ -1,4 +1,5 @@
 import { msg } from "gt-react";
+import type { OrchestrationV2ToolApproval } from "@ankielcode/contracts";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import {
   resolveWorkEntryToolPresentation,
@@ -211,4 +212,84 @@ export function thoughtPreviewMarkdown(fallback: string): MarkdownExtensions {
     thoughtPreviews.set(fallback, extensions);
   }
   return extensions;
+}
+
+const REVIEW_MODEL_NAMES: Record<string, string> = {
+  "clef-flash": "Clef-Flash",
+  "claude-sonnet-5-5": "Claude Sonnet 5.5",
+  "gpt-6-luna": "GPT-6 Luna",
+};
+
+type ToolApprovalDecider = Pick<OrchestrationV2ToolApproval, "source" | "model" | "confidence">;
+
+function toolApprovalReviewer(decider: ToolApprovalDecider, resolve: MessageResolver) {
+  const model = decider.model?.replace(/^ankiel-[^/]*\//u, "");
+  const name =
+    (model && (REVIEW_MODEL_NAMES[model] ?? model)) ||
+    (decider.source === "clef"
+      ? "Clef"
+      : decider.source === "local_model"
+        ? resolve(msg("Local model"))
+        : resolve(msg("Reviewer model")));
+  return decider.confidence === undefined
+    ? name
+    : { name, percent: Math.round(decider.confidence * 100) };
+}
+
+function reviewerLabel(decider: ToolApprovalDecider, resolve: MessageResolver) {
+  const reviewer = toolApprovalReviewer(decider, resolve);
+  return typeof reviewer === "string" ? reviewer : resolve(msg("{name} · {percent}%", reviewer));
+}
+
+/** The shield tooltip: what let a tool call through or stopped it, then why. */
+export function toolApprovalSummary(
+  approval: OrchestrationV2ToolApproval,
+  resolve: MessageResolver = m,
+): { readonly title: string; readonly details: ReadonlyArray<string> } {
+  const { escalatedBy } = approval;
+  const escalator = escalatedBy && toolApprovalReviewer(escalatedBy, resolve);
+  const escalation =
+    escalatedBy === undefined || escalator === undefined
+      ? []
+      : [
+          typeof escalator === "string"
+            ? resolve(msg("Escalated by {name}", { name: escalator }))
+            : resolve(msg("Escalated by {name} ({percent}%)", escalator)),
+          ...(escalatedBy.reason ? [escalatedBy.reason] : []),
+        ];
+  const reason = approval.reason ? [approval.reason] : [];
+  if (approval.outcome === "asked") {
+    return {
+      title: resolve(msg("Sent for approval")),
+      details: escalation.length > 0 ? escalation : reason,
+    };
+  }
+  const allowed = approval.outcome === "allowed";
+  switch (approval.source) {
+    case "user":
+      return {
+        title: allowed ? resolve(msg("Approved by you")) : resolve(msg("Declined by you")),
+        details: escalation,
+      };
+    case "ast":
+      return {
+        title: resolve(msg("Allowed · Fast path")),
+        details: [resolve(msg("Read-only command"))],
+      };
+    case "session":
+      return { title: resolve(msg("Allowed · Session rule")), details: reason };
+    case "workspace":
+      return { title: resolve(msg("Allowed · Workspace edit")), details: reason };
+    case "read_only":
+      return { title: resolve(msg("Allowed · Read-only tool")), details: reason };
+    default: {
+      const reviewer = reviewerLabel(approval, resolve);
+      return {
+        title: allowed
+          ? resolve(msg("Allowed · {reviewer}", { reviewer }))
+          : resolve(msg("Blocked · {reviewer}", { reviewer })),
+        details: reason,
+      };
+    }
+  }
 }

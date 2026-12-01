@@ -1,0 +1,52 @@
+import { describe, expect, it } from "vite-plus/test";
+import { toolApprovalSummary } from "./TimelineWorkEntryRow.logic";
+
+describe("toolApprovalSummary", () => {
+  it.each([
+    [
+      { outcome: "allowed", source: "clef", model: "clef-flash", confidence: 0.92 },
+      { title: "Allowed · Clef-Flash · 92%", details: [] },
+    ],
+    [
+      {
+        outcome: "denied",
+        source: "clef",
+        model: "clef-flash",
+        confidence: 0.98,
+        reason: "Wipes home",
+      },
+      { title: "Blocked · Clef-Flash · 98%", details: ["Wipes home"] },
+    ],
+    [
+      { outcome: "allowed", source: "llm", model: "claude-sonnet-5-5" },
+      { title: "Allowed · Claude Sonnet 5.5", details: [] },
+    ],
+    [
+      { outcome: "allowed", source: "local_model", model: "ankiel-spark/qwen3" },
+      { title: "Allowed · qwen3", details: [] },
+    ],
+    [
+      { outcome: "allowed", source: "ast" },
+      { title: "Allowed · Fast path", details: ["Read-only command"] },
+    ],
+    [
+      {
+        outcome: "denied",
+        source: "user",
+        escalatedBy: {
+          source: "clef",
+          model: "clef-flash",
+          confidence: 0.6,
+          reason: "Runs a script",
+        },
+      },
+      { title: "Declined by you", details: ["Escalated by Clef-Flash (60%)", "Runs a script"] },
+    ],
+    [
+      { outcome: "asked", source: "user", escalatedBy: { source: "llm" } },
+      { title: "Sent for approval", details: ["Escalated by Reviewer model"] },
+    ],
+  ] as const)("describes %o", (approval, expected) => {
+    expect(toolApprovalSummary(approval)).toEqual(expected);
+  });
+});

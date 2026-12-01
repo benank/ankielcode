@@ -603,6 +603,27 @@ describe("items stored while linked environments existed", () => {
     expect(item).toMatchObject({ type: "subagent", childThreadId: null });
     expect(item).not.toHaveProperty("remoteChild");
   });
+
+  it("keeps a tool call's approval through decode and encode", () => {
+    const approval = {
+      outcome: "denied",
+      source: "user",
+      escalatedBy: {
+        source: "clef",
+        model: "clef-flash",
+        confidence: 0.6,
+        reason: "Runs a script",
+      },
+    };
+    for (const item of [
+      { id: "bash", type: "command_execution", input: "python3 a.py" },
+      { id: "edit", type: "file_change", fileName: "a.ts" },
+      { id: "mcp", type: "dynamic_tool", toolName: "mcp", input: {} },
+    ]) {
+      const decoded = decodeOrchestrationV2TurnItemJson({ ...stored, ...item, approval });
+      expect(encodeOrchestrationV2TurnItemJson(decoded)).toMatchObject({ approval });
+    }
+  });
 });
 
 describe("background work kinds from older or newer servers", () => {

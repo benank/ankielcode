@@ -8,6 +8,7 @@ import {
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2PlanArtifact,
   type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2ToolApproval,
   type OrchestrationV2RunAttempt,
   type OrchestrationV2TurnItem,
   type RunId,
@@ -95,6 +96,7 @@ export interface WorkLogEntry {
   readonly structuredPayload?: OrchestrationV2TurnItem;
   readonly sourceItemType?: OrchestrationV2TurnItem["type"];
   readonly projectedItem?: OrchestrationV2ProjectedTurnItem;
+  readonly approval?: OrchestrationV2ToolApproval;
 }
 
 export type PendingApproval = ThreadPendingApproval;
@@ -379,6 +381,7 @@ function projectedWorkEntry(
     toolLifecycleStatus: projectedWorkEntryStatus(item),
     structuredPayload: item,
     projectedItem: row,
+    ...("approval" in item && item.approval !== undefined ? { approval: item.approval } : {}),
     ...extractToolActivityPresentation(item),
   } as const;
 

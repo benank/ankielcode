@@ -8,6 +8,7 @@ import {
 import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type EnvironmentId,
+  type OrchestrationV2ToolApproval,
   ThreadId,
 } from "@ankielcode/contracts";
 import { scopeThreadRef } from "@ankielcode/client-runtime/environment";
@@ -38,7 +39,16 @@ import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { workGroupImageGallery } from "./markdownImageGallery";
 import { McpSignInAction } from "./McpSignInAction";
 import * as DateTime from "effect/DateTime";
-import { ChevronRightIcon, CircleAlertIcon, XIcon, RotateCcwIcon } from "lucide-react";
+import {
+  ChevronRightIcon,
+  CircleAlertIcon,
+  XIcon,
+  RotateCcwIcon,
+  ShieldAlertIcon,
+  ShieldCheckIcon,
+  ShieldXIcon,
+} from "lucide-react";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { Button, InlineButton } from "../ui/button";
 import { useAssetUrls } from "../../assets/assetUrls";
 import { observeResize } from "../../lib/observeResize";
@@ -74,6 +84,7 @@ import {
   workEntryIconName,
   thoughtPreviewMarkdown,
   THOUGHT_PREVIEW_SOURCE_MAX_LENGTH,
+  toolApprovalSummary,
 } from "./TimelineWorkEntryRow.logic";
 
 export function useThreadReadTarget(entry: TimelineWorkEntry, environmentId: EnvironmentId) {
@@ -192,6 +203,49 @@ const toolCallExpandedBodyClassName =
   "max-h-64 cursor-text overflow-auto whitespace-pre-wrap break-words font-mono text-secondary-label text-(length:--font-size-code,var(--text-2xs)) leading-relaxed select-text";
 
 const stopRowToggle = (e: { stopPropagation: () => void }) => e.stopPropagation();
+
+const toolApprovalIcons = {
+  allowed: { Icon: ShieldCheckIcon, className: "text-icon-muted/70 hover:text-foreground" },
+  asked: { Icon: ShieldAlertIcon, className: "text-warning" },
+  denied: { Icon: ShieldXIcon, className: "text-destructive" },
+} as const;
+
+function ToolApprovalShield({ approval }: { approval: OrchestrationV2ToolApproval }) {
+  const m = useMessages();
+  const { title, details } = toolApprovalSummary(approval, m);
+  const { Icon, className } = toolApprovalIcons[approval.outcome];
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span
+            role="img"
+            tabIndex={0}
+            aria-label={[title, ...details].join(". ")}
+            className={cn(
+              "flex size-4 shrink-0 items-center justify-center rounded-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              className,
+            )}
+            onClick={stopRowToggle}
+            onKeyDown={stopRowToggle}
+          />
+        }
+      >
+        <Icon aria-hidden className="size-3.5" />
+      </TooltipTrigger>
+      <TooltipPopup side="top">
+        <div className="flex max-w-72 flex-col gap-0.5">
+          <span className="font-medium">{title}</span>
+          {details.map((detail) => (
+            <span key={detail} className="break-words text-muted-foreground">
+              {detail}
+            </span>
+          ))}
+        </div>
+      </TooltipPopup>
+    </Tooltip>
+  );
+}
 
 export function ReasoningTraceContent({ entries }: { entries: ReadonlyArray<TimelineWorkEntry> }) {
   const ctx = use(TimelineRowCtx);
@@ -653,6 +707,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           !toolIconAcceptsTint(entryToolIcon) ? (
             <XIcon aria-hidden className={cn("size-3 shrink-0", failedToolIconClassName)} />
           ) : null}
+          {workEntry.approval ? <ToolApprovalShield approval={workEntry.approval} /> : null}
           {canExpandProjectedItem ? (
             <span className="flex size-4 shrink-0 items-center justify-center" aria-hidden>
               <ChevronRightIcon
