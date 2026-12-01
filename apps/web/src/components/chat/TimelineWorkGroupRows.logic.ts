@@ -20,3 +20,9 @@ export function formatWorkingTimerNow(startIso: string, environmentId: Environme
 
   return formatDuration(elapsedSeconds * 1_000, m);
 }
+
+/** Empty for the first second, so quick tools finish without flashing "0s". */
+export function formatLiveElapsedNow(startIso: string, environmentId: EnvironmentId): string {
+  const elapsedMs = toServerClock(environmentId, Date.now()) - Date.parse(startIso);
+  return elapsedMs >= 1_000 ? formatWorkingTimerNow(startIso, environmentId) : "";
+}

@@ -569,6 +569,8 @@ type MessagesTimelineRowContent =
       kind: "thinking";
       id: string;
       createdAt: string | null;
+      /** When the agent last finished something, so the live timer counts this stretch only. */
+      thinkingSince: string | null;
       /** Replaces "Thinking" while the run has done nothing since launching children that still run. */
       label?: string;
       groupId?: string;
@@ -996,6 +998,17 @@ export function timelineEntryStartsResponse(entry: TimelineEntry): boolean {
 
 function timelineEntryEnd(entry: TimelineEntry): string {
   return entry.kind === "message" ? entry.message.updatedAt : entry.createdAt;
+}
+
+export function liveThinkingSince(
+  entries: ReadonlyArray<TimelineEntry>,
+  turnStartedAt: string | null,
+): string | null {
+  const latest = entries.at(-1);
+  if (!latest || turnStartedAt === null) return turnStartedAt;
+  const item = latest.kind === "work" ? latest.entry.structuredPayload : undefined;
+  const end = item?.completedAt ? DateTime.formatIso(item.completedAt) : timelineEntryEnd(latest);
+  return Date.parse(end) > Date.parse(turnStartedAt) ? end : turnStartedAt;
 }
 
 function timelineEntryIsCompaction(entry: TimelineEntry): boolean {
@@ -2388,6 +2401,10 @@ export function deriveMessagesTimelineRows(
     !compactionOnlyRunFinished &&
     (latestToolFailed || !hasActivityRow)
   ) {
+    const thinkingSince = liveThinkingSince(
+      input.timelineEntries,
+      input.activeTurnStartedAt ?? null,
+    );
     const failedGroupAnchor = latestToolFailed ? activeWorkAnchor : undefined;
     if (failedGroupAnchor) {
       const groupId = workGroupId(failedGroupAnchor.id);
@@ -2397,6 +2414,7 @@ export function deriveMessagesTimelineRows(
         kind: "thinking",
         id: LIVE_ACTIVITY_ROW_ID,
         createdAt: input.activeTurnStartedAt ?? null,
+        thinkingSince,
         groupId,
         expanded,
       });
@@ -2413,6 +2431,7 @@ export function deriveMessagesTimelineRows(
         kind: "thinking",
         id: LIVE_ACTIVITY_ROW_ID,
         createdAt: input.activeTurnStartedAt ?? null,
+        thinkingSince,
         ...(waitingOn > 0 ? { label: waitingOnSubagentsLabel(waitingOn, resolve) } : {}),
       });
     }

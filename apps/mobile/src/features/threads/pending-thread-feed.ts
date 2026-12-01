@@ -186,6 +186,7 @@ export function createPendingTurnAppender() {
         type: "thinking",
         id: LIVE_ACTIVITY_ROW_ID,
         createdAt: last.createdAt,
+        thinkingSince: last.createdAt,
         runId: null,
         label,
       };

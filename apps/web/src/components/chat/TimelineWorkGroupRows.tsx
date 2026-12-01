@@ -62,7 +62,7 @@ import {
   toolGroupSummaryIconName,
   workEntryIconName,
 } from "./TimelineWorkEntryRow.logic";
-import { formatWorkingTimerNow } from "./TimelineWorkGroupRows.logic";
+import { formatLiveElapsedNow, formatWorkingTimerNow } from "./TimelineWorkGroupRows.logic";
 
 export const WorkGroupSection = memo(function WorkGroupSection({
   anchorKey,
@@ -118,6 +118,20 @@ export const WorkGroupSection = memo(function WorkGroupSection({
     </section>
   );
 });
+
+function LiveElapsed({ since, highlighted }: { since: string; highlighted: boolean }) {
+  const { activeThreadEnvironmentId } = use(TimelineRowCtx);
+  return (
+    <span
+      aria-hidden
+      ref={tickTextContent(() => formatLiveElapsedNow(since, activeThreadEnvironmentId), true)}
+      className={cn(
+        "shrink-0 tabular-nums empty:hidden",
+        highlighted ? "text-foreground" : "text-secondary-label",
+      )}
+    />
+  );
+}
 
 function WorkingTimer({ createdAt }: { createdAt: string }) {
   const { activeThreadEnvironmentId } = use(TimelineRowCtx);
@@ -448,6 +462,7 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
         gt("Thinking")
       }
       iconName="brain"
+      elapsedSince={row.thinkingSince}
       pixelKind={
         modelLoading
           ? "loading"
@@ -492,6 +507,7 @@ function LiveActivityRow({
   toolIcon,
   failed = false,
   active = false,
+  elapsedSince,
   pixelKind,
 }: {
   label: ReactNode;
@@ -501,11 +517,14 @@ function LiveActivityRow({
   toolIcon?: ToolActivityIcon | undefined;
   failed?: boolean;
   active?: boolean;
+  /** While active, a ticking elapsed time follows the label. */
+  elapsedSince?: string | null | undefined;
   /** While active, these pixels stand in for the icon. */
   pixelKind?: PixelStatusKind | undefined;
 }) {
   const animated = active && !failed;
   const pixel = animated ? pixelKind : undefined;
+  const elapsed = animated && elapsedSince ? elapsedSince : undefined;
   return (
     <div
       ref={animated ? observeVisibleAnimation : undefined}
@@ -519,6 +538,7 @@ function LiveActivityRow({
         failed={failed}
         announceFailure={failed}
         pixel={pixel}
+        elapsedSince={elapsed}
       />
       {animated ? (
         <ActivityShimmerOverlay>
@@ -529,6 +549,7 @@ function LiveActivityRow({
             toolIcon={toolIcon}
             highlighted
             pixel={pixel ? "spacer" : undefined}
+            elapsedSince={elapsed}
           />
         </ActivityShimmerOverlay>
       ) : null}
@@ -545,6 +566,7 @@ function LiveActivityContent({
   announceFailure = false,
   highlighted = false,
   pixel,
+  elapsedSince,
 }: {
   label: ReactNode;
   iconName: WorkEntryIconName | undefined;
@@ -555,6 +577,7 @@ function LiveActivityContent({
   highlighted?: boolean;
   // The shimmer copy holds the pixels' place, so only one copy animates.
   pixel?: PixelStatusKind | "spacer" | undefined;
+  elapsedSince?: string | undefined;
 }) {
   const gt = useGT();
   const showTrailingFailureMark =
@@ -599,6 +622,8 @@ function LiveActivityContent({
       trailing={
         showTrailingFailureMark ? (
           <XIcon aria-hidden className={cn("size-3 shrink-0", failedToolIconClassName)} />
+        ) : elapsedSince ? (
+          <LiveElapsed since={elapsedSince} highlighted={highlighted} />
         ) : null
       }
     />
@@ -702,6 +727,9 @@ export function LiveWorkEntryTimelineRow({
         toolIcon={toolIcon}
         failed={failed}
         active={row.active}
+        elapsedSince={
+          row.entry.toolLifecycleStatus === "inProgress" ? row.entry.createdAt : undefined
+        }
         pixelKind={liveWorkPixelKind(row.entry)}
       />
     </button>

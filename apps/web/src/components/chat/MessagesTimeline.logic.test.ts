@@ -5,6 +5,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { MessageId, RunId } from "@ankielcode/contracts";
 import {
   deriveMessagesTimelineRows,
+  liveThinkingSince,
   resolveAssistantMessageCopyState,
 } from "./MessagesTimeline.logic";
 
@@ -199,6 +200,44 @@ describe("live activity after an answered request", () => {
     // The thinking row is the one that shows the provider's starting label, like a model load.
     expect(rows.some((row) => row.kind === "thinking")).toBe(!keepsLive);
     expect(rows.some((row) => row.kind === "work-live" && row.active)).toBe(keepsLive);
+  });
+});
+
+describe("live thinking timer", () => {
+  const turnStart = "2026-11-30T00:00:00.000Z";
+  const approval = (createdAt: string): TimelineEntry => ({
+    kind: "work",
+    id: "approval",
+    createdAt,
+    entry: {
+      id: "approval",
+      runId: RunId.make("thinking-run"),
+      createdAt,
+      itemType: "approval_request",
+      label: "Trust this project?",
+      tone: "tool",
+      toolLifecycleStatus: "completed",
+    },
+  });
+
+  it("counts from the latest finished activity, not the turn start", () => {
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries: [approval("2026-11-30T00:02:00.000Z")],
+      runningRunId: RunId.make("thinking-run"),
+      isWorking: true,
+      activeTurnStartedAt: turnStart,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+    const thinking = rows.find((row) => row.kind === "thinking");
+    expect(thinking?.kind === "thinking" && thinking.thinkingSince).toBe(
+      "2026-11-30T00:02:00.000Z",
+    );
+  });
+
+  it("never starts before the turn", () => {
+    expect(liveThinkingSince([approval("2026-11-29T23:00:00.000Z")], turnStart)).toBe(turnStart);
+    expect(liveThinkingSince([], turnStart)).toBe(turnStart);
   });
 });
 

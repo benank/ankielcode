@@ -242,6 +242,8 @@ type ThreadFeedEntryContent =
       readonly hasFailure: boolean;
       readonly live: boolean;
       readonly shimmer: boolean;
+      /** Start of the live in-progress call, for the header's elapsed timer. */
+      readonly liveSince?: string;
       readonly pixel?: PixelStatusKind;
       readonly thought?: string;
     }
@@ -268,6 +270,8 @@ type ThreadFeedEntryContent =
       readonly type: "thinking";
       readonly id: string;
       readonly createdAt: string;
+      /** When the agent last finished something, so the live timer counts this stretch only. */
+      readonly thinkingSince: string;
       readonly runId: RunId | null;
       readonly label?: string;
       /** The run is only waiting on its subagents. */
@@ -1972,6 +1976,7 @@ export function deriveThreadFeedPresentation(
     result.push(
       thinkingRow(
         activeWorkStartedAt,
+        liveThinkingSince(feed, activeWorkStartedAt),
         activeRunId,
         waitingOn > 0,
         waitingOn > 0
@@ -2101,8 +2106,28 @@ function liveRunFoldRow(runId: RunId, startedAt: string, resolve: MessageResolve
   return cachedLiveRunFoldRow;
 }
 
+function activityEnd(activity: ThreadFeedActivity): string {
+  const { completedAt } = activity.projectedItem.item;
+  return completedAt ? DateTime.formatIso(completedAt) : activity.createdAt;
+}
+
+export function liveThinkingSince(
+  feed: ReadonlyArray<ThreadFeedEntry>,
+  turnStartedAt: string,
+): string {
+  const latest = feed.at(-1);
+  const end =
+    latest?.type === "message"
+      ? latest.message.updatedAt
+      : latest?.type === "activity-group" && latest.activities.length > 0
+        ? activityEnd(latest.activities.at(-1)!)
+        : latest?.createdAt;
+  return end !== undefined && Date.parse(end) > Date.parse(turnStartedAt) ? end : turnStartedAt;
+}
+
 function thinkingRow(
   createdAt: string,
+  thinkingSince: string,
   runId: RunId | null,
   waiting: boolean,
   label: string | null,
@@ -2112,6 +2137,7 @@ function thinkingRow(
 ) {
   if (
     cachedThinkingRow?.createdAt !== createdAt ||
+    cachedThinkingRow.thinkingSince !== thinkingSince ||
     cachedThinkingRow.runId !== runId ||
     (cachedThinkingRow.waiting ?? false) !== waiting ||
     (cachedThinkingRow.label ?? null) !== label ||
@@ -2123,6 +2149,7 @@ function thinkingRow(
       type: "thinking",
       id: LIVE_ACTIVITY_ROW_ID,
       createdAt,
+      thinkingSince,
       runId,
       ...(waiting ? { waiting: true as const } : {}),
       ...(label === null ? {} : { label }),
@@ -2380,6 +2407,9 @@ function appendToolGroupRows(
     ...(summaryToolIcon ? { summaryToolIcon } : {}),
     ...(thought ? { thought } : {}),
     ...(pixel ? { pixel } : {}),
+    ...(latestActiveActivity && shimmer && !expanded
+      ? { liveSince: latestActiveActivity.createdAt }
+      : {}),
     hasFailure: (() => {
       const lastToolLike = activities.findLast((activity) => activity.toolLike);
       return (

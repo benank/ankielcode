@@ -2148,6 +2148,8 @@ function renderFeedEntry(
   if (entry.type === "thinking") {
     return (
       <ThreadThinkingRow
+        environmentId={props.environmentId}
+        thinkingSince={entry.thinkingSince}
         rowSizing={props.workRowSizing}
         iconSubtleColor={iconSubtleColor}
         label={entry.label}
@@ -2235,6 +2237,7 @@ function renderFeedEntry(
         shimmer={entry.shimmer}
         pixel={entry.pixel}
         thought={entry.thought}
+        liveSince={entry.liveSince}
         onToggle={() => props.onToggleWorkGroup(entry.groupId, entry.id)}
       />
     );

@@ -18,7 +18,10 @@ import {
   hasQuestionAnswer,
 } from "@ankielcode/client-runtime/work-log/user-input";
 import * as Haptics from "expo-haptics";
-import { T, useGT, useMessages } from "gt-react-native";
+import { msg, T, useGT, useMessages } from "gt-react-native";
+import { toServerClock } from "@ankielcode/client-runtime/clock";
+import { formatDuration } from "@ankielcode/shared/orchestrationTimingCopy";
+import { useVisibleSecondClock } from "./use-visible-second-clock";
 import { Image } from "expo-image";
 import { type AppSymbolName, SymbolView } from "../../components/ui/AppSymbol";
 import { MaskedView } from "@expo/ui/community/masked-view";
@@ -220,6 +223,7 @@ function ShimmerWorkContent(props: {
   readonly showIcon: boolean;
   readonly themeAppearance?: "light" | "dark";
   readonly toolIcon?: ToolActivityIcon;
+  readonly elapsedSince?: string | undefined;
 }) {
   return (
     <View className="flex-row items-center gap-1.5">
@@ -256,7 +260,41 @@ function ShimmerWorkContent(props: {
       >
         {props.label}
       </Text>
+      {props.elapsedSince !== undefined && props.environmentId !== undefined ? (
+        <LiveElapsedText
+          environmentId={props.environmentId}
+          since={props.elapsedSince}
+          className={cn(
+            props.compact ? "text-xs" : "text-sm",
+            props.highlighted ? "text-foreground" : "text-foreground-muted",
+          )}
+        />
+      ) : null}
     </View>
+  );
+}
+
+/** Empty for the first second, so quick tools finish without flashing "0s". */
+function LiveElapsedText(props: {
+  readonly environmentId: EnvironmentId;
+  readonly since: string;
+  readonly className: string;
+}) {
+  const messages = useMessages();
+  const nowMs = toServerClock(props.environmentId, useVisibleSecondClock(true));
+  const seconds = Math.floor((nowMs - Date.parse(props.since)) / 1_000);
+  if (!(seconds >= 1)) return null;
+  return (
+    <Text
+      accessible={false}
+      importantForAccessibility="no"
+      className={cn("shrink-0 tabular-nums", props.className)}
+      numberOfLines={1}
+    >
+      {seconds < 60
+        ? messages(msg("{seconds}s", { seconds }))
+        : formatDuration(seconds * 1_000, messages)}
+    </Text>
   );
 }
 
@@ -274,6 +312,8 @@ export function ShimmeringWorkContent(props: {
   readonly showIcon: boolean;
   readonly themeAppearance?: "light" | "dark";
   readonly toolIcon?: ToolActivityIcon;
+  /** Adds a ticking elapsed time after the label; needs `environmentId` for the server clock. */
+  readonly elapsedSince?: string | undefined;
 }) {
   const [availableWidth, setAvailableWidth] = useState(0);
   const [textWidth, setTextWidth] = useState(0);
@@ -335,6 +375,7 @@ export function ShimmeringWorkContent(props: {
         showIcon={props.showIcon}
         themeAppearance={props.themeAppearance}
         toolIcon={props.toolIcon}
+        elapsedSince={props.elapsedSince}
         onTextLayout={(event) => setTextWidth(event.nativeEvent.lines[0]?.width ?? 0)}
       />
       {!reducedMotion && visible && contentWidth > 0 ? (
@@ -387,6 +428,7 @@ export function ShimmeringWorkContent(props: {
                 showIcon={props.showIcon}
                 themeAppearance={props.themeAppearance}
                 toolIcon={props.toolIcon}
+                elapsedSince={props.elapsedSince}
               />
             </NativeAnimated.View>
           </MaskedView>
@@ -1158,6 +1200,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
             showIcon
             themeAppearance={props.themeAppearance}
             toolIcon={toolIcon}
+            elapsedSince={row.lifecycleStatus === "inProgress" ? row.createdAt : undefined}
           />
         ) : (
           <>
@@ -1427,6 +1470,7 @@ export function ThreadWorkGroupToggle(props: {
   /** The light of the group's in-progress call, if it has one. */
   readonly pixel?: PixelStatusKind | undefined;
   readonly thought?: string | undefined;
+  readonly liveSince?: string | undefined;
   readonly onToggle: () => void;
 }) {
   const gt = useGT();
@@ -1494,6 +1538,7 @@ export function ThreadWorkGroupToggle(props: {
                 showIcon
                 themeAppearance={props.themeAppearance}
                 toolIcon={props.toolIcon}
+                elapsedSince={props.liveSince}
               />
             ) : (
               <>
@@ -1527,6 +1572,8 @@ export function ThreadWorkGroupToggle(props: {
 }
 
 export function ThreadThinkingRow(props: {
+  readonly environmentId: EnvironmentId;
+  readonly thinkingSince: string;
   readonly rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
   readonly iconSubtleColor: ColorValue;
   readonly label?: string;
@@ -1548,6 +1595,8 @@ export function ThreadThinkingRow(props: {
       style={{ minHeight: props.rowSizing.estimatedRowHeight }}
     >
       <ShimmeringWorkContent
+        environmentId={props.environmentId}
+        elapsedSince={props.thinkingSince}
         icon="brain"
         iconNode={
           driver === undefined ? undefined : (
