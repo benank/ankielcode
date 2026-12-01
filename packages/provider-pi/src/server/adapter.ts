@@ -92,6 +92,7 @@ import {
   PI_ANKIEL_SERVICE_TIER_COMMAND,
   PI_FILE_CHANGE_TOOLS,
   PI_READ_ONLY_TOOLS,
+  PI_TOOL_APPROVAL_ID_SEPARATOR,
 } from "./mcpExtensionSource.ts";
 import {
   hasExplicitPiProjectTrust,
@@ -415,8 +416,6 @@ interface ActivePiTurn {
   readonly toolArgs: Map<string, unknown>;
   readonly toolStartedAt: Map<string, DateTime.Utc>;
   readonly commandOutputBytes: Map<string, number>;
-  /** Started calls Ankiel's tool hook may still ask about, in start order, by tool name. */
-  readonly toolsAwaitingApproval: Map<string, string>;
   readonly toolApprovals: Map<string, OrchestrationV2ToolApproval>;
   /** The latest item of each running call, so a decision that lands mid-call can show at once. */
   readonly runningToolItems: Map<string, PiToolTurnItem>;
@@ -1611,7 +1610,12 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         completed: boolean,
       ): OrchestrationV2ToolApproval | undefined => {
         const recorded = turn.toolApprovals.get(toolCallId);
-        if (recorded !== undefined) return recorded;
+        if (recorded !== undefined) {
+          // Pi can finish an aborted call before Ankiel processes its prompt cancellation.
+          return completed && recorded.outcome === "asked"
+            ? { ...recorded, outcome: "cancelled" }
+            : recorded;
+        }
         const mode = input.runtimePolicy.runtimeMode;
         if (mode === "full-access") return undefined;
         if ((PI_READ_ONLY_TOOLS as ReadonlyArray<string>).includes(toolName)) {
@@ -1620,23 +1624,13 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         if (toolName === "tool_search") return { outcome: "allowed", source: "read_only" };
         // Auto asks about edits outside the workspace, so only a call that ended unasked was inside.
         const fileChange = (PI_FILE_CHANGE_TOOLS as ReadonlyArray<string>).includes(toolName);
-        if (fileChange && (mode === "auto-accept-edits" || (mode === "auto" && completed))) {
+        if (fileChange && mode === "auto-accept-edits") {
+          return { outcome: "allowed", source: "auto_accept_edits" };
+        }
+        if (fileChange && mode === "auto" && completed) {
           return { outcome: "allowed", source: "workspace" };
         }
         return undefined;
-      };
-
-      /** The started call a tool-hook confirm is about: the latest one of that tool still waiting. */
-      const claimToolApprovalTarget = (turn: ActivePiTurn | null, title: string) => {
-        const toolName = piApprovalToolName(title);
-        if (turn === null || toolName === undefined) return undefined;
-        let toolCallId: string | undefined;
-        for (const [id, name] of turn.toolsAwaitingApproval) {
-          if (name === toolName) toolCallId = id;
-        }
-        if (toolCallId === undefined) return undefined;
-        turn.toolsAwaitingApproval.delete(toolCallId);
-        return { turn, toolCallId };
       };
 
       const recordToolApproval = Effect.fnUntraced(function* (
@@ -1669,10 +1663,6 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         }
         if (phase === "start") {
           turn.toolArgs.set(toolCallId, event["args"]);
-          // Pi starts a call before its tool hook runs, so a confirm that follows is about it.
-          if (input.runtimePolicy.runtimeMode !== "full-access") {
-            turn.toolsAwaitingApproval.set(toolCallId, toolName);
-          }
         }
         const args = event["args"] ?? turn.toolArgs.get(toolCallId);
         const emittedAt = yield* DateTime.now;
@@ -1700,7 +1690,6 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           parentToolCallId,
         );
         if (completed) {
-          turn.toolsAwaitingApproval.delete(toolCallId);
           turn.runningToolItems.delete(toolCallId);
         }
         const approval = piToolApproval(turn, toolCallId, toolName, completed);
@@ -1975,6 +1964,14 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         resolvedAt: DateTime.Utc,
       ) {
         if (pending.expirationFiber !== null) yield* Fiber.interrupt(pending.expirationFiber);
+        if (pending.toolApproval !== undefined) {
+          const { escalatedBy } = pending.toolApproval;
+          yield* recordToolApproval(pending.toolApproval, {
+            outcome: "cancelled",
+            source: "user",
+            ...(escalatedBy === undefined ? {} : { escalatedBy }),
+          });
+        }
         if (pending.projectTrust === undefined) {
           yield* connection
             .send({
@@ -2134,7 +2131,14 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           yield* connection.send({ type: "extension_ui_response", id: nativeRequestId, value });
           return;
         }
-        const approvalTitle = recordString(event, "title") ?? "";
+        const title = recordString(event, "title") ?? "";
+        // The Pi RPC confirm has no metadata field. Strip the hook's ID before matching rules or displaying it.
+        const idOffset = method === "confirm" ? title.indexOf(PI_TOOL_APPROVAL_ID_SEPARATOR) : -1;
+        const approvalTitle = idOffset === -1 ? title : title.slice(0, idOffset);
+        const toolCallId =
+          idOffset === -1
+            ? undefined
+            : title.slice(idOffset + PI_TOOL_APPROVAL_ID_SEPARATOR.length);
         const approvalMessage = recordString(event, "message");
         const approvalKey = `${approvalTitle.length}:${approvalTitle}${approvalMessage ?? ""}`;
         const toolCall =
@@ -2142,10 +2146,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         const command = toolCall === undefined ? undefined : piShellCommand(toolCall);
         const commandPattern =
           command === undefined ? undefined : normalizeCommandApprovalPattern(command);
-        const approvalTarget =
-          method === "confirm"
-            ? claimToolApprovalTarget(threadState?.activeTurn ?? null, approvalTitle)
-            : undefined;
+        const turn = threadState?.activeTurn ?? null;
+        const approvalTarget = toolCallId && turn !== null ? { turn, toolCallId } : undefined;
         const confirm = (confirmed: boolean) =>
           connection.send({ type: "extension_ui_response", id: nativeRequestId, confirmed });
         const presentPrompt = Effect.fnUntraced(function* (
@@ -2158,7 +2160,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             ...(escalatedBy === undefined ? {} : { escalatedBy }),
           });
           yield* presentPromptFor(
-            event,
+            idOffset === -1 ? event : { ...event, title: approvalTitle },
             method,
             nativeRequestId,
             approvalKey,
@@ -4431,7 +4433,6 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               toolArgs: new Map(),
               toolStartedAt: new Map(),
               commandOutputBytes: new Map(),
-              toolsAwaitingApproval: new Map(),
               toolApprovals: new Map(),
               runningToolItems: new Map(),
               interrupted: false,

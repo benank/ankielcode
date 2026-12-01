@@ -1862,13 +1862,26 @@ describe("PiAdapterV2 tool approvals", () => {
     });
     yield* startTurn(runtime, providerThread, "default", [], "Run the tests");
     yield* fake.takeRequest("prompt");
-    const askTool = (id: string, toolName: string, input: unknown, message?: string) =>
+    const askTool = (
+      id: string,
+      toolName: string,
+      input: unknown,
+      options?: {
+        readonly message?: string;
+        readonly toolCallId?: string;
+        readonly timeout?: number;
+      },
+    ) =>
       fake.emit({
         type: "extension_ui_request",
         id,
         method: "confirm",
-        title: `Allow ${toolName}?`,
-        message: message ?? JSON.stringify(input, null, 2),
+        title:
+          options?.toolCallId === undefined
+            ? `Allow ${toolName}?`
+            : `Allow ${toolName}?\nankiel:tool-call-id=${options.toolCallId}`,
+        message: options?.message ?? JSON.stringify(input, null, 2),
+        timeout: options?.timeout,
       });
     const answer = Effect.fnUntraced(function* (id: string) {
       const response = yield* fake.takeRequest("extension_ui_response");
@@ -1883,7 +1896,19 @@ describe("PiAdapterV2 tool approvals", () => {
         return event.turnItem;
       }),
     );
-    return { fake, runtime, providerThread, takeEvent, askTool, answer, card };
+    const commandApproval = (status: "running" | "ended") =>
+      takeEvent(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "command_execution" &&
+          (event.turnItem.status === "running") === (status === "running"),
+      ).pipe(
+        Effect.map((event) => {
+          assert(event.type === "turn_item.updated" && event.turnItem.type === "command_execution");
+          return event.turnItem.approval;
+        }),
+      );
+    return { fake, runtime, providerThread, takeEvent, askTool, answer, card, commandApproval };
   });
 
   it.effect("confirms read-only shell commands in Supervised and asks for the rest", () =>
@@ -1953,21 +1978,11 @@ describe("PiAdapterV2 tool approvals", () => {
         confidence: 0.6,
         reason: "Runs a script",
       };
-      const { fake, runtime, askTool, answer, card, takeEvent } = yield* open("auto", (request) =>
-        Effect.succeed(verdicts[(request.toolInput as { command: string }).command] ?? unsure),
+      const { fake, runtime, askTool, answer, card, takeEvent, commandApproval } = yield* open(
+        "auto",
+        (request) =>
+          Effect.succeed(verdicts[(request.toolInput as { command: string }).command] ?? unsure),
       );
-      const toolItem = (status: "running" | "ended") =>
-        takeEvent(
-          (event) =>
-            event.type === "turn_item.updated" &&
-            event.turnItem.type === "command_execution" &&
-            (event.turnItem.status === "running") === (status === "running"),
-        ).pipe(
-          Effect.map((event) => {
-            assert(event.type === "turn_item.updated");
-            return "approval" in event.turnItem ? event.turnItem.approval : undefined;
-          }),
-        );
       const run = Effect.fnUntraced(function* (
         id: string,
         command: string,
@@ -1979,8 +1994,8 @@ describe("PiAdapterV2 tool approvals", () => {
           toolName: "bash",
           args: { command },
         });
-        yield* toolItem("running");
-        yield* askTool(`ask-${id}`, "bash", { command });
+        yield* commandApproval("running");
+        yield* askTool(`ask-${id}`, "bash", { command }, { toolCallId: id });
         const confirmed = yield* settle;
         yield* fake.emit({
           type: "tool_execution_end",
@@ -1989,11 +2004,11 @@ describe("PiAdapterV2 tool approvals", () => {
           result: { content: [] },
           isError: confirmed !== true,
         });
-        return yield* toolItem("ended");
+        return yield* commandApproval("ended");
       });
       const decideAs = (decision: "accept" | "decline", id: string) =>
         Effect.gen(function* () {
-          assert.deepStrictEqual(yield* toolItem("running"), {
+          assert.deepStrictEqual(yield* commandApproval("running"), {
             outcome: "asked",
             source: "user",
             escalatedBy: {
@@ -2066,11 +2081,107 @@ describe("PiAdapterV2 tool approvals", () => {
         return Effect.succeed({ decision: "allow", tier: "ast", latencyMs: 0 });
       });
       const long = JSON.stringify({ command: "ls" }).slice(0, -1);
-      yield* askTool("cut", "bash", undefined, `${long}\n... 900 more characters not shown`);
+      yield* askTool("cut", "bash", undefined, {
+        message: `${long}\n... 900 more characters not shown`,
+      });
       yield* card;
-      yield* askTool("other", "my-extension", undefined, "Delete the cache?");
+      yield* askTool("other", "my-extension", undefined, { message: "Delete the cache?" });
       yield* card;
       assert.deepStrictEqual(seen, []);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("attributes out-of-order approvals for identical calls by tool call ID", () =>
+    Effect.gen(function* () {
+      const { fake, runtime, askTool, answer, card, commandApproval } =
+        yield* open("approval-required");
+      const args = { command: "python3 a.py" };
+      for (const toolCallId of ["first", "second"]) {
+        yield* fake.emit({ type: "tool_execution_start", toolCallId, toolName: "bash", args });
+      }
+      yield* askTool("ask-first", "bash", args, { toolCallId: "first" });
+      const first = yield* card;
+      assert.strictEqual(first.title, "Allow bash?");
+      yield* askTool("ask-second", "bash", args, { toolCallId: "second" });
+      const second = yield* card;
+      yield* runtime.respondToRuntimeRequest({ requestId: second.requestId, decision: "decline" });
+      assert.strictEqual(yield* answer("ask-second"), false);
+      yield* runtime.respondToRuntimeRequest({ requestId: first.requestId, decision: "accept" });
+      assert.strictEqual(yield* answer("ask-first"), true);
+      for (const [toolCallId, outcome] of [
+        ["first", "allowed"],
+        ["second", "denied"],
+      ] as const) {
+        yield* fake.emit({
+          type: "tool_execution_end",
+          toolCallId,
+          toolName: "bash",
+          result: { content: [] },
+          isError: outcome === "denied",
+        });
+        assert.deepStrictEqual(yield* commandApproval("ended"), { outcome, source: "user" });
+      }
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect.each([
+    { status: "is running", toolEndsFirst: false },
+    { status: "has ended", toolEndsFirst: true },
+  ])("settles an expired approval when the tool $status", ({ toolEndsFirst }) =>
+    Effect.gen(function* () {
+      const { fake, askTool, card, commandApproval } = yield* open("approval-required");
+      const args = { command: "python3 a.py" };
+      yield* fake.emit({
+        type: "tool_execution_start",
+        toolCallId: "call",
+        toolName: "bash",
+        args,
+      });
+      yield* askTool("ask", "bash", args, { toolCallId: "call", timeout: 1000 });
+      yield* card;
+      const endTool = fake.emit({
+        type: "tool_execution_end",
+        toolCallId: "call",
+        toolName: "bash",
+        result: { content: [] },
+        isError: true,
+      });
+      if (toolEndsFirst) yield* endTool;
+      const expired = TestClock.adjust("1 second").pipe(
+        Effect.andThen(fake.takeRequest("extension_ui_response")),
+      );
+      const approval = { outcome: "cancelled", source: "user" };
+      if (!toolEndsFirst) {
+        const response = yield* expired;
+        assert.isTrue(response["cancelled"]);
+        assert.deepStrictEqual(yield* commandApproval("running"), approval);
+        yield* endTool;
+      }
+      assert.deepStrictEqual(yield* commandApproval("ended"), approval);
+      if (toolEndsFirst) {
+        const response = yield* expired;
+        assert.isTrue(response["cancelled"]);
+      }
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("labels an auto-accepted edit outside the workspace by its permission mode", () =>
+    Effect.gen(function* () {
+      const { fake, takeEvent } = yield* open("auto-accept-edits");
+      yield* fake.emit({
+        type: "tool_execution_start",
+        toolCallId: "write",
+        toolName: "write",
+        args: { path: "../outside/a.ts", content: "x" },
+      });
+      const item = yield* takeEvent(
+        (event) => event.type === "turn_item.updated" && event.turnItem.type === "file_change",
+      );
+      assert(item.type === "turn_item.updated" && item.turnItem.type === "file_change");
+      assert.deepStrictEqual(item.turnItem.approval, {
+        outcome: "allowed",
+        source: "auto_accept_edits",
+      });
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 

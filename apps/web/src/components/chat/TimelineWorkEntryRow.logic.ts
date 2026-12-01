@@ -259,9 +259,12 @@ export function toolApprovalSummary(
           ...(escalatedBy.reason ? [escalatedBy.reason] : []),
         ];
   const reason = approval.reason ? [approval.reason] : [];
-  if (approval.outcome === "asked") {
+  if (approval.outcome === "asked" || approval.outcome === "cancelled") {
     return {
-      title: resolve(msg("Sent for approval")),
+      title:
+        approval.outcome === "asked"
+          ? resolve(msg("Sent for approval"))
+          : resolve(msg("Approval request cancelled")),
       details: escalation.length > 0 ? escalation : reason,
     };
   }
@@ -281,6 +284,8 @@ export function toolApprovalSummary(
       return { title: resolve(msg("Allowed · Session rule")), details: reason };
     case "workspace":
       return { title: resolve(msg("Allowed · Workspace edit")), details: reason };
+    case "auto_accept_edits":
+      return { title: resolve(msg("Allowed · Auto-accept edits")), details: reason };
     case "read_only":
       return { title: resolve(msg("Allowed · Read-only tool")), details: reason };
     default: {

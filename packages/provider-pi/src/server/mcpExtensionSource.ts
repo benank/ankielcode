@@ -8,6 +8,7 @@ export const ANKIEL_MCP_BEARER_ENV = "ANKIEL_MCP_BEARER_TOKEN";
 export const ANKIEL_PI_RUNTIME_MODE_ENV = "ANKIEL_PI_RUNTIME_MODE";
 export const ANKIEL_PI_MCP_EXTENSION_PATH_ENV = "ANKIEL_PI_MCP_EXTENSION_PATH";
 export const PI_ANKIEL_SERVICE_TIER_COMMAND = "ankiel-service-tier";
+export const PI_TOOL_APPROVAL_ID_SEPARATOR = "\nankiel:tool-call-id=";
 /** A status key Ankiel's adapter reads instead of showing: "trusted" or "untrusted". */
 export const PI_ANKIEL_PROJECT_TRUST_STATUS = "ankiel:project-trust";
 export const ANKIEL_PI_MODEL_SERVER_URL_ENV = "ANKIEL_PI_MODEL_SERVER_URL";
@@ -414,7 +415,7 @@ export default async function ankielMcpExtension(pi: ExtensionAPI) {
       return;
     }
     const approved = await ctx.ui.confirm(
-      \`Allow \${event.toolName}?\`,
+      \`Allow \${event.toolName}?\` + ${JSON.stringify(PI_TOOL_APPROVAL_ID_SEPARATOR)} + event.toolCallId,
       toolInputSummary(event.input),
       { signal: ctx.signal },
     );

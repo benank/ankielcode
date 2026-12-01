@@ -48,6 +48,14 @@ describe("toolApprovalSummary", () => {
       { outcome: "asked", source: "user", escalatedBy: { source: "llm" } },
       { title: "Sent for approval", details: ["Escalated by Reviewer model"] },
     ],
+    [
+      { outcome: "cancelled", source: "user", escalatedBy: { source: "llm" } },
+      { title: "Approval request cancelled", details: ["Escalated by Reviewer model"] },
+    ],
+    [
+      { outcome: "allowed", source: "auto_accept_edits" },
+      { title: "Allowed · Auto-accept edits", details: [] },
+    ],
   ] as const)("describes %o", (approval, expected) => {
     expect(toolApprovalSummary(approval)).toEqual(expected);
   });

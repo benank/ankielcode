@@ -11,8 +11,11 @@ import {
 } from "./mcpExtensionSource.ts";
 
 type ToolCallHandler = (
-  event: { readonly toolName: string; readonly input: unknown },
-  ctx: { readonly cwd: string; readonly ui: { confirm: () => Promise<boolean> } },
+  event: { readonly toolName: string; readonly toolCallId: string; readonly input: unknown },
+  ctx: {
+    readonly cwd: string;
+    readonly ui: { confirm: (title: string, message: string) => Promise<boolean> };
+  },
 ) => Promise<unknown>;
 
 // The extension runs inside Pi, so it is loaded from disk with stub Pi and typebox packages.
@@ -73,11 +76,13 @@ describe("Pi extension Auto mode file edits", () => {
   const asksForApproval = async (path: string) => {
     let asked = false;
     await toolCall(
-      { toolName: "write", input: { path, content: "x" } },
+      { toolName: "write", toolCallId: "call", input: { path, content: "x" } },
       {
         cwd: workspace,
         ui: {
-          confirm: async () => {
+          confirm: async (title, message) => {
+            expect(title).toBe("Allow write?\nankiel:tool-call-id=call");
+            expect(JSON.parse(message)).toEqual({ path, content: "x" });
             asked = true;
             return true;
           },

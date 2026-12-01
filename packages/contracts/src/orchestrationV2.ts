@@ -1602,6 +1602,7 @@ export const OrchestrationV2ToolApprovalSource = Schema.Literals([
   "llm",
   "user",
   "workspace",
+  "auto_accept_edits",
   "read_only",
 ]);
 export type OrchestrationV2ToolApprovalSource = typeof OrchestrationV2ToolApprovalSource.Type;
@@ -1616,7 +1617,7 @@ const toolApprovalDeciderFields = {
 
 /** How a tool call was let through or stopped, recorded by adapters that gate tool calls. */
 export const OrchestrationV2ToolApproval = Schema.Struct({
-  outcome: Schema.Literals(["allowed", "denied", "asked"]),
+  outcome: Schema.Literals(["allowed", "denied", "asked", "cancelled"]),
   ...toolApprovalDeciderFields,
   /** The reviewer that sent the call to the person, kept after they answer. */
   escalatedBy: Schema.optional(Schema.Struct(toolApprovalDeciderFields)),

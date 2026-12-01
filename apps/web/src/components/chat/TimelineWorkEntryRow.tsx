@@ -212,6 +212,7 @@ const toolApprovalIcons = {
   allowed: { Icon: ShieldCheckIcon, className: "text-icon-muted/70 hover:text-foreground" },
   asked: { Icon: ShieldAlertIcon, className: "text-warning" },
   denied: { Icon: ShieldXIcon, className: "text-destructive" },
+  cancelled: { Icon: ShieldXIcon, className: "text-icon-muted" },
 } as const;
 
 function ToolApprovalShield({ approval }: { approval: OrchestrationV2ToolApproval }) {

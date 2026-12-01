@@ -605,23 +605,35 @@ describe("items stored while linked environments existed", () => {
   });
 
   it("keeps a tool call's approval through decode and encode", () => {
-    const approval = {
-      outcome: "denied",
-      source: "user",
-      escalatedBy: {
-        source: "clef",
-        model: "clef-flash",
-        confidence: 0.6,
-        reason: "Runs a script",
-      },
+    const escalatedBy = {
+      source: "clef",
+      model: "clef-flash",
+      confidence: 0.6,
+      reason: "Runs a script",
     };
     for (const item of [
-      { id: "bash", type: "command_execution", input: "python3 a.py" },
-      { id: "edit", type: "file_change", fileName: "a.ts" },
-      { id: "mcp", type: "dynamic_tool", toolName: "mcp", input: {} },
+      {
+        id: "bash",
+        type: "command_execution",
+        input: "python3 a.py",
+        approval: { outcome: "cancelled", source: "user", escalatedBy },
+      },
+      {
+        id: "edit",
+        type: "file_change",
+        fileName: "../outside/a.ts",
+        approval: { outcome: "allowed", source: "auto_accept_edits" },
+      },
+      {
+        id: "mcp",
+        type: "dynamic_tool",
+        toolName: "mcp",
+        input: {},
+        approval: { outcome: "denied", source: "user", escalatedBy },
+      },
     ]) {
-      const decoded = decodeOrchestrationV2TurnItemJson({ ...stored, ...item, approval });
-      expect(encodeOrchestrationV2TurnItemJson(decoded)).toMatchObject({ approval });
+      const decoded = decodeOrchestrationV2TurnItemJson({ ...stored, ...item });
+      expect(encodeOrchestrationV2TurnItemJson(decoded)).toMatchObject({ approval: item.approval });
     }
   });
 });
