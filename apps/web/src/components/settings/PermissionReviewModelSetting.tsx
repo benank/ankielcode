@@ -4,6 +4,7 @@ import { T, useGT } from "gt-react";
 import {
   getTextGenerationModelOptionsByInstance,
   resolveAppModelSelectionState,
+  withPermissionReviewModels,
 } from "../../modelSelection";
 import { useEnvironmentProviders } from "../../state/environments";
 import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
@@ -26,10 +27,12 @@ export function PermissionReviewModelSetting() {
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const providersByEnvironment = useEnvironmentProviders();
-  const providers =
+  const providers = withPermissionReviewModels(
+    settings,
     (environment?.serverConfig
       ? providersByEnvironment.get(environment.environmentId)
-      : undefined) ?? EMPTY_SERVER_PROVIDERS;
+      : undefined) ?? EMPTY_SERVER_PROVIDERS,
+  );
   const pinned = settings.permissionReviewModelSelection;
   const targets = useTextGenerationTargets({
     environmentId: environment?.environmentId ?? null,
@@ -51,7 +54,11 @@ export function PermissionReviewModelSetting() {
     selection.model,
   );
   const instanceEntry = instanceEntries.find((entry) => entry.instanceId === selection.instanceId);
-  const modelDisabledReason = useScopedModelDisabledReason(settings, instanceEntries, true);
+  const modelDisabledReason = useScopedModelDisabledReason(
+    settings,
+    instanceEntries,
+    "permissionReview",
+  );
   const setModel = (next: ReturnType<typeof createModelSelection>) => {
     const reason = modelDisabledReason(next.instanceId, next.model);
     if (reason) {

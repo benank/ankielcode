@@ -14,6 +14,7 @@ import {
   modelLoadStep,
   PiModelServerUnreachableError,
   type PiModelServerRunningStates,
+  isPiDecisionModel,
   parseModelServerListing,
   parseModelServerRunning,
   withRunningCatalogLoadStates,
@@ -111,11 +112,15 @@ describe("parseModelServerListing", () => {
     expect(parseModelServerListing(listing)).toEqual(expected);
   });
 
-  it("leaves Clef decision models out of the chat models", () => {
+  it("tells Clef decision models apart from chat models", () => {
     const models = parseModelServerListing({
       data: [{ id: "inkling-pi" }, { id: "clef-flash" }, { id: "@cf/cloudflare/clef" }],
     });
-    expect(models?.map((model) => model.definition.id)).toEqual(["inkling-pi"]);
+    expect(models?.map((model) => [model.definition.id, isPiDecisionModel(model)])).toEqual([
+      ["inkling-pi", false],
+      ["clef-flash", true],
+      ["@cf/cloudflare/clef", true],
+    ]);
   });
 
   it("takes only model-shape Pi overrides from the listing", () => {

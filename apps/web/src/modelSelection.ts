@@ -20,7 +20,10 @@ import {
 } from "@ankielcode/shared/model";
 import { getComposerProviderState } from "./components/chat/composerProviderState";
 import { type ClientSettings, UnifiedSettings } from "@ankielcode/contracts/settings";
-import { resolveModelPreferences } from "@ankielcode/shared/serverSettings";
+import {
+  findLocalModelServerProviders,
+  resolveModelPreferences,
+} from "@ankielcode/shared/serverSettings";
 import * as Arr from "effect/Array";
 import * as Equal from "effect/Equal";
 import * as Result from "effect/Result";
@@ -407,6 +410,31 @@ export function getTextGenerationModelOptionsByInstance(
         entry.instanceId === selectedInstanceId ? selectedModel : null,
       ),
     ]),
+  );
+}
+
+/**
+ * Permission reviews call a local model server over HTTP, so its models count as reviewers even
+ * though they cannot generate text, and so do its decision models, which chats never offer.
+ */
+export function withPermissionReviewModels(
+  settings: Pick<UnifiedSettings, "providerInstances">,
+  providers: ReadonlyArray<ServerProvider>,
+): ReadonlyArray<ServerProvider> {
+  const servers = new Set(
+    findLocalModelServerProviders(settings.providerInstances).map((server) => server.instanceId),
+  );
+  return providers.map((provider) =>
+    servers.has(provider.instanceId)
+      ? {
+          ...provider,
+          supportsTextGeneration: true,
+          models: [...(provider.decisionModels ?? []), ...provider.models].map((model) => ({
+            ...model,
+            supportsTextGeneration: true,
+          })),
+        }
+      : provider,
   );
 }
 

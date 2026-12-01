@@ -9,6 +9,7 @@ import { mergeEnvironmentSettings } from "../../hooks/useSettings";
 import {
   getCustomModelOptionsByInstance,
   getTextGenerationModelOptionsByInstance,
+  withPermissionReviewModels,
 } from "../../modelSelection";
 import {
   applyProviderInstanceSettings,
@@ -21,7 +22,7 @@ import { useSettingsScope } from "./SettingsScopeContext";
 export function useScopedModelDisabledReason(
   settings: UnifiedSettings,
   entries: readonly ProviderInstanceEntry[],
-  textGeneration = false,
+  textGeneration: boolean | "permissionReview" = false,
 ) {
   const gt = useGT();
   const { targets } = useSettingsScope();
@@ -54,8 +55,12 @@ export function useScopedModelDisabledReason(
         }
         continue;
       }
-      const providers = providersByEnvironment.get(candidate.environmentId);
-      if (!environment?.serverConfig || !providers) continue;
+      const environmentProviders = providersByEnvironment.get(candidate.environmentId);
+      if (!environment?.serverConfig || !environmentProviders) continue;
+      const providers =
+        textGeneration === "permissionReview"
+          ? withPermissionReviewModels(candidate.settings, environmentProviders)
+          : environmentProviders;
       const entry = applyProviderInstanceSettings(
         deriveProviderInstanceEntries(providers),
         candidate.settings,

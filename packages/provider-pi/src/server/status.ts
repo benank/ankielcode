@@ -56,11 +56,12 @@ import {
   type ProviderMaintenanceCapabilities,
 } from "@ankielcode/provider-core/server/maintenanceResolver";
 import { EMPTY_PI_MODEL_CAPABILITIES, piModelCapabilities } from "./modelCapabilities.ts";
-import type {
-  PiModelServer,
-  PiModelServerError,
-  PiModelServerModel,
-  PiModelServerModelDefinition,
+import {
+  isPiDecisionModel,
+  type PiModelServer,
+  type PiModelServerError,
+  type PiModelServerModel,
+  type PiModelServerModelDefinition,
 } from "./modelServer.ts";
 import {
   parsePiDiscoveredCommands,
@@ -664,6 +665,8 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
 
   let modelServerDiscovery: PiModelServerDiscovery | undefined;
   let modelServerModels: ReadonlyArray<ServerProviderModel> = [];
+  // Only the permission review picker offers these; chats never see them.
+  let decisionModels: { readonly decisionModels?: ReadonlyArray<ServerProviderModel> } = {};
   if (modelServer !== undefined) {
     const listing = yield* modelServer.server.listModels.pipe(Effect.result);
     if (Result.isFailure(listing)) {
@@ -681,8 +684,16 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
         supportsTextGeneration: false,
       };
     }
-    if (listing.success.length === 0) {
+    const chatModels = listing.success.filter((model) => !isPiDecisionModel(model));
+    const decisions = listing.success.filter(isPiDecisionModel);
+    if (decisions.length > 0) {
+      decisionModels = {
+        decisionModels: piModelServerCatalog(modelServer.server.providerName, decisions),
+      };
+    }
+    if (chatModels.length === 0) {
       return {
+        ...decisionModels,
         ...buildServerProvider({
           presentation: PI_PRESENTATION,
           enabled: piSettings.enabled,
@@ -701,11 +712,11 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
     }
     modelServerDiscovery = {
       ...modelServer,
-      models: listing.success.map((model) => model.definition),
+      models: chatModels.map((model) => model.definition),
     };
     modelServerModels = piModelsFromSettings(
       piSettings.customModels,
-      piModelServerCatalog(modelServer.server.providerName, listing.success),
+      piModelServerCatalog(modelServer.server.providerName, chatModels),
       modelServer.server.providerName,
     );
   }
@@ -730,36 +741,42 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
         ? { operation: failure.value.operation }
         : {}),
     });
-    return buildServerProvider({
-      presentation: PI_PRESENTATION,
-      enabled: piSettings.enabled,
-      checkedAt,
-      models: modelServer === undefined ? fallbackModels : modelServerModels,
-      probe: {
-        installed: true,
-        version,
-        status: "ready",
-        auth: { status: "unknown" },
-        message:
-          "Pi is available, but Ankiel Code could not refresh its models and commands. The live session will retry startup.",
-      },
-    });
+    return {
+      ...decisionModels,
+      ...buildServerProvider({
+        presentation: PI_PRESENTATION,
+        enabled: piSettings.enabled,
+        checkedAt,
+        models: modelServer === undefined ? fallbackModels : modelServerModels,
+        probe: {
+          installed: true,
+          version,
+          status: "ready",
+          auth: { status: "unknown" },
+          message:
+            "Pi is available, but Ankiel Code could not refresh its models and commands. The live session will retry startup.",
+        },
+      }),
+    };
   }
   if (Option.isNone(discoveryExit.value)) {
-    return buildServerProvider({
-      presentation: PI_PRESENTATION,
-      enabled: piSettings.enabled,
-      checkedAt,
-      models: modelServer === undefined ? fallbackModels : modelServerModels,
-      probe: {
-        installed: true,
-        version,
-        status: "ready",
-        auth: { status: "unknown" },
-        message:
-          "Pi is available, but model and command discovery needs interactive input. The live session will handle it.",
-      },
-    });
+    return {
+      ...decisionModels,
+      ...buildServerProvider({
+        presentation: PI_PRESENTATION,
+        enabled: piSettings.enabled,
+        checkedAt,
+        models: modelServer === undefined ? fallbackModels : modelServerModels,
+        probe: {
+          installed: true,
+          version,
+          status: "ready",
+          auth: { status: "unknown" },
+          message:
+            "Pi is available, but model and command discovery needs interactive input. The live session will handle it.",
+        },
+      }),
+    };
   }
 
   const discovery = discoveryExit.value.value;
@@ -780,6 +797,7 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
           discovery.unavailableActiveModel,
         );
   return {
+    ...decisionModels,
     ...buildServerProvider({
       presentation: PI_PRESENTATION,
       enabled: piSettings.enabled,

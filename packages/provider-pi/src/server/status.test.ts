@@ -157,6 +157,19 @@ describe("checkPiProviderStatus with a model server", () => {
     }),
   );
 
+  it.effect("keeps a Clef decision model out of the chat models", () =>
+    Effect.gen(function* () {
+      const listing = parseModelServerListing({
+        data: [{ id: "clef-flash", name: "Clef-Flash" }, { id: "inkling-pi" }],
+      })!;
+      const snapshot = yield* probe(Effect.succeed(listing));
+      expect(snapshot.models.map((model) => model.slug)).toEqual(["ankiel-spark/inkling-pi"]);
+      expect(snapshot.decisionModels?.map((model) => model.slug)).toEqual([
+        "ankiel-spark/clef-flash",
+      ]);
+    }),
+  );
+
   it.effect.each([
     {
       case: "a rejected key",

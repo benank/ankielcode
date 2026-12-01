@@ -107,6 +107,7 @@ import {
   PiModelServerModelUnavailableError,
   type PiModelServer,
   type PiModelServerRunningStates,
+  isPiDecisionModel,
 } from "./modelServer.ts";
 
 export const PI_PROVIDER = ProviderDriverKind.make("pi");
@@ -618,6 +619,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         modelServer === undefined
           ? undefined
           : yield* modelServer.listModels.pipe(
+              Effect.map((models) => models.filter((model) => !isPiDecisionModel(model))),
               Effect.mapError(
                 (cause) =>
                   new ProviderAdapter.ProviderAdapterOpenSessionError({

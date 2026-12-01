@@ -133,6 +133,10 @@ function modelFromListingEntry(entry: unknown): PiModelServerModel | undefined {
   };
 }
 
+/** Decision models like Clef-Flash answer typed questions, so Pi never chats with them. */
+export const isPiDecisionModel = (model: PiModelServerModel) =>
+  isClefDecisionModel(model.definition.id);
+
 /** Undefined when the body is not an OpenAI-compatible model listing. */
 export function parseModelServerListing(
   body: unknown,
@@ -144,8 +148,6 @@ export function parseModelServerListing(
   for (const entry of data) {
     const model = modelFromListingEntry(entry);
     if (model === undefined) return undefined;
-    // Decision models like Clef-Flash answer typed questions, not chats; the reviewer lists them itself.
-    if (isClefDecisionModel(model.definition.id)) continue;
     if (seen.has(model.definition.id)) continue;
     seen.add(model.definition.id);
     models.push(model);
