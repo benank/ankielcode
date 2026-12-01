@@ -68,6 +68,7 @@ import {
   SECRET_REQUEST_UNSAVED_NOTE,
 } from "@ankielcode/contracts";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@ankielcode/shared/model";
+import { formatThreadContextUsage } from "./threadContextUsage.ts";
 import { backgroundWorkHoldsCompletion } from "@ankielcode/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@ankielcode/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@ankielcode/shared/projectSettings";
@@ -1006,6 +1007,7 @@ function threadDetail(
   itemCount: number,
   shell: OrchestrationV2ThreadShell,
   nowMs: number,
+  contextUsage?: string,
 ): OrchestratorMcpThreadDetail {
   const latest = ThreadManagementService.latestRun(projection);
   const active = ThreadManagementService.latestActiveRun(projection);
@@ -1052,6 +1054,7 @@ function threadDetail(
     ...threadSnooze(shell, nowMs),
     pinned: shell.pinnedAt != null,
     ...threadBackgroundWork(shell),
+    ...(contextUsage === undefined ? {} : { contextUsage }),
     createdAt: DateTime.formatIso(projection.thread.createdAt),
     updatedAt: DateTime.formatIso(projection.thread.updatedAt),
   };
@@ -3448,6 +3451,22 @@ const make = Effect.gen(function* () {
         { concurrency: 1 },
       );
       const messagesByThreadId = new Map(sourceMessages);
+      const activeProviderThreadId = target.thread.activeProviderThreadId;
+      const usageRecords =
+        activeProviderThreadId === null
+          ? undefined
+          : yield* threadManagement
+              .getThreadRecords(input.threadId, ["providerThreads", "providerTurns", "turnItems"], {
+                providerThreadIds: [activeProviderThreadId],
+                providerTurnThreadIds: [activeProviderThreadId],
+                latestProviderTurnUsageOnly: true,
+                turnItemTypes: ["compaction"],
+                turnItemStatuses: ["completed"],
+              })
+              .pipe(Effect.mapError(threadManagementFailure));
+      const activeProviderThread = usageRecords?.providerThreads.find(
+        (candidate) => candidate.id === activeProviderThreadId,
+      );
       const thread = threadDetail(
         scope,
         target,
@@ -3455,6 +3474,9 @@ const make = Effect.gen(function* () {
         timeline.totalItems,
         shell,
         yield* Clock.currentTimeMillis,
+        usageRecords === undefined || activeProviderThread === undefined
+          ? undefined
+          : formatThreadContextUsage({ ...usageRecords, providerThread: activeProviderThread }),
       );
       const recentRuns = target.runs
         .toSorted((left, right) => right.ordinal - left.ordinal)
