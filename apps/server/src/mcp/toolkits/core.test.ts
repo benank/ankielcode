@@ -163,6 +163,93 @@ it.effect("an answered question reports already answered instead of not found", 
   );
 });
 
+// A sub chat's project trust question waits on its parent agent too; only a person may answer it.
+it.effect("an agent cannot answer an approval such as Pi's project trust question", () => {
+  const shell = McpToolAccessTestkit.liveThreadShell(threadId);
+  const requestId = RuntimeRequestId.make("project-trust");
+  const projection = McpToolAccessTestkit.idleThreadProjection(shell);
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const call = (args: Record<string, unknown>) =>
+      server
+        .callTool({ name: "ankiel_pending_request", arguments: args })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+    expect(
+      declaredFailure(
+        yield* call({ action: "respond", requestId, answers: { [requestId]: "Trust folder" } }),
+      ),
+    ).toMatchObject({
+      code: "invalid_request",
+      message: "The pending user-input request was not found.",
+    });
+    const listed = yield* call({ action: "list" });
+    expect(listed.isError).not.toBe(true);
+    expect(listed.structuredContent).toMatchObject({ requestIds: [] });
+  }).pipe(
+    Effect.provide(
+      layerThreadToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            getThreadShell: () => Effect.succeed(shell),
+            getProjectThreadRecords: () =>
+              Effect.succeed({
+                ...projection,
+                runtimeRequests: [
+                  {
+                    id: requestId,
+                    nodeId: NodeId.make("root"),
+                    providerTurnId: null,
+                    nativeRequestRef: null,
+                    kind: "permission",
+                    status: "pending",
+                    responseCapability: {
+                      type: "live",
+                      providerSessionId: "mcp-core-session" as never,
+                    },
+                    createdAt: shell.createdAt,
+                    resolvedAt: null,
+                  },
+                ],
+                turnItems: [
+                  {
+                    id: TurnItemId.make("project-trust-item"),
+                    threadId,
+                    runId: null,
+                    nodeId: null,
+                    providerThreadId: null,
+                    providerTurnId: null,
+                    nativeItemRef: null,
+                    parentItemId: null,
+                    ordinal: 0,
+                    status: "waiting",
+                    title: "Trust this project?",
+                    startedAt: shell.createdAt,
+                    completedAt: null,
+                    updatedAt: shell.updatedAt,
+                    type: "approval_request",
+                    requestId,
+                    requestKind: "permission",
+                    prompt: "/workspace/project",
+                    options: [
+                      { decision: "accept", label: "Trust folder" },
+                      { decision: "cancel", label: "Don't trust" },
+                    ],
+                  },
+                ],
+              }),
+            dispatch: () => Effect.die("an agent must not answer an approval"),
+          }),
+        ),
+      ),
+    ),
+  );
+});
+
 it("bounds public command rejections and redacts internal dispatch causes", () => {
   const command = { commandId: CommandId.make("mcp-core-command"), commandType: "thread.settle" };
   expect(

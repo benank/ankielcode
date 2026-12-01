@@ -68,10 +68,16 @@ answer for every thread and worktree in that project. Stopping the turn while th
 decides nothing. Sending another message instead runs both messages without the project's Pi
 resources this time and remembers nothing, so the next message asks again.
 
-Work that no one typed, such as delegated tasks and scheduled tasks, never asks. It uses the
-remembered answer, or runs without the project's Pi resources and shows a notice until someone
-answers in a thread. A folder Pi already trusts, for example one you trusted with `/trust` in a
-terminal, is not asked about.
+A subagent asks too, when another agent hands Pi a task in such a project. The question shows in
+the subagent's thread and in the thread that started it, and the task waits until you answer in
+either place. When several subagents ask about the same project at once, choosing
+**Trust folder** or **Don't trust** in one answers all of them. Agents cannot answer the question
+for you.
+
+Other work that no one typed, such as scheduled tasks, workflow steps, and messages from agents or
+scripts to a main thread, never asks. It uses the remembered answer, or runs without the project's
+Pi resources and shows a notice until someone answers. A folder Pi already trusts, for example one
+you trusted with `/trust` in a terminal, is not asked about.
 
 To change your answer, open **Settings → Providers**, choose the project at the top, select the Pi
 provider, and use **Forget** under **This project**. The next message asks again. Adding

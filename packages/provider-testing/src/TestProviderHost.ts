@@ -14,6 +14,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
@@ -52,6 +53,12 @@ export const layer = (
         yield* fileSystem.makeDirectory(directory, { recursive: true }).pipe(Effect.orDie);
       }
       const settings = yield* Ref.make(options.settings ?? DEFAULT_SERVER_SETTINGS);
+      const changes = yield* PubSub.unbounded<ServerSettings>();
+      const update = (f: (current: ServerSettings) => ServerSettings) =>
+        Ref.updateAndGet(settings, f).pipe(
+          Effect.flatMap((next) => PubSub.publish(changes, next)),
+          Effect.asVoid,
+        );
       const credentials = new Map<string, Uint8Array>();
       const host = ProviderHost.ProviderHost.of({
         compatibility: options.compatibility ?? noCompatibilityPolicy,
@@ -65,8 +72,8 @@ export const layer = (
         settings: {
           get: Ref.get(settings),
           withSnapshot: (use) => Ref.get(settings).pipe(Effect.flatMap(use)),
-          changes: Stream.empty,
-          subscribe: Effect.succeed(Stream.empty),
+          changes: Stream.fromPubSub(changes),
+          subscribe: PubSub.subscribe(changes).pipe(Effect.map(Stream.fromSubscription)),
         },
         shouldRunBackgroundWork: Effect.fn("ProviderHost.shouldRunBackgroundWork")(function () {
           return Effect.succeed(options.runBackgroundWork ?? true);
@@ -78,7 +85,7 @@ export const layer = (
               projects: {
                 idForCwd: (cwd: string) => Effect.succeed(options.projects?.[cwd] ?? null),
                 setProviderProjectTrust: (projectId, instanceId, trust) =>
-                  Ref.update(settings, (current) => {
+                  update((current) => {
                     const entry = current.projectSettingsOverrides[projectId];
                     return {
                       ...current,
@@ -113,7 +120,7 @@ export const layer = (
       });
       return Context.make(ProviderHost.ProviderHost, host).pipe(
         Context.add(TestProviderHostSettings, {
-          set: (next) => Ref.set(settings, next),
+          set: (next) => update(() => next),
         }),
       );
     }),

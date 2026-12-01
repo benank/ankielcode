@@ -1,8 +1,13 @@
 import { describe, expect, it } from "@effect/vitest";
-import { ProjectId, ScheduledTaskId } from "@ankielcode/contracts";
+import {
+  ProjectId,
+  ScheduledTaskId,
+  ThreadId,
+  type OrchestrationV2AppThreadLineage,
+} from "@ankielcode/contracts";
 
 import {
-  isPersonDrivenPiMessage,
+  asksForPiProjectTrust,
   planPiProjectTrust,
   type PiProjectTrustStep,
 } from "./projectTrust.ts";
@@ -17,7 +22,7 @@ describe("planPiProjectTrust", () => {
       stored: undefined,
       launched: null,
       nativeTrusted: false,
-      personDriven: true,
+      mayAsk: true,
       ...input,
     });
 
@@ -25,7 +30,7 @@ describe("planPiProjectTrust", () => {
     ["asks a person in an undecided project", {}, { type: "ask" }],
     [
       "tells agent work it ran untrusted instead of asking",
-      { personDriven: false },
+      { mayAsk: false },
       { type: "notice", reason: "undecided" },
     ],
     ["does not ask when Pi already trusts the folder", { nativeTrusted: true }, { type: "run" }],
@@ -77,7 +82,7 @@ describe("planPiProjectTrust", () => {
     ],
     [
       "drops a forgotten answer from agent work",
-      { launched: "--no-approve", personDriven: false },
+      { launched: "--no-approve", mayAsk: false },
       { type: "relaunch", flag: null },
     ],
   ])("%s", (_name, input, expected) => {
@@ -85,18 +90,57 @@ describe("planPiProjectTrust", () => {
   });
 });
 
-describe("isPersonDrivenPiMessage", () => {
+describe("asksForPiProjectTrust", () => {
+  const thread = (lineage: Partial<OrchestrationV2AppThreadLineage> = {}) => ({
+    lineage: {
+      parentThreadId: null,
+      relationshipToParent: null,
+      rootThreadId: ThreadId.make("thread:pi"),
+      ...lineage,
+    },
+  });
+  const subChat = thread({
+    parentThreadId: ThreadId.make("thread:parent"),
+    relationshipToParent: "subagent",
+  });
+  const scheduled = ScheduledTaskId.make("s");
   it.each([
-    [{ createdBy: "user", creationSource: "web" }, true],
-    [{ createdBy: "user", creationSource: "mobile" }, true],
+    ["a person on web", { createdBy: "user", creationSource: "web" }, thread(), true],
+    ["a person on mobile", { createdBy: "user", creationSource: "mobile" }, thread(), true],
     [
-      { createdBy: "user", creationSource: "web", scheduledTaskId: ScheduledTaskId.make("s") },
+      "a scheduled message",
+      { createdBy: "user", creationSource: "web", scheduledTaskId: scheduled },
+      thread(),
       false,
     ],
-    [{ createdBy: "user", creationSource: "server" }, false],
-    [{ createdBy: "agent", creationSource: "mcp" }, false],
-    [{ createdBy: "agent", creationSource: "provider" }, false],
-  ] as const)("%o is %s", (message, expected) => {
-    expect(isPersonDrivenPiMessage(message)).toBe(expected);
+    ["a server message", { createdBy: "user", creationSource: "server" }, thread(), false],
+    ["an agent's MCP message", { createdBy: "agent", creationSource: "mcp" }, thread(), false],
+    ["a delegated task", { createdBy: "agent", creationSource: "mcp" }, subChat, true],
+    [
+      "a parent's message to its sub chat",
+      { createdBy: "agent", creationSource: "mcp" },
+      subChat,
+      true,
+    ],
+    [
+      "a workflow step",
+      { createdBy: "agent", creationSource: "server" },
+      thread({ workflowStep: true }),
+      false,
+    ],
+    [
+      "a scheduled message in a sub chat",
+      { createdBy: "agent", creationSource: "mcp", scheduledTaskId: scheduled },
+      subChat,
+      false,
+    ],
+    [
+      "a forked thread's agent message",
+      { createdBy: "agent", creationSource: "mcp" },
+      thread({ parentThreadId: ThreadId.make("thread:parent"), relationshipToParent: "fork" }),
+      false,
+    ],
+  ] as const)("%s: %s", (_name, message, appThread, expected) => {
+    expect(asksForPiProjectTrust(message, appThread)).toBe(expected);
   });
 });

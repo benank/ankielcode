@@ -26,6 +26,7 @@ import {
   type MessageId,
   type OrchestrationV2ProviderTurnTokenUsage,
   type ProjectId,
+  type ServerSettings,
 } from "@ankielcode/contracts";
 import { PiSettings } from "../settings.ts";
 import * as Cause from "effect/Cause";
@@ -87,7 +88,7 @@ import {
 } from "./mcpExtensionSource.ts";
 import {
   hasExplicitPiProjectTrust,
-  isPersonDrivenPiMessage,
+  asksForPiProjectTrust,
   planPiProjectTrust,
   readPiProjectTrust,
   withPiProjectTrustFlag,
@@ -3589,7 +3590,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         yield* Deferred.await(done);
       });
 
-      const planProjectTrust = Effect.fnUntraced(function* (personDriven: boolean) {
+      const planProjectTrust = Effect.fnUntraced(function* (mayAsk: boolean) {
         if (explicitProjectTrust) return { type: "run" } satisfies PiProjectTrustStep;
         if (nativeProjectTrusted === undefined) yield* drainPumpedEvents();
         const stored =
@@ -3604,7 +3605,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           stored,
           launched: launchedTrust,
           nativeTrusted: nativeProjectTrusted,
-          personDriven,
+          mayAsk,
         });
       });
 
@@ -3666,7 +3667,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           turn,
           `project-trust:${turn.providerTurn.id}`,
           reason === "undecided"
-            ? `Pi did not load this project's settings, skills, prompts, extensions or MCP servers because nobody has chosen whether to trust ${cwd} yet. Ankiel Code asks the next time you send a message in this project.`
+            ? `Pi did not load this project's settings, skills, prompts, extensions or MCP servers because nobody has chosen whether to trust ${cwd} yet. Ankiel Code asks the next time you send a message in this project, or when a subagent works in it.`
             : `Pi did not load project settings, skills, prompts, extensions or MCP servers for ${cwd} because the folder is not trusted. Add the folder to Ankiel Code as a project to choose whether to trust it, or add --approve or --no-approve to Pi's launch arguments in Ankiel Code settings.`,
           "warning",
         );
@@ -3733,8 +3734,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           requestId,
           requestKind: "permission",
           prompt: cwd,
-          reason:
-            "Pi can load the project's own Pi settings, skills, prompts, extensions and MCP servers. Your message runs either way, and Ankiel Code remembers the answer for every thread in this project.",
+          reason: `Pi can load the project's own Pi settings, skills, prompts, extensions and MCP servers. ${
+            turn.turnInput.message.createdBy === "user" ? "Your message" : "The task"
+          } runs either way, and Ankiel Code remembers the answer for every thread in this project.`,
           options: [
             {
               decision: "accept",
@@ -3746,7 +3748,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             { decision: "cancel", label: "Don't trust" },
           ],
         };
-        pendingPrompts.set(String(requestId), {
+        const pending: PendingPiPrompt = {
           nativeRequestId,
           method: "confirm",
           questionId: nativeRequestId,
@@ -3758,7 +3760,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           turnItem,
           customAnswerRoute: undefined,
           projectTrust: { projectId: trustProjectId, turn },
-        });
+        };
+        const requestKey = String(requestId);
+        pendingPrompts.set(requestKey, pending);
         yield* emit({
           type: "runtime_request.updated",
           driver: PI_PROVIDER,
@@ -3767,6 +3771,111 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         });
         yield* emit({ type: "node.updated", driver: PI_PROVIDER, node });
         yield* emit({ type: "turn_item.updated", driver: PI_PROVIDER, turnItem });
+        // Subagents often start in the same project together; one answer, or a change in
+        // Settings, settles every open question for it. Every path that closes the question
+        // interrupts expirationFiber, so the watcher stops with it.
+        const storedTrust = (settings: ServerSettings | undefined) =>
+          settings?.projectSettingsOverrides[trustProjectId]?.providerInstances?.[
+            options.instanceId
+          ]?.projectTrust;
+        pending.expirationFiber = yield* Effect.gen(function* () {
+          const changes = yield* host.settings.subscribe;
+          let stored = storedTrust(
+            yield* host.settings.get.pipe(Effect.orElseSucceed(() => undefined)),
+          );
+          if (stored === undefined) {
+            const next = yield* changes.pipe(
+              Stream.map(storedTrust),
+              Stream.filter(Predicate.isNotUndefined),
+              Stream.runHead,
+            );
+            if (Option.isNone(next)) return;
+            stored = next.value;
+          }
+          yield* settleProjectTrust(
+            requestKey,
+            pending,
+            stored === "trusted" ? "accept" : "cancel",
+            "stored",
+          ).pipe(Effect.uninterruptible);
+        }).pipe(
+          Effect.scoped,
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Could not settle the Pi project trust question.", cause),
+          ),
+          Effect.forkIn(scope),
+        );
+      });
+
+      /**
+       * Settles a trust question once, whether a person answered it or an answer for the project
+       * was stored meanwhile by another thread's question or in Settings. Only a person's answer
+       * is saved; a "decline" (a message sent past the question) runs untrusted for now.
+       */
+      const settleProjectTrust = Effect.fnUntraced(function* (
+        requestKey: string,
+        pending: PendingPiPrompt,
+        decision: ProviderApprovalDecision | undefined,
+        answeredBy: "person" | "stored",
+      ) {
+        if (pending.projectTrust === undefined || pendingPrompts.get(requestKey) !== pending)
+          return;
+        pendingPrompts.delete(requestKey);
+        const { projectId: trustProjectId, turn } = pending.projectTrust;
+        // The watcher settles through here itself, so only a person's answer stops it.
+        if (answeredBy === "person" && pending.expirationFiber !== null)
+          yield* Fiber.interrupt(pending.expirationFiber);
+        const trust =
+          decision === "cancel" || decision === "decline"
+            ? "untrusted"
+            : decision === "accept" ||
+                decision === "acceptForSession" ||
+                decision === "acceptAlways"
+              ? "trusted"
+              : undefined;
+        const remember = answeredBy === "person" && decision !== "decline";
+        const resolvedAt = yield* DateTime.now;
+        pending.runtimeRequest = {
+          ...pending.runtimeRequest,
+          status: trust === undefined ? "cancelled" : "resolved",
+          resolvedAt,
+          ...(decision === undefined ? {} : { decision }),
+        };
+        yield* emit({
+          type: "runtime_request.updated",
+          driver: PI_PROVIDER,
+          threadId: pending.node.threadId,
+          runtimeRequest: pending.runtimeRequest,
+        });
+        const status = trust === undefined ? "cancelled" : "completed";
+        yield* emit({
+          type: "node.updated",
+          driver: PI_PROVIDER,
+          node: { ...pending.node, status, completedAt: resolvedAt },
+        });
+        yield* emit({
+          type: "turn_item.updated",
+          driver: PI_PROVIDER,
+          turnItem: {
+            ...pending.turnItem,
+            status,
+            completedAt: resolvedAt,
+            updatedAt: resolvedAt,
+          },
+        });
+        const state = threadState;
+        if (state === null || state.activeTurn !== turn) return;
+        if (trust === undefined) {
+          turn.interrupted = true;
+          yield* finalizeTurn(state);
+          return;
+        }
+        // A person skipped the question, so they hear why every time.
+        if (answeredBy === "person" && decision === "decline")
+          yield* emitProjectTrustNotice(turn, "undecided", true);
+        yield* continueAfterProjectTrust(state, turn, trustProjectId, trust, remember).pipe(
+          Effect.forkIn(scope),
+        );
       });
 
       // Prompts held for the question go to Pi in the order they were sent, after any relaunch.
@@ -3794,7 +3903,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             stored: trust,
             launched: launchedTrust,
             nativeTrusted: nativeProjectTrusted,
-            personDriven: false,
+            mayAsk: false,
           });
           if (step.type === "relaunch") {
             yield* reportingResume(relaunchPi(step.flag));
@@ -3985,13 +4094,13 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             let trustStep: PiProjectTrustStep = { type: "run" };
             // Native work awaiting this turn keeps the process it runs in.
             if (!continuation && turnInput.resume !== true && pendingWake === null) {
-              const personDriven =
+              const mayAsk =
                 parsePiCompactCommand(turnInput.message.text) === null &&
-                isPersonDrivenPiMessage(turnInput.message);
-              trustStep = yield* planProjectTrust(personDriven);
+                asksForPiProjectTrust(turnInput.message, turnInput.appThread);
+              trustStep = yield* planProjectTrust(mayAsk);
               if (trustStep.type === "relaunch" && piAsyncRuns.size === 0) {
                 yield* reportingResume(relaunchPi(trustStep.flag));
-                trustStep = yield* planProjectTrust(personDriven);
+                trustStep = yield* planProjectTrust(mayAsk);
               }
               if (trustStep.type === "relaunch") trustStep = { type: "run" };
             }
@@ -4339,59 +4448,11 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               );
             }
             if (pending.projectTrust !== undefined) {
-              const { projectId: trustProjectId, turn } = pending.projectTrust;
-              const decision = requestInput.decision;
-              // "decline" is a message sent past the question: untrusted for now, not remembered.
-              const trust =
-                decision === "cancel" || decision === "decline"
-                  ? "untrusted"
-                  : decision === "accept" ||
-                      decision === "acceptForSession" ||
-                      decision === "acceptAlways"
-                    ? "trusted"
-                    : undefined;
-              const remember = decision !== "decline";
-              pendingPrompts.delete(String(requestInput.requestId));
-              const resolvedAt = yield* DateTime.now;
-              pending.runtimeRequest = {
-                ...pending.runtimeRequest,
-                status: trust === undefined ? "cancelled" : "resolved",
-                resolvedAt,
-                ...(decision === undefined ? {} : { decision }),
-              };
-              yield* emit({
-                type: "runtime_request.updated",
-                driver: PI_PROVIDER,
-                threadId: pending.node.threadId,
-                runtimeRequest: pending.runtimeRequest,
-              });
-              const status = trust === undefined ? "cancelled" : "completed";
-              yield* emit({
-                type: "node.updated",
-                driver: PI_PROVIDER,
-                node: { ...pending.node, status, completedAt: resolvedAt },
-              });
-              yield* emit({
-                type: "turn_item.updated",
-                driver: PI_PROVIDER,
-                turnItem: {
-                  ...pending.turnItem,
-                  status,
-                  completedAt: resolvedAt,
-                  updatedAt: resolvedAt,
-                },
-              });
-              const state = threadState;
-              if (state === null || state.activeTurn !== turn) return;
-              if (trust === undefined) {
-                turn.interrupted = true;
-                yield* finalizeTurn(state);
-                return;
-              }
-              // A person skipped the question, so they hear why every time.
-              if (!remember) yield* emitProjectTrustNotice(turn, "undecided", true);
-              yield* continueAfterProjectTrust(state, turn, trustProjectId, trust, remember).pipe(
-                Effect.forkIn(scope),
+              yield* settleProjectTrust(
+                String(requestInput.requestId),
+                pending,
+                requestInput.decision,
+                "person",
               );
               return;
             }

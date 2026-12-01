@@ -1,4 +1,10 @@
-import type { ProjectId, ProviderInstanceId, ProviderProjectTrust } from "@ankielcode/contracts";
+import {
+  isDelegatedAppThread,
+  type OrchestrationV2AppThread,
+  type ProjectId,
+  type ProviderInstanceId,
+  type ProviderProjectTrust,
+} from "@ankielcode/contracts";
 import type * as ProviderAdapter from "@ankielcode/provider-core/server/ProviderAdapter";
 import type * as ProviderHost from "@ankielcode/provider-core/server/ProviderHost";
 import * as Effect from "effect/Effect";
@@ -43,18 +49,25 @@ export const readPiProjectTrust = Effect.fn("readPiProjectTrust")(function* (
 });
 
 /**
- * Only a person typing in a client can grant trust. Delegated, scheduled, MCP, CLI, server and
- * provider-started messages run with the stored answer, or untrusted without one.
+ * Who gets asked, not who can answer: only a person can answer, since agents cannot respond to
+ * approvals. A message a person typed asks, and so does any turn in a sub chat, whose question
+ * also shows in the thread that started it. Other messages, including scheduled ones and workflow
+ * steps (mobile never shows their questions), run with the stored answer, or untrusted without one.
  */
-export const isPersonDrivenPiMessage = (
+export const asksForPiProjectTrust = (
   message: Pick<
     ProviderAdapter.ProviderAdapterV2TurnMessage,
     "createdBy" | "creationSource" | "scheduledTaskId"
   >,
-): boolean =>
-  message.createdBy === "user" &&
-  (message.creationSource === "web" || message.creationSource === "mobile") &&
-  message.scheduledTaskId === undefined;
+  thread: Pick<OrchestrationV2AppThread, "lineage">,
+): boolean => {
+  if (message.scheduledTaskId !== undefined) return false;
+  if (isDelegatedAppThread(thread)) return true;
+  return (
+    message.createdBy === "user" &&
+    (message.creationSource === "web" || message.creationSource === "mobile")
+  );
+};
 
 /** What a turn does before its prompt reaches Pi. */
 export type PiProjectTrustStep =
@@ -73,7 +86,7 @@ export function planPiProjectTrust(input: {
   readonly stored: ProviderProjectTrust | undefined;
   readonly launched: PiProjectTrustFlag;
   readonly nativeTrusted: boolean | undefined;
-  readonly personDriven: boolean;
+  readonly mayAsk: boolean;
 }): PiProjectTrustStep {
   if (input.explicitLaunchArgs) return { type: "run" };
   if (input.projectId === null) {
@@ -93,8 +106,8 @@ export function planPiProjectTrust(input: {
   }
   // A launch flag without a stored answer means the answer was forgotten since this launch.
   if (input.launched !== null) {
-    return input.personDriven ? { type: "ask" } : { type: "relaunch", flag: null };
+    return input.mayAsk ? { type: "ask" } : { type: "relaunch", flag: null };
   }
   if (input.nativeTrusted !== false) return { type: "run" };
-  return input.personDriven ? { type: "ask" } : { type: "notice", reason: "undecided" };
+  return input.mayAsk ? { type: "ask" } : { type: "notice", reason: "undecided" };
 }

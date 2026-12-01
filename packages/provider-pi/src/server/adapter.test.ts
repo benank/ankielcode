@@ -13,6 +13,7 @@ import {
   type ModelSelection,
   type OrchestrationV2AppThread,
   type OrchestrationV2ProviderThread,
+  type RuntimeRequestId,
   type ServerSettings,
 } from "@ankielcode/contracts";
 import * as Cause from "effect/Cause";
@@ -1326,10 +1327,57 @@ describe("PiAdapterV2 project trust", () => {
       .filter((request) => request["type"] === "prompt")
       .map((request) => request["message"]);
 
-  /** Pi reports an undecided folder with protected resources, then a person sends a message. */
-  const askPerson = Effect.fnUntraced(function* () {
+  /** A turn in a sub chat: the parent agent delegated it, or later messaged the sub chat. */
+  const startSubChatTurn = Effect.fnUntraced(function* (
+    runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+    providerThread: OrchestrationV2ProviderThread,
+    threadId: ThreadId,
+    text: string,
+  ) {
+    const appThread = yield* makeAppThread("default", threadId);
+    const runId = RunId.make(`run:${threadId}:1`);
+    yield* runtime.startTurn({
+      appThread: {
+        ...appThread,
+        createdBy: "agent",
+        creationSource: "mcp",
+        lineage: {
+          parentThreadId: ThreadId.make("thread-pi-parent"),
+          relationshipToParent: "subagent",
+          rootThreadId: ThreadId.make("thread-pi-parent"),
+        },
+      },
+      threadId,
+      runId,
+      runOrdinal: 1,
+      providerTurnOrdinal: 1,
+      attemptId: RunAttemptId.make(`run-attempt:${runId}:1`),
+      rootNodeId: NodeId.make(`node:${runId}:root`),
+      providerThread,
+      message: {
+        messageId: `message:${threadId}:1` as never,
+        text,
+        attachments: [],
+        createdBy: "agent",
+        creationSource: "mcp",
+      },
+      modelSelection: modelSelection("default"),
+      runtimePolicy,
+    });
+  });
+
+  /**
+   * Pi reports an undecided folder with protected resources, then a person sends a message, or
+   * a parent agent delegates a task to a sub chat.
+   */
+  const ask = Effect.fnUntraced(function* (
+    from: "person" | "sub chat" = "person",
+    threadId = THREAD_ID,
+    providerSessionId = SESSION_ID,
+    text = "Hello pi",
+  ) {
     const fake = yield* makeFakePi;
-    const { runtime, takeEvent } = yield* openRuntime(fake);
+    const { runtime, takeEvent } = yield* openRuntime(fake, "default", threadId, providerSessionId);
     yield* fake.emit({
       type: "extension_ui_request",
       id: "trust-report",
@@ -1338,11 +1386,15 @@ describe("PiAdapterV2 project trust", () => {
       statusText: "untrusted",
     });
     const providerThread = yield* runtime.ensureThread({
-      threadId: THREAD_ID,
+      threadId,
       modelSelection: modelSelection("default"),
       runtimePolicy,
     });
-    yield* startTurn(runtime, providerThread);
+    if (from === "person") {
+      yield* startTurn(runtime, providerThread, "default", [], text, undefined, 1, threadId);
+    } else {
+      yield* startSubChatTurn(runtime, providerThread, threadId, text);
+    }
     const asked = yield* takeEvent(
       (event) => event.type === "turn_item.updated" && event.turnItem.type === "approval_request",
     );
@@ -1351,6 +1403,24 @@ describe("PiAdapterV2 project trust", () => {
     assert.deepEqual(sentPrompts(fake), []);
     return { fake, runtime, takeEvent, providerThread, question: asked.turnItem };
   });
+  const askPerson = () => ask("person");
+  const resolution = (
+    takeEvent: (
+      predicate: (event: ProviderAdapter.ProviderAdapterV2Event) => boolean,
+    ) => Effect.Effect<ProviderAdapter.ProviderAdapterV2Event>,
+    requestId: RuntimeRequestId,
+  ) =>
+    takeEvent(
+      (event) =>
+        event.type === "runtime_request.updated" &&
+        event.runtimeRequest.id === requestId &&
+        event.runtimeRequest.status !== "pending",
+    ).pipe(
+      Effect.map((event) => {
+        assert(event.type === "runtime_request.updated");
+        return event.runtimeRequest;
+      }),
+    );
 
   it.effect(
     "relaunches Pi trusted after a person trusts the folder, then sends their message",
@@ -1577,6 +1647,134 @@ describe("PiAdapterV2 project trust", () => {
       assert.include(notice.turnItem.message, "Ankiel Code asks the next time you send a message");
       assert.deepEqual(sentPrompts(fake), ["Hello pi"]);
       assert.isUndefined(yield* storedTrust);
+    }).pipe(Effect.scoped, Effect.provide(layerProject())),
+  );
+
+  it.effect("asks in a sub chat, then runs the delegated task once trusted", () =>
+    Effect.gen(function* () {
+      const { fake, runtime, question } = yield* ask("sub chat");
+      assert.include(question.reason, "The task runs either way");
+      yield* runtime.respondToRuntimeRequest({
+        requestId: question.requestId,
+        decision: "accept",
+      });
+      const prompt = yield* fake.takeRequest("prompt");
+      assert.strictEqual(prompt["message"], "Hello pi");
+      assert.include(fake.lastSpawn().args, "--approve");
+      assert.strictEqual(yield* storedTrust, "trusted");
+    }).pipe(Effect.scoped, Effect.provide(layerProject())),
+  );
+
+  it.effect("holds the parent agent's message to a sub chat behind the question", () =>
+    Effect.gen(function* () {
+      const { fake, runtime, providerThread, question } = yield* ask("sub chat");
+      assert.isNotNull(question.providerTurnId);
+      yield* runtime.steerTurn({
+        threadId: THREAD_ID,
+        runId: RunId.make(`run:${THREAD_ID}:1`),
+        providerThread,
+        providerTurnId: question.providerTurnId!,
+        message: {
+          messageId: `message:${THREAD_ID}:steer` as never,
+          text: "Also add: second",
+          attachments: [],
+          createdBy: "agent",
+          creationSource: "mcp",
+        },
+      });
+      assert.deepEqual(sentPrompts(fake), []);
+      fake.deferNextLifecycle("prompt");
+      yield* runtime.respondToRuntimeRequest({ requestId: question.requestId, decision: "cancel" });
+      const first = yield* fake.takeRequest("prompt");
+      assert.strictEqual(first["message"], "Hello pi");
+      assert.deepEqual(sentPrompts(fake), ["Hello pi"]);
+      fake.setStreaming(true);
+      yield* fake.emit({
+        type: "response",
+        id: first["id"],
+        command: "prompt",
+        success: true,
+        data: { disposition: "started" },
+      });
+      const second = yield* fake.takeRequest("prompt");
+      assert.strictEqual(second["message"], "Also add: second");
+    }).pipe(Effect.scoped, Effect.provide(layerProject())),
+  );
+
+  it.effect("cancelling a sub chat's task while it asks saves nothing and sends nothing", () =>
+    Effect.gen(function* () {
+      const { fake, runtime, takeEvent, providerThread, question } = yield* ask("sub chat");
+      yield* runtime.interruptTurn({ providerThread, providerTurnId: question.providerTurnId! });
+      assert.strictEqual((yield* resolution(takeEvent, question.requestId)).status, "cancelled");
+      const terminal = yield* takeEvent((event) => event.type === "turn.terminal");
+      assert.deepInclude(terminal, { status: "interrupted", promptDropped: true });
+      assert.deepEqual(sentPrompts(fake), []);
+      assert.isUndefined(yield* storedTrust);
+    }).pipe(Effect.scoped, Effect.provide(layerProject())),
+  );
+
+  // Agents answer questions with `answers` only, never a decision, so they cannot trust a folder.
+  it.effect("never trusts the folder from answers without a decision", () =>
+    Effect.gen(function* () {
+      const { fake, runtime, takeEvent, question } = yield* ask("sub chat");
+      const launch = fake.lastSpawn();
+      yield* runtime.respondToRuntimeRequest({
+        requestId: question.requestId,
+        answers: { [question.requestId]: "Trust folder" },
+      });
+      assert.strictEqual((yield* resolution(takeEvent, question.requestId)).status, "cancelled");
+      const terminal = yield* takeEvent((event) => event.type === "turn.terminal");
+      assert.deepInclude(terminal, { status: "interrupted", promptDropped: true });
+      assert.deepEqual(sentPrompts(fake), []);
+      assert.strictEqual(fake.lastSpawn(), launch);
+      assert.isUndefined(yield* storedTrust);
+    }).pipe(Effect.scoped, Effect.provide(layerProject())),
+  );
+
+  const SIBLING_THREAD_ID = ThreadId.make("thread-pi-sibling");
+  const SIBLING_SESSION_ID = ProviderSessionId.make("provider-session-pi-sibling");
+
+  it.effect("one answer settles every sub chat asking about the same project", () =>
+    Effect.gen(function* () {
+      const first = yield* ask("sub chat", THREAD_ID, SESSION_ID, "First task");
+      const sibling = yield* ask("sub chat", SIBLING_THREAD_ID, SIBLING_SESSION_ID, "Second task");
+      yield* first.runtime.respondToRuntimeRequest({
+        requestId: first.question.requestId,
+        decision: "accept",
+      });
+      assert.strictEqual((yield* first.fake.takeRequest("prompt"))["message"], "First task");
+      const settled = yield* resolution(sibling.takeEvent, sibling.question.requestId);
+      assert.deepInclude(settled, { status: "resolved", decision: "accept" });
+      assert.strictEqual((yield* sibling.fake.takeRequest("prompt"))["message"], "Second task");
+      assert.include(sibling.fake.lastSpawn().args, "--approve");
+      assert.strictEqual(yield* storedTrust, "trusted");
+    }).pipe(Effect.scoped, Effect.provide(layerProject())),
+  );
+
+  it.effect("a skipped question leaves the others open until Settings decides", () =>
+    Effect.gen(function* () {
+      const first = yield* ask("sub chat", THREAD_ID, SESSION_ID, "First task");
+      const sibling = yield* ask("person", SIBLING_THREAD_ID, SIBLING_SESSION_ID, "Second task");
+      yield* first.runtime.respondToRuntimeRequest({
+        requestId: first.question.requestId,
+        decision: "decline",
+      });
+      assert.strictEqual((yield* first.fake.takeRequest("prompt"))["message"], "First task");
+      assert.deepEqual(sentPrompts(sibling.fake), []);
+      const launch = sibling.fake.lastSpawn();
+      const hostSettings = yield* TestProviderHost.TestProviderHostSettings;
+      yield* hostSettings.set({
+        ...DEFAULT_SERVER_SETTINGS,
+        projectSettingsOverrides: {
+          [PROJECT_ID]: { providerInstances: { [PI_INSTANCE_ID]: { projectTrust: "untrusted" } } },
+        },
+      });
+      // The first update for the sibling's question is the stored answer, not the skip.
+      const settled = yield* resolution(sibling.takeEvent, sibling.question.requestId);
+      assert.deepInclude(settled, { status: "resolved", decision: "cancel" });
+      assert.strictEqual((yield* sibling.fake.takeRequest("prompt"))["message"], "Second task");
+      assert.strictEqual(sibling.fake.lastSpawn(), launch);
+      assert.strictEqual(yield* storedTrust, "untrusted");
     }).pipe(Effect.scoped, Effect.provide(layerProject())),
   );
 
