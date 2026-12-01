@@ -2,7 +2,9 @@ import { msg } from "gt-react";
 import { m } from "~/i18n/messages";
 import type { ChatComposerProps } from "./ChatComposer";
 import {
+  type ChatAttachment,
   type ChatFileAttachment,
+  getProviderAttachmentLimitError,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
@@ -15,6 +17,7 @@ import {
 import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
+  type ComposerThreadTarget,
   type DraftId,
   composerFileMatchesReattachMarker,
   composerFileNeedsReattach,
@@ -75,6 +78,7 @@ export function useComposerAttachmentIntake(input: {
   readonly isLiteralPendingAnswer: boolean;
   readonly projectSelectionRequired: boolean;
   readonly questionAttachmentTarget: DraftId | null;
+  readonly attachmentDraftTarget: ComposerThreadTarget;
   readonly attachmentTargetKey: string;
   readonly fileStagingLimit: number | null;
   readonly promptRef: ChatComposerProps["promptRef"];
@@ -84,6 +88,8 @@ export function useComposerAttachmentIntake(input: {
   readonly isRevertingCheckpointRef: RefObject<boolean>;
   readonly setThreadError: ChatComposerProps["setThreadError"];
   readonly countReservedAttachments: () => number;
+  readonly tryInsertFilePath: (file: File) => boolean;
+  readonly queuedAttachments: ReadonlyArray<{ readonly attachment: ChatAttachment }> | null;
   readonly addComposerImage: (image: ComposerImageAttachment) => string[];
   readonly addComposerImagesToDraft: (images: ComposerImageAttachment[]) => string[];
   readonly addComposerFilesToDraft: (files: ComposerFileAttachment[]) => string[];
@@ -103,6 +109,7 @@ export function useComposerAttachmentIntake(input: {
     isLiteralPendingAnswer,
     projectSelectionRequired,
     questionAttachmentTarget,
+    attachmentDraftTarget,
     attachmentTargetKey,
     fileStagingLimit,
     promptRef,
@@ -112,6 +119,8 @@ export function useComposerAttachmentIntake(input: {
     isRevertingCheckpointRef,
     setThreadError,
     countReservedAttachments,
+    tryInsertFilePath,
+    queuedAttachments,
     addComposerImage,
     addComposerImagesToDraft,
     addComposerFilesToDraft,
@@ -158,15 +167,21 @@ export function useComposerAttachmentIntake(input: {
     // Validation happens synchronously so concurrent pastes see each other:
     // accepted files reserve their attachment slots (as preparing images)
     // before the first await, keeping the total under the limit.
-    let reservedCount = countReservedAttachments();
+    let reservedCount = countReservedAttachments() + (queuedAttachments?.length ?? 0);
     // A pick that matches a needs-reattach marker replaces it in the draft, so
     // it must not consume a slot; a draft full of markers would otherwise hit
     // the capacity error before the replacement path could run.
     const reattachMarkers = composerFilesRef.current.filter(composerFileNeedsReattach);
     const replacedReattachMarkerIds = new Set<string>();
-    const acceptedImages: File[] = [];
+    const acceptedImages: { file: File; sourceFile: File }[] = [];
     const acceptedFiles: ComposerFileAttachment[] = [];
+    let insertedAny = false;
     let error: string | null = null;
+    const insertFilePath = (file: File) => {
+      if (!tryInsertFilePath(file)) return false;
+      insertedAny = true;
+      return true;
+    };
     for (const file of files) {
       const attachmentKind = classifyComposerAttachmentFile(file);
       const fileMimeType =
@@ -187,6 +202,7 @@ export function useComposerAttachmentIntake(input: {
         replacedReattachMarkerIds.add(matchingReattachMarker.id);
       }
       if (!matchingReattachMarker && reservedCount >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
+        if (insertFilePath(file)) continue;
         error = m(
           msg("You can attach up to {max} files per message.", {
             max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -195,6 +211,7 @@ export function useComposerAttachmentIntake(input: {
         continue;
       }
       if (attachmentKind === "unsupported-image") {
+        if (insertFilePath(file)) continue;
         error = m(
           msg(
             "''{name}'' is not a supported image type. Attach GIF, HEIC, HEIF, JPEG, PNG, or WebP images.",
@@ -204,17 +221,20 @@ export function useComposerAttachmentIntake(input: {
         continue;
       }
       if (attachmentKind === "image") {
-        acceptedImages.push(normalizeComposerImageFileMimeType(file));
+        acceptedImages.push({ file: normalizeComposerImageFileMimeType(file), sourceFile: file });
       } else {
         if (fileStagingLimit === null) {
+          if (insertFilePath(file)) continue;
           error = m(msg("This server does not support file attachments."));
           continue;
         }
         if (file.size <= 0) {
+          if (insertFilePath(file)) continue;
           error = m(msg("''{name}'' is empty or could not be read.", { name: file.name }));
           continue;
         }
         if (file.size > fileStagingLimit) {
+          if (insertFilePath(file)) continue;
           error = fileAttachmentTooLargeMessage(file.name, fileStagingLimit, m);
           continue;
         }
@@ -237,15 +257,13 @@ export function useComposerAttachmentIntake(input: {
       }
     }
     setThreadError(threadId, error);
-    let insertedAny = false;
     if (acceptedFiles.length > 0) {
       const storedIds = new Set(addComposerFilesToDraft(acceptedFiles));
       const storedFiles = acceptedFiles.filter((file) => storedIds.has(file.id));
       if (storedFiles.length > 0) {
-        insertedAny = insertAttachmentReferences(
-          storedFiles.map(fileContextReference),
-          options?.selection,
-        );
+        insertedAny =
+          insertAttachmentReferences(storedFiles.map(fileContextReference), options?.selection) ||
+          insertedAny;
       }
       if (options?.source?._tag === "pasted-text" && storedFiles.length > 0) {
         const attached = storedFiles[0]!;
@@ -273,16 +291,16 @@ export function useComposerAttachmentIntake(input: {
     );
     // The draft image reuses its placeholder's id and thumbnail so the strip tile stays exactly
     // as it is when the compressed file replaces it.
-    const preparingImages = acceptedImages.map((file) => {
+    const preparingImages = acceptedImages.map(({ file, sourceFile }) => {
       const sourceKey = composerImageSourceKey(file);
       const hidden = imageSourceKeys.has(sourceKey);
       imageSourceKeys.add(sourceKey);
-      return { id: randomUUID(), name: file.name || "image", file, hidden };
+      return { id: randomUUID(), name: file.name || "image", file, sourceFile, hidden };
     });
     addPreparingComposerImages(attachmentTargetKey, preparingImages);
     if (questionAttachmentTarget)
       changeQuestionAttachmentPreparation(questionAttachmentTarget, acceptedImages.length);
-    const compressed: { id: string; file: File }[] = [];
+    const compressed = new Map<string, File>();
     // Keyed by image so a failure whose tile was removed (even mid-compression) is not reported.
     const compressionErrors = new Map<string, string>();
     const pendingInsertion = imageAttachmentsGetChips
@@ -321,24 +339,44 @@ export function useComposerAttachmentIntake(input: {
       await inheritComposerImageThumbnail(file, result.file);
       await readComposerImageBytes(result.file);
       rememberComposerImageSource(file, result.file);
-      compressed.push({ id, file: result.file });
+      compressed.set(id, result.file);
     }
     pendingInsertion?.dispose();
     const movedThread = preparingImages.map(movedPreparingImageThread).find(Boolean);
     const completionTargetKey = movedThread ? composerTargetKey(movedThread) : attachmentTargetKey;
-    const nextImages: ComposerImageAttachment[] = compressed
-      .filter(({ id }) => isPreparingComposerImage(completionTargetKey, id))
-      .map(({ id, file }) => ({
-        type: "image",
+    const draftStore = useComposerDraftStore.getState();
+    const draft = draftStore.getComposerDraft(movedThread ?? attachmentDraftTarget);
+    const attachments: Array<Pick<ChatAttachment, "type" | "mimeType" | "sizeBytes">> = [
+      ...(queuedAttachments ?? []).map(({ attachment }) => attachment),
+      ...(draft?.images ?? []),
+      ...(draft?.files ?? []),
+    ];
+    const nextImages: ComposerImageAttachment[] = [];
+    for (const { id, sourceFile } of preparingImages) {
+      if (!isPreparingComposerImage(completionTargetKey, id)) continue;
+      const file = compressed.get(id);
+      if (!file) {
+        if (joinPreparedImagesToDraft(() => insertFilePath(sourceFile)))
+          compressionErrors.delete(id);
+        continue;
+      }
+      const image = {
+        type: "image" as const,
         id,
         name: file.name || "image",
         mimeType: file.type,
         sizeBytes: file.size,
-        previewUrl: URL.createObjectURL(file),
-        file,
-      }));
+      };
+      if (
+        getProviderAttachmentLimitError([...attachments, image]) &&
+        joinPreparedImagesToDraft(() => insertFilePath(sourceFile))
+      ) {
+        continue;
+      }
+      attachments.push(image);
+      nextImages.push({ ...image, previewUrl: URL.createObjectURL(file), file });
+    }
     const unrestoredImageNames: string[] = [];
-    const draftStore = useComposerDraftStore.getState();
     const storedImageIds = joinPreparedImagesToDraft(
       () =>
         new Set(

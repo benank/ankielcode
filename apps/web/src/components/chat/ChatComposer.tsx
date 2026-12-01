@@ -55,7 +55,7 @@ import { formatComposerModelMention } from "@ankielcode/client-runtime/composer-
 import { isPasteAsTextShortcut } from "@ankielcode/client-runtime/text-paste";
 import { scopedThreadKey, scopeThreadRef } from "@ankielcode/client-runtime/environment";
 import { serializeComposerFileLink } from "@ankielcode/shared/composerTrigger";
-import { type FolderDropTarget, folderDropTarget, resolveDroppedFolderPath } from "./folderDrop";
+import { type FolderDropTarget, folderDropTarget, resolveDroppedFilePath } from "./folderDrop";
 import { splitTransferredFiles } from "./workspaceFileDrop";
 import { createModelSelection, normalizeModelSlug } from "@ankielcode/shared/model";
 import { USAGE_LIMITS_COMMAND } from "@ankielcode/shared/usageLimits";
@@ -2788,32 +2788,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     });
   };
 
-  const { addComposerAttachments, removeComposerImage, foldPastedText } =
-    useComposerAttachmentIntake({
-      activeThreadId,
-      activePendingProgress,
-      activePendingIsResponding,
-      pendingUserInputs,
-      supportsQuestionAttachments,
-      isLiteralPendingAnswer,
-      projectSelectionRequired,
-      questionAttachmentTarget,
-      attachmentTargetKey,
-      fileStagingLimit,
-      promptRef,
-      composerImagesRef,
-      composerFilesRef,
-      composerEditorRef,
-      isRevertingCheckpointRef,
-      setThreadError,
-      countReservedAttachments,
-      addComposerImage,
-      addComposerImagesToDraft,
-      addComposerFilesToDraft,
-      removeComposerImageFromDraft,
-      insertAttachmentReferences,
-    });
-
   const onComposerCommandKeyStable = useStableCallback(onComposerCommandKey);
   const isPathQueryActiveStable = useStableCallback(
     () => resolveActiveComposerTrigger().trigger?.kind === "path",
@@ -2836,7 +2810,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   ) => {
     const bridge = window.desktopBridge;
     for (const folder of folders) {
-      const droppedPath = resolveDroppedFolderPath(folder, bridge?.getPathForFile);
+      const droppedPath = resolveDroppedFilePath(folder, bridge?.getPathForFile);
       const path =
         droppedPath === null || typeof target === "string"
           ? droppedPath
@@ -2868,8 +2842,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     focusComposer();
   };
 
-  const addComposerFolders = (folders: File[]) => {
-    const target = folderDropTarget({
+  const resolveComposerPathTarget = () =>
+    folderDropTarget({
       localEnvironmentDisabled: isLocalEnvironmentDisabled(),
       environmentId,
       primaryEnvironmentId,
@@ -2884,6 +2858,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               typeof bootstrap.runningDistro === "string",
           ) === true,
     });
+
+  const addComposerFolders = (folders: File[]) => {
+    const target = resolveComposerPathTarget();
     if (target === "remote") {
       toastManager.add({
         type: "error",
@@ -2899,6 +2876,85 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     );
   };
   const addComposerFoldersStable = useStableCallback(addComposerFolders);
+
+  const insertComposerFilePath = (path: string) => {
+    const text = isLiteralPendingAnswer ? path : serializeComposerFileLink(path);
+    const isCurrentDraft =
+      composerMountedRef.current && attachmentTargetKeyRef.current === attachmentTargetKey;
+    if (isCurrentDraft && !projectSelectionRequired) {
+      return insertComposerTextAtEndStable(`${text} `, { ensureLeadingBoundary: true });
+    }
+    if (questionAttachmentTarget || queuedEditOwnsComposer) return false;
+    const currentPrompt = readComposerDraftPrompt(composerDraftTarget);
+    if (currentPrompt === null) return false;
+    const separator = currentPrompt.length > 0 && !/\s$/.test(currentPrompt) ? " " : "";
+    const reference = `${separator}${text} `;
+    if (isCurrentDraft) {
+      return applyPromptReplacementStable(currentPrompt.length, currentPrompt.length, reference, {
+        focusEditorAfterReplace: false,
+      });
+    }
+    useComposerDraftStore.getState().setPrompt(composerDraftTarget, currentPrompt + reference);
+    return true;
+  };
+
+  const tryInsertFilePath = (file: File): boolean => {
+    const bridge = window.desktopBridge;
+    if (!bridge) return false;
+    const target = resolveComposerPathTarget();
+    if (target === "remote") return false;
+    const path = resolveDroppedFilePath(file, bridge.getPathForFile);
+    if (path === null) return false;
+    if (target === "local") return insertComposerFilePath(path);
+
+    const draftKey = attachmentTargetKey;
+    cancelHeldComposerSend(draftKey);
+    pendingDraftWork.begin(draftKey);
+    void bridge
+      .toLocalBackendPath(target.wslBackendId, path)
+      .catch(() => null)
+      .then((backendPath) => {
+        if (!backendPath || !insertComposerFilePath(backendPath)) {
+          toastManager.add({
+            type: "error",
+            title: backendPath
+              ? gt("Unable to add to chat")
+              : gt('Couldn\'t get the path of "{name}"', { name: file.name }),
+          });
+        }
+      })
+      .finally(() => pendingDraftWork.end(draftKey));
+    return true;
+  };
+
+  const { addComposerAttachments, removeComposerImage, foldPastedText } =
+    useComposerAttachmentIntake({
+      activeThreadId,
+      activePendingProgress,
+      activePendingIsResponding,
+      pendingUserInputs,
+      supportsQuestionAttachments,
+      isLiteralPendingAnswer,
+      projectSelectionRequired,
+      questionAttachmentTarget,
+      attachmentDraftTarget,
+      attachmentTargetKey,
+      fileStagingLimit,
+      promptRef,
+      composerImagesRef,
+      composerFilesRef,
+      composerEditorRef,
+      isRevertingCheckpointRef,
+      setThreadError,
+      countReservedAttachments,
+      tryInsertFilePath,
+      queuedAttachments: activeEditingQueuedAttachments,
+      addComposerImage,
+      addComposerImagesToDraft,
+      addComposerFilesToDraft,
+      removeComposerImageFromDraft,
+      insertAttachmentReferences,
+    });
 
   const onComposerPaste = (event: React.ClipboardEvent<HTMLElement>) => {
     const { files, folders } = splitTransferredFiles(event.clipboardData);

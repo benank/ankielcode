@@ -39,13 +39,18 @@ it. Very large code blocks are shown without syntax highlighting.
 
 ## Attach files
 
-Attach up to 100 files per message. Each image can be up to 10 MiB, with at most
+Upload up to 100 files per message. Each image can be up to 10 MiB, with at most
 80 MiB of images in one message. Other files, including videos, can be up to
 50 MiB each, subject to the environment's upload support and limit. The agent
 receives them on the environment's machine. Provider and model limits still
 apply, including images already in the conversation. A video attachment gives
 the agent a file path; only [Antigravity](./providers-antigravity.md#skills-and-attachments)
 sends supported videos to Gemini models as video.
+
+On desktop, when a local file exceeds an upload limit, the composer adds a file
+chip that points to the original path. For example, you can drop a 100 MB video
+and the agent can read it from disk. The agent must be running in an environment
+that can access the file.
 
 Uploads begin when you add an attachment. All uploads must finish before the
 message can send. Retry or remove a failed upload. On desktop, reloading

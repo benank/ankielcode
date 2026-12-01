@@ -235,3 +235,56 @@ it("typing a message and pressing Enter sends it on an existing thread", async (
     ),
   );
 });
+
+it("drops an oversized local file as a chip and sends its path", async () => {
+  const thread = threadWithHistory("path-attachment", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText("Answer 0 for path-attachment.")).toBeVisible();
+
+  const editor = page.getByTestId("composer-editor");
+  const dataTransfer = new DataTransfer();
+  dataTransfer.items.add(
+    new File([new ArrayBuffer(11_000_000)], "S5 CAR.MOV", { type: "video/quicktime" }),
+  );
+  const path = "/Users/benank/Downloads/S5 CAR.MOV";
+  // Supply the native file path only while the drop handler reads it.
+  vi.stubGlobal("desktopBridge", {
+    getPathForFile: () => path,
+    getLocalEnvironmentEnabled: () => true,
+    getLocalEnvironmentBootstraps: () => [],
+  });
+  try {
+    editor
+      .element()
+      .dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true, cancelable: true }));
+  } finally {
+    vi.unstubAllGlobals();
+  }
+
+  await expect.element(page.getByRole("button", { name: `Preview ${path}` })).toBeVisible();
+  await userEvent.click(editor);
+  await userEvent.keyboard("{Enter}");
+
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({
+        type: "message.dispatch",
+        threadId: thread.id,
+        text: "[S5 CAR.MOV](/Users/benank/Downloads/S5%20CAR.MOV)",
+        attachments: [],
+      }),
+    ),
+  );
+});
