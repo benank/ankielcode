@@ -96,7 +96,7 @@ const TaskStatusTool = Tool.make("task_status", {
 
 const TaskCancelTool = Tool.make("task_cancel", {
   description:
-    "Stop one delegated task by `taskId`. Stops its running and queued turns, its delegates, and its PR watches, including later runs in its child thread. A finished task keeps its result.",
+    "Stop one delegated task by `taskId`. Stops its running and queued turns, its delegates, and its PR watches, including later runs in its child thread. A finished task keeps its result; the child thread can still be resumed with `ankiel_thread_send`.",
   parameters: OrchestratorMcpTaskCancelInput,
   success: OrchestratorMcpTaskCancelResult,
   failure: OrchestratorMcpFailure,
@@ -213,7 +213,7 @@ const CreateThreadsTool = Tool.make("create_threads", {
 
 const ThreadListTool = Tool.make("ankiel_thread_list", {
   description:
-    "List threads newest first, in one project or with `allProjects`. Page with `cursor`.",
+    "List threads newest first (including subagents by default), in one project or with `allProjects`. Page with `cursor`.",
   parameters: OrchestratorMcpThreadListInput,
   success: OrchestratorMcpThreadListResult,
   failure: OrchestratorMcpFailure,
@@ -255,7 +255,7 @@ const ThreadUpdateTool = Tool.make("ankiel_thread_update", {
 
 const ThreadSendTool = Tool.make("ankiel_thread_send", {
   description:
-    "Send a message to any thread; its modes cannot exceed yours. `mode`: 'auto' starts an idle thread, steers a running turn, or queues; 'queue' a new turn; 'steer' a mid-turn update; 'restart' interrupts and restarts. A send to a finished child starts a fresh task and returns its `taskId`. In your reply, name it by its `link` verbatim.",
+    "Send a message to any thread; its modes cannot exceed yours. `mode`: 'auto' starts an idle thread, steers a running turn, or queues; 'queue' a new turn; 'steer' a mid-turn update; 'restart' interrupts and restarts. Sending to a finished or stopped subagent's `childThreadId` resumes it with its existing context, starts a fresh task, and returns its `taskId`. In your reply, name it by its `link` verbatim.",
   parameters: OrchestratorMcpThreadSendInput,
   success: OrchestratorMcpThreadSendResult,
   failure: OrchestratorMcpFailure,
