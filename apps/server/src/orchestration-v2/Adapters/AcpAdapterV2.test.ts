@@ -2154,4 +2154,219 @@ describe("AcpAdapterV2", () => {
       assert.equal(late.providerThread.status, "idle");
     }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
+
+  it.effect(
+    "projects thinking, plans, and classified tool calls into native subagent child threads",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const path = yield* Path.Path;
+        const selfInvocation = yield* resolveSelfInvocation();
+        const mockAgentPath = yield* path.fromFileUrl(
+          new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+        );
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        let sessionUpdateHandler: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+        const promptStarted = yield* Deferred.make<void>();
+        const promptGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+        const instanceId = ProviderInstanceId.make("acp-test");
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          selfInvocation,
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            extractSubagentUpdate: (toolCall) =>
+              toolCall.toolCallId === "parent-subagent-call"
+                ? {
+                    nativeTaskId: "subagent-task-1",
+                    prompt: "Audit the repository",
+                    title: "Repo audit",
+                    model: null,
+                    status: toolCall.status === "completed" ? "completed" : "running",
+                    childSessionId: "child-session-1",
+                    result: toolCall.status === "completed" ? "Audit complete." : null,
+                    suppressNormalTool: true,
+                  }
+                : undefined,
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner,
+              mockAgentPath,
+              wrapRuntime: (runtime) => ({
+                ...runtime,
+                handleSessionUpdate: (handler) =>
+                  Effect.sync(() => {
+                    sessionUpdateHandler = handler;
+                  }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+                prompt: () =>
+                  Deferred.succeed(promptStarted, undefined).pipe(
+                    Effect.andThen(Deferred.await(promptGate)),
+                  ),
+              }),
+            }),
+          },
+        });
+        const threadId = ThreadId.make("thread-acp-subagent-parity");
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-subagent-parity"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const recorded: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        yield* runtime.events.pipe(
+          Stream.runForEach((event) => {
+            recorded.push(event);
+            return Queue.offer(events, event);
+          }),
+          Effect.forkScoped,
+        );
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* runtime
+          .startTurn(
+            makeTurnInput({
+              threadId,
+              providerThread,
+              instanceId,
+              runtimePolicy,
+              now: yield* DateTime.now,
+            }),
+          )
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(promptStarted);
+
+        const emitUpdate = (sessionId: string, update: EffectAcpSchema.SessionUpdate) =>
+          sessionUpdateHandler!({ sessionId, update });
+
+        // Launch the subagent on the parent session.
+        yield* emitUpdate("mock-session-1", {
+          sessionUpdate: "tool_call",
+          toolCallId: "parent-subagent-call",
+          title: "Repo audit",
+          kind: "other",
+          status: "in_progress",
+        });
+
+        // Stream thinking, plan, execute + edit tools, and assistant text on the child session.
+        yield* emitUpdate("child-session-1", {
+          sessionUpdate: "agent_thought_chunk",
+          content: { type: "text", text: "Checking repository status." },
+        });
+        yield* emitUpdate("child-session-1", {
+          sessionUpdate: "plan",
+          entries: [
+            { content: "Run git status", priority: "high", status: "completed" },
+            { content: "Patch app.ts", priority: "medium", status: "in_progress" },
+          ],
+        });
+        yield* emitUpdate("child-session-1", {
+          sessionUpdate: "tool_call",
+          toolCallId: "child-exec-1",
+          title: "Run git status",
+          kind: "execute",
+          status: "completed",
+          rawInput: { command: "git status" },
+          rawOutput: { exitCode: 0, stdout: "clean" },
+        });
+        yield* emitUpdate("child-session-1", {
+          sessionUpdate: "tool_call",
+          toolCallId: "child-edit-1",
+          title: "Edit src/app.ts",
+          kind: "edit",
+          status: "completed",
+          locations: [{ path: "src/app.ts" }],
+        });
+        yield* emitUpdate("child-session-1", {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Audit complete." },
+        });
+        yield* emitUpdate("mock-session-1", {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "parent-subagent-call",
+          status: "completed",
+        });
+        yield* Deferred.succeed(promptGate, { stopReason: "end_turn" });
+        while ((yield* Queue.take(events)).type !== "turn.terminal");
+
+        const childThreadId = recorded.find((event) => event.type === "subagent.updated")?.subagent
+          .childThreadId;
+        assert.isNotNull(childThreadId);
+
+        const childReasoning = recorded.findLast(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.threadId === childThreadId &&
+            event.turnItem.type === "reasoning",
+        );
+        assert.equal(
+          childReasoning?.type === "turn_item.updated" &&
+            childReasoning.turnItem.type === "reasoning" &&
+            childReasoning.turnItem.text,
+          "Checking repository status.",
+        );
+        assert.equal(
+          childReasoning?.type === "turn_item.updated" && childReasoning.turnItem.status,
+          "completed",
+        );
+
+        const childPlan = recorded.findLast(
+          (event) => event.type === "plan.updated" && event.plan.threadId === childThreadId,
+        );
+        assert.equal(childPlan?.type === "plan.updated" && childPlan.plan.kind, "todo_list");
+        assert.equal(
+          childPlan?.type === "plan.updated" &&
+            childPlan.plan.kind === "todo_list" &&
+            childPlan.plan.steps.length,
+          2,
+        );
+
+        const childExec = recorded.findLast(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.threadId === childThreadId &&
+            event.turnItem.type === "command_execution",
+        );
+        assert.equal(
+          childExec?.type === "turn_item.updated" &&
+            childExec.turnItem.type === "command_execution" &&
+            childExec.turnItem.input,
+          "git status",
+        );
+
+        const childEdit = recorded.findLast(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.threadId === childThreadId &&
+            event.turnItem.type === "file_change",
+        );
+        assert.equal(
+          childEdit?.type === "turn_item.updated" &&
+            childEdit.turnItem.type === "file_change" &&
+            childEdit.turnItem.fileName,
+          "src/app.ts",
+        );
+
+        const childAssistant = recorded.findLast(
+          (event) =>
+            event.type === "message.updated" &&
+            event.message.threadId === childThreadId &&
+            event.message.role === "assistant",
+        );
+        assert.equal(
+          childAssistant?.type === "message.updated" && childAssistant.message.text,
+          "Audit complete.",
+        );
+      }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
 });

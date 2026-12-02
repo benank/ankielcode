@@ -2230,4 +2230,163 @@ describe("PiAdapterV2 tool approvals", () => {
       );
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
+
+  it.effect(
+    "projects thinking, classified tool calls, and assistant replies into Pi native subagent child threads",
+    () =>
+      Effect.gen(function* () {
+        const fake = yield* makeFakePi;
+        const { runtime, takeEvent } = yield* openRuntime(fake);
+        const providerThread = yield* runtime.ensureThread({
+          threadId: THREAD_ID,
+          modelSelection: modelSelection("default"),
+          runtimePolicy,
+        });
+        const recorded: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+        yield* startTurn(runtime, providerThread, "default");
+        yield* fake.takeRequest("prompt");
+        yield* fake.emit({ type: "agent_start" });
+        yield* fake.emit({
+          type: "tool_execution_start",
+          toolCallId: "pi-sub-call-1",
+          toolName: "subagent",
+          args: { agent: "reviewer", task: "Check git status and edit app.ts" },
+        });
+        yield* fake.emit({
+          type: "tool_execution_update",
+          toolCallId: "pi-sub-call-1",
+          toolName: "subagent",
+          partialResult: {
+            content: [],
+            details: {
+              results: [
+                {
+                  agent: "reviewer",
+                  task: "Check git status and edit app.ts",
+                  model: "ankiel-pi_spark/inkling-pi",
+                  finished: false,
+                  messages: [
+                    {
+                      role: "assistant",
+                      content: [{ type: "thinking", thinking: "Inspecting workspace state." }],
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        });
+        yield* fake.emit({
+          type: "tool_execution_end",
+          toolCallId: "pi-sub-call-1",
+          toolName: "subagent",
+          isError: false,
+          result: {
+            content: [{ type: "text", text: "Subagent finished." }],
+            details: {
+              results: [
+                {
+                  agent: "reviewer",
+                  task: "Check git status and edit app.ts",
+                  model: "ankiel-pi_spark/inkling-pi",
+                  finished: true,
+                  exitCode: 0,
+                  messages: [
+                    {
+                      role: "assistant",
+                      content: [
+                        { type: "thinking", thinking: "Inspecting workspace state." },
+                        {
+                          type: "toolCall",
+                          id: "sub-bash-1",
+                          name: "bash",
+                          arguments: { command: "git status" },
+                        },
+                        {
+                          type: "toolCall",
+                          id: "sub-edit-1",
+                          name: "edit",
+                          arguments: { path: "src/app.ts" },
+                        },
+                      ],
+                    },
+                    {
+                      role: "toolResult",
+                      toolCallId: "sub-bash-1",
+                      toolName: "bash",
+                      isError: false,
+                      content: [{ type: "text", text: "clean" }],
+                      details: { exitCode: 0 },
+                    },
+                    {
+                      role: "toolResult",
+                      toolCallId: "sub-edit-1",
+                      toolName: "edit",
+                      isError: false,
+                      content: [{ type: "text", text: "ok" }],
+                      details: { patch: "@@ -1 +1 @@\n-a\n+b" },
+                    },
+                    {
+                      role: "assistant",
+                      content: [{ type: "text", text: "All checks look clean." }],
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        });
+        yield* fake.emit({ type: "agent_settled" });
+        yield* takeEvent((event) => {
+          recorded.push(event);
+          return event.type === "turn.terminal";
+        });
+
+        const subagentEvent = recorded.find((event) => event.type === "subagent.updated");
+        const childThreadId =
+          subagentEvent?.type === "subagent.updated" ? subagentEvent.subagent.childThreadId : null;
+        assert.isNotNull(childThreadId);
+        assert.isTrue(
+          recorded.some(
+            (event) => event.type === "app_thread.created" && event.appThread.id === childThreadId,
+          ),
+        );
+        const reasoningEvents = recorded.filter(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.threadId === childThreadId &&
+            event.turnItem.type === "reasoning" &&
+            event.turnItem.text === "Inspecting workspace state.",
+        );
+        assert.strictEqual(reasoningEvents.length, 1);
+        assert.isTrue(
+          recorded.some(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.threadId === childThreadId &&
+              event.turnItem.type === "command_execution" &&
+              event.turnItem.input === "git status" &&
+              event.turnItem.output === "clean",
+          ),
+        );
+        assert.isTrue(
+          recorded.some(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.threadId === childThreadId &&
+              event.turnItem.type === "file_change" &&
+              event.turnItem.fileName === "src/app.ts",
+          ),
+        );
+        assert.isTrue(
+          recorded.some(
+            (event) =>
+              event.type === "message.updated" &&
+              event.message.threadId === childThreadId &&
+              event.message.role === "assistant" &&
+              event.message.text === "All checks look clean.",
+          ),
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
 });

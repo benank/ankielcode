@@ -2992,6 +2992,219 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ),
     ),
   );
+
+  it.effect(
+    "streams thinking, text, pre-tool updates, and TodoWrite plans into native subagent child threads",
+    () =>
+      Effect.gen(function* () {
+        const TASK_ID = "task-subagent-parity";
+        const TOOL_USE_ID = "toolu-subagent-parity";
+        const harness = yield* makeWakeHarness;
+        const now = yield* DateTime.now;
+
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now,
+            attemptId: RunAttemptId.make("attempt-claude-subagent-parity-1"),
+            text: "Inspect the repo in a subagent.",
+            attachments: [],
+          }),
+        );
+
+        const frames = [
+          makeSubagentTaskStartedFrame({
+            taskId: TASK_ID,
+            toolUseId: TOOL_USE_ID,
+            uuid: "00000000-0000-4000-8000-000000001001",
+          }),
+          // Live streamed thinking + text deltas on the subagent.
+          claudeSdkFrame({
+            type: "stream_event",
+            parent_tool_use_id: TOOL_USE_ID,
+            uuid: "00000000-0000-4000-8000-000000001002",
+            session_id: WAKE_NATIVE_SESSION,
+            event: { type: "message_start", message: { id: "msg-sub-1", usage: {} } },
+          }),
+          claudeSdkFrame({
+            type: "stream_event",
+            parent_tool_use_id: TOOL_USE_ID,
+            uuid: "00000000-0000-4000-8000-000000001003",
+            session_id: WAKE_NATIVE_SESSION,
+            event: {
+              type: "content_block_start",
+              index: 0,
+              content_block: { type: "thinking", thinking: "" },
+            },
+          }),
+          claudeSdkFrame({
+            type: "stream_event",
+            parent_tool_use_id: TOOL_USE_ID,
+            uuid: "00000000-0000-4000-8000-000000001004",
+            session_id: WAKE_NATIVE_SESSION,
+            event: {
+              type: "content_block_delta",
+              index: 0,
+              delta: { type: "thinking_delta", thinking: "Inspecting adapter state." },
+            },
+          }),
+          claudeSdkFrame({
+            type: "stream_event",
+            parent_tool_use_id: TOOL_USE_ID,
+            uuid: "00000000-0000-4000-8000-000000001005",
+            session_id: WAKE_NATIVE_SESSION,
+            event: { type: "content_block_stop", index: 0 },
+          }),
+          claudeSdkFrame({
+            type: "stream_event",
+            parent_tool_use_id: TOOL_USE_ID,
+            uuid: "00000000-0000-4000-8000-000000001006",
+            session_id: WAKE_NATIVE_SESSION,
+            event: {
+              type: "content_block_start",
+              index: 1,
+              content_block: { type: "text", text: "" },
+            },
+          }),
+          claudeSdkFrame({
+            type: "stream_event",
+            parent_tool_use_id: TOOL_USE_ID,
+            uuid: "00000000-0000-4000-8000-000000001007",
+            session_id: WAKE_NATIVE_SESSION,
+            event: {
+              type: "content_block_delta",
+              index: 1,
+              delta: { type: "text_delta", text: "Streamed subagent reply." },
+            },
+          }),
+          claudeSdkFrame({
+            type: "stream_event",
+            parent_tool_use_id: TOOL_USE_ID,
+            uuid: "00000000-0000-4000-8000-000000001008",
+            session_id: WAKE_NATIVE_SESSION,
+            event: { type: "content_block_stop", index: 1 },
+          }),
+          // Matching assistant snapshot must reconcile without duplicating the streamed text.
+          claudeSdkFrame({
+            type: "assistant",
+            parent_tool_use_id: TOOL_USE_ID,
+            uuid: "00000000-0000-4000-8000-000000001009",
+            session_id: WAKE_NATIVE_SESSION,
+            message: {
+              id: "msg-sub-1",
+              model: "claude-opus-4-7",
+              content: [
+                { type: "thinking", thinking: "Inspecting adapter state." },
+                { type: "text", text: "Streamed subagent reply." },
+              ],
+            },
+          }),
+          // Pre-tool thinking update + TodoWrite on the subagent.
+          claudeSdkFrame({
+            type: "assistant",
+            parent_tool_use_id: TOOL_USE_ID,
+            uuid: "00000000-0000-4000-8000-000000001010",
+            session_id: WAKE_NATIVE_SESSION,
+            message: {
+              id: "msg-sub-2",
+              model: "claude-opus-5-1",
+              content: [
+                { type: "thinking", thinking: "Initial planning." },
+                { type: "thinking", thinking: "Tracking steps in a checklist now." },
+                {
+                  type: "tool_use",
+                  id: "toolu-sub-todo",
+                  name: "TodoWrite",
+                  input: {
+                    todos: [
+                      { content: "Inspect Claude adapter", status: "completed" },
+                      { content: "Verify ACP adapter", status: "in_progress" },
+                    ],
+                  },
+                },
+              ],
+            },
+          }),
+          claudeSdkFrame({
+            type: "system",
+            subtype: "task_notification",
+            task_id: TASK_ID,
+            tool_use_id: TOOL_USE_ID,
+            status: "completed",
+            summary: "Streamed subagent reply.",
+            uuid: "00000000-0000-4000-8000-000000001011",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+          makeResultFrame({
+            uuid: "00000000-0000-4000-8000-000000001012",
+            result: "Subagent finished.",
+          }),
+        ];
+
+        for (const frame of frames) {
+          yield* Queue.offer(harness.sdkMessages, frame);
+        }
+        yield* harness.awaitTerminal(1);
+
+        const childThreadId = harness.events.find((event) => event.type === "subagent.updated")
+          ?.subagent.childThreadId;
+        assert.isNotNull(childThreadId);
+
+        const childReasoning = harness.events.filter(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.threadId === childThreadId &&
+            event.turnItem.type === "reasoning",
+        );
+        assert.isTrue(
+          childReasoning.some(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "reasoning" &&
+              event.turnItem.text === "Inspecting adapter state." &&
+              event.turnItem.status === "completed",
+          ),
+        );
+
+        const childAssistantMessages = [
+          ...new Map(
+            harness.events.flatMap((event) =>
+              event.type === "message.updated" &&
+              event.message.threadId === childThreadId &&
+              event.message.role === "assistant"
+                ? [[event.message.id, event.message.text] as const]
+                : [],
+            ),
+          ).values(),
+        ];
+        assert.equal(
+          childAssistantMessages.filter((text) => text === "Streamed subagent reply.").length,
+          1,
+        );
+        assert.include(childAssistantMessages, "Tracking steps in a checklist now.");
+
+        const childPlan = harness.events.findLast(
+          (event) => event.type === "plan.updated" && event.plan.threadId === childThreadId,
+        );
+        assert.equal(childPlan?.type === "plan.updated" && childPlan.plan.kind, "todo_list");
+        assert.equal(
+          childPlan?.type === "plan.updated" &&
+            childPlan.plan.kind === "todo_list" &&
+            childPlan.plan.steps.length,
+          2,
+        );
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
 });
 
 describe("ClaudeAdapterV2 query message stream", () => {

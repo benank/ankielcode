@@ -109,13 +109,20 @@ export function makeSubagentConversationArtifacts(input: {
   readonly nativeItemRef: OrchestrationV2ProviderRef | null;
   readonly role: "user" | "assistant";
   readonly text: string;
+  readonly streaming?: boolean;
+  readonly status?: "running" | "completed" | "interrupted";
   readonly workflowScript?: boolean;
   readonly ordinal: number;
+  readonly startedAt?: DateTime.Utc;
   readonly now: DateTime.Utc;
 }): {
   readonly message: OrchestrationV2ConversationMessage;
   readonly turnItem: OrchestrationV2TurnItem;
 } {
+  const streaming = input.streaming ?? false;
+  const status = input.status ?? "completed";
+  const startedAt = input.startedAt ?? input.now;
+  const completedAt = status === "running" ? null : input.now;
   const message: OrchestrationV2ConversationMessage = {
     createdBy: "agent",
     creationSource: "provider",
@@ -132,8 +139,8 @@ export function makeSubagentConversationArtifacts(input: {
       : {}),
     text: input.text,
     attachments: [],
-    streaming: false,
-    createdAt: input.now,
+    streaming,
+    createdAt: startedAt,
     updatedAt: input.now,
   };
   const base = {
@@ -146,10 +153,10 @@ export function makeSubagentConversationArtifacts(input: {
     nativeItemRef: input.nativeItemRef,
     parentItemId: null,
     ordinal: input.ordinal,
-    status: "completed" as const,
+    status,
     title: null,
-    startedAt: input.now,
-    completedAt: input.now,
+    startedAt,
+    completedAt,
     updatedAt: input.now,
     messageId: input.messageId,
     text: input.text,
@@ -169,7 +176,7 @@ export function makeSubagentConversationArtifacts(input: {
       : {
           ...base,
           type: "assistant_message",
-          streaming: false,
+          streaming,
         };
   return { message, turnItem };
 }

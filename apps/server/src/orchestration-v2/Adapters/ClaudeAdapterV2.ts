@@ -4689,7 +4689,7 @@ function claudeToolNonExecutionKind(message: SDKMessage, toolUseId: string) {
 }
 
 function parentToolUseIdFromSdkMessage(message: SDKMessage): string | null {
-  return message.type === "assistant" || message.type === "user"
+  return message.type === "assistant" || message.type === "user" || message.type === "stream_event"
     ? message.parent_tool_use_id
     : null;
 }
@@ -5498,6 +5498,66 @@ interface ActiveClaudeProviderRetry {
   readonly itemOrdinal: number;
 }
 
+interface ClaudeSubagentStreamState {
+  readonly reasoning: {
+    messageId: string | null;
+    readonly nextBlockIndex: Map<string, number>;
+    readonly snapshotBlockIndex: Map<string, number>;
+    readonly streamBlocks: Map<number, string>;
+    readonly blocks: Map<
+      string,
+      { readonly startedAt: DateTime.Utc; readonly ordinal: number; text: string }
+    >;
+    readonly snapshots: Set<string>;
+    lastThinking: {
+      readonly messageId: string;
+      readonly itemId: string;
+      readonly text: string;
+      readonly followsThinking: boolean;
+    } | null;
+  };
+  readonly assistant: {
+    readonly nextBlockIndex: Map<string, number>;
+    readonly snapshotBlockIndex: Map<string, number>;
+    readonly streamBlocks: Map<number, string>;
+    readonly streamItems: Map<
+      string,
+      {
+        readonly startedAt: DateTime.Utc;
+        readonly ordinal: number;
+        status: "completed" | "interrupted";
+        text: string | null;
+      }
+    >;
+    readonly emittedNativeItemIds: Set<string>;
+  };
+  readonly planIds: Map<string, OrchestrationV2PlanArtifact["id"]>;
+  readonly planOrdinals: Map<string, number>;
+}
+
+function makeClaudeSubagentStreamState(): ClaudeSubagentStreamState {
+  return {
+    reasoning: {
+      messageId: null,
+      nextBlockIndex: new Map(),
+      snapshotBlockIndex: new Map(),
+      streamBlocks: new Map(),
+      blocks: new Map(),
+      snapshots: new Set(),
+      lastThinking: null,
+    },
+    assistant: {
+      nextBlockIndex: new Map(),
+      snapshotBlockIndex: new Map(),
+      streamBlocks: new Map(),
+      streamItems: new Map(),
+      emittedNativeItemIds: new Set(),
+    },
+    planIds: new Map(),
+    planOrdinals: new Map(),
+  };
+}
+
 interface ActiveClaudeSubagent {
   task: OrchestrationV2Subagent;
   readonly nativeTaskType: string | undefined;
@@ -5518,6 +5578,7 @@ interface ActiveClaudeSubagent {
   resultItemOrdinal: number | null;
   lastAssistantText: string | null;
   lastAssistantMessageId: string | null;
+  readonly stream: ClaudeSubagentStreamState;
 }
 
 interface ClaudeLiveQueryContext {
@@ -7839,6 +7900,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             resultItemOrdinal: null,
             lastAssistantText: null,
             lastAssistantMessageId: null,
+            stream: makeClaudeSubagentStreamState(),
           };
           yield* Ref.update(sessionSubagentsByTaskId, (current) =>
             new Map(current).set(resume.taskId, subagent),
@@ -7869,8 +7931,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           readonly rootNodeId: OrchestrationV2ExecutionNode["id"];
           readonly role: "user" | "assistant";
           readonly text: string;
+          readonly streaming?: boolean;
+          readonly status?: "running" | "completed" | "interrupted";
           readonly workflowScript?: boolean;
           readonly ordinal: number;
+          readonly startedAt?: DateTime.Utc;
           readonly now: DateTime.Utc;
         }) {
           const artifacts = makeSubagentConversationArtifacts({
@@ -7894,8 +7959,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             },
             role: input.role,
             text: input.text,
+            ...(input.streaming === undefined ? {} : { streaming: input.streaming }),
+            ...(input.status === undefined ? {} : { status: input.status }),
             ...(input.workflowScript === undefined ? {} : { workflowScript: input.workflowScript }),
             ordinal: input.ordinal,
+            ...(input.startedAt === undefined ? {} : { startedAt: input.startedAt }),
             now: input.now,
           });
           yield* emitProviderEvent({
@@ -8566,6 +8634,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               input.reopen === true ? null : (existingSubagent?.lastAssistantText ?? null),
             lastAssistantMessageId:
               input.reopen === true ? null : (existingSubagent?.lastAssistantMessageId ?? null),
+            stream:
+              input.reopen === true || existingSubagent === undefined
+                ? makeClaudeSubagentStreamState()
+                : existingSubagent.stream,
           } satisfies ActiveClaudeSubagent;
           // Ingestion can terminalize after lookup; reopen only that generation to preserve newer results.
           const accepted = yield* Ref.modify(sessionSubagentsByTaskId, (current) => {
@@ -8586,6 +8658,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           if (!accepted) return;
           if (input.nativeOutcome !== undefined) appliedSubagentOutcomes.add(input.nativeOutcome);
           if (existingSubagent !== undefined && input.status !== "running") {
+            yield* flushSubagentStreams(
+              existingSubagent,
+              input.status === "completed" ? "completed" : "interrupted",
+            );
             const openCalls = [...subagentToolCalls.values()].filter(
               (toolCall) => toolCall.threadId === existingSubagent.childThreadId,
             );
@@ -8788,22 +8864,31 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
 
         const emitClaudePlanProjection = Effect.fnUntraced(function* (input: {
           readonly context: ActiveClaudeTurnContext;
+          readonly subagent?: ActiveClaudeSubagent;
           readonly nativeItemId: string;
           readonly kind: "todo_list" | "proposed_plan";
           readonly steps?: ReadonlyArray<OrchestrationV2PlanStep>;
           readonly markdown?: string;
         }) {
           const updatedAt = yield* DateTime.now;
+          const subagent = input.subagent;
+          const threadId = subagent?.childThreadId ?? input.context.input.threadId;
+          const runId = subagent === undefined ? input.context.input.runId : null;
+          const rootNodeId = subagent?.childRootNodeId ?? input.context.input.rootNodeId;
+          const providerThreadId =
+            subagent === undefined ? input.context.input.providerThread.id : null;
+          const providerTurnId = subagent === undefined ? input.context.providerTurnId : null;
+          const planIds = subagent?.stream.planIds ?? input.context.planIds;
           const projectionNativeItemId = `${input.kind}:${input.nativeItemId}`;
-          const existingPlanId = input.context.planIds.get(projectionNativeItemId);
+          const existingPlanId = planIds.get(projectionNativeItemId);
           const planId =
             existingPlanId ??
             (yield* idAllocator.allocate.plan({
-              threadId: input.context.input.threadId,
-              runId: input.context.input.runId,
+              threadId,
+              ...(runId === null ? {} : { runId }),
               driver: CLAUDE_PROVIDER,
             }));
-          input.context.planIds.set(projectionNativeItemId, planId);
+          planIds.set(projectionNativeItemId, planId);
           const nodeId = idAllocator.derive.nodeFromProviderItem({
             driver: CLAUDE_PROVIDER,
             nativeItemId: projectionNativeItemId,
@@ -8813,7 +8898,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             nativeId: input.nativeItemId,
             strength: "strong" as const,
           };
-          const ordinal = yield* resolveItemOrdinal(input.context, projectionNativeItemId);
+          const ordinal =
+            subagent === undefined
+              ? yield* resolveItemOrdinal(input.context, projectionNativeItemId)
+              : (subagent.stream.planOrdinals.get(projectionNativeItemId) ??
+                (() => {
+                  const next = ++subagent.nextChildItemOrdinal;
+                  subagent.stream.planOrdinals.set(projectionNativeItemId, next);
+                  return next;
+                })());
           const steps = [...(input.steps ?? [])];
           const todoStatus = steps.every((step) => step.status === "completed")
             ? "completed"
@@ -8822,8 +8915,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             input.kind === "todo_list"
               ? {
                   id: planId,
-                  threadId: input.context.input.threadId,
-                  runId: input.context.input.runId,
+                  threadId,
+                  runId,
                   nodeId,
                   kind: "todo_list",
                   status: todoStatus,
@@ -8831,8 +8924,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 }
               : {
                   id: planId,
-                  threadId: input.context.input.threadId,
-                  runId: input.context.input.runId,
+                  threadId,
+                  runId,
                   nodeId,
                   kind: "proposed_plan",
                   status: "active",
@@ -8840,15 +8933,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 };
           const node: OrchestrationV2ExecutionNode = {
             id: nodeId,
-            threadId: input.context.input.threadId,
-            runId: input.context.input.runId,
-            parentNodeId: input.context.input.rootNodeId,
-            rootNodeId: input.context.input.rootNodeId,
+            threadId,
+            runId,
+            parentNodeId: rootNodeId,
+            rootNodeId,
             kind: input.kind === "todo_list" ? "todo_list" : "plan",
             status: "completed",
             countsForRun: false,
-            providerThreadId: input.context.input.providerThread.id,
-            providerTurnId: input.context.providerTurnId,
+            providerThreadId,
+            providerTurnId,
             nativeItemRef,
             runtimeRequestId: null,
             checkpointScopeId: null,
@@ -8860,11 +8953,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               driver: CLAUDE_PROVIDER,
               nativeItemId: projectionNativeItemId,
             }),
-            threadId: input.context.input.threadId,
-            runId: input.context.input.runId,
+            threadId,
+            runId,
             nodeId,
-            providerThreadId: input.context.input.providerThread.id,
-            providerTurnId: input.context.providerTurnId,
+            providerThreadId,
+            providerTurnId,
             nativeItemRef,
             parentItemId: null,
             ordinal,
@@ -8884,7 +8977,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   markdown: input.markdown ?? "",
                   streaming: false,
                 };
-          const latestPlanKey = `${input.context.input.threadId}:${input.kind}`;
+          const latestPlanKey = `${threadId}:${input.kind}`;
           const previousPlan = (yield* Ref.get(latestPlanByKind)).get(latestPlanKey);
           yield* Effect.all(
             [
@@ -9654,6 +9747,104 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ],
             { concurrency: 1 },
           );
+        });
+
+        const findSubagentByChildThreadId = Effect.fnUntraced(function* (childThreadId: string) {
+          for (const subagent of (yield* Ref.get(sessionSubagentsByTaskId)).values()) {
+            if (subagent.childThreadId === childThreadId) return subagent;
+          }
+          return undefined;
+        });
+
+        const ensureSubagentReasoningBlock = Effect.fnUntraced(function* (
+          subagent: ActiveClaudeSubagent,
+          itemId: string,
+        ) {
+          if (!subagent.stream.reasoning.blocks.has(itemId)) {
+            subagent.stream.reasoning.blocks.set(itemId, {
+              startedAt: yield* DateTime.now,
+              ordinal: ++subagent.nextChildItemOrdinal,
+              text: "",
+            });
+          }
+        });
+
+        const subagentReasoningDeltas = yield* makeProviderTextDeltaCoalescer({
+          flushIntervalMs: 50,
+          emit: Effect.fnUntraced(function* (update) {
+            const subagent = yield* findSubagentByChildThreadId(update.turnId);
+            if (subagent === undefined) return;
+            const block = subagent.stream.reasoning.blocks.get(update.itemId);
+            if (block === undefined || update.text.length === 0) return;
+            block.text = update.text;
+            const now = yield* DateTime.now;
+            yield* emitProviderEvent({
+              type: "turn_item.updated",
+              driver: CLAUDE_PROVIDER,
+              turnItem: {
+                id: idAllocator.derive.turnItemFromProviderItem({
+                  driver: CLAUDE_PROVIDER,
+                  nativeItemId: update.itemId,
+                }),
+                threadId: subagent.childThreadId,
+                runId: null,
+                nodeId: subagent.childRootNodeId,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: {
+                  driver: CLAUDE_PROVIDER,
+                  nativeId: update.itemId,
+                  strength: "strong",
+                },
+                parentItemId: null,
+                ordinal: block.ordinal,
+                type: "reasoning",
+                title: "Thinking",
+                text: update.text,
+                streaming: !update.completed,
+                status: update.completed ? "completed" : "running",
+                startedAt: block.startedAt,
+                completedAt: update.completed ? now : null,
+                updatedAt: now,
+              },
+            });
+          }),
+        });
+
+        const subagentAssistantDeltas = yield* makeProviderTextDeltaCoalescer({
+          flushIntervalMs: 50,
+          emit: Effect.fnUntraced(function* (update) {
+            const subagent = yield* findSubagentByChildThreadId(update.turnId);
+            if (subagent === undefined) return;
+            const item = subagent.stream.assistant.streamItems.get(update.itemId);
+            if (item === undefined || update.text.length === 0) return;
+            subagent.stream.assistant.emittedNativeItemIds.add(update.itemId);
+            yield* emitSubagentConversationMessage({
+              nativeItemId: update.itemId,
+              threadId: subagent.childThreadId,
+              rootNodeId: subagent.childRootNodeId,
+              role: "assistant",
+              text: update.text,
+              streaming: !update.completed,
+              status: update.completed ? item.status : "running",
+              ordinal: item.ordinal,
+              startedAt: item.startedAt,
+              now: yield* DateTime.now,
+            });
+          }),
+        });
+
+        const flushSubagentStreams = Effect.fnUntraced(function* (
+          subagent: ActiveClaudeSubagent,
+          status: "completed" | "interrupted",
+        ) {
+          yield* subagentReasoningDeltas.flushTurn(subagent.childThreadId);
+          if (status !== "completed") {
+            for (const item of subagent.stream.assistant.streamItems.values()) {
+              item.status = "interrupted";
+            }
+          }
+          yield* subagentAssistantDeltas.flushTurn(subagent.childThreadId);
         });
 
         const assistantDeltas = yield* makeProviderTextDeltaCoalescer({
@@ -11294,6 +11485,97 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
           yield* trackClaudeGoal({ nativeThreadId: liveQuery.nativeThreadId, context, message });
 
+          if (message.type === "stream_event" && message.parent_tool_use_id) {
+            const subagent = yield* resolveSubagentByToolUseId(context, message.parent_tool_use_id);
+            if (subagent === undefined) return;
+            const event = message.event;
+            const reasoning = subagent.stream.reasoning;
+            const assistant = subagent.stream.assistant;
+            if (event.type === "message_start") {
+              reasoning.messageId = event.message.id;
+              reasoning.streamBlocks.clear();
+              assistant.streamBlocks.clear();
+            } else if (
+              event.type === "content_block_start" &&
+              event.content_block.type === "thinking" &&
+              reasoning.messageId !== null
+            ) {
+              const index = reasoning.nextBlockIndex.get(reasoning.messageId) ?? 0;
+              reasoning.nextBlockIndex.set(reasoning.messageId, index + 1);
+              const itemId = `${reasoning.messageId}:thinking:${index}`;
+              reasoning.streamBlocks.set(event.index, itemId);
+              yield* ensureSubagentReasoningBlock(subagent, itemId);
+              yield* subagentReasoningDeltas.append({
+                turnId: subagent.childThreadId,
+                itemId,
+                delta: event.content_block.thinking,
+              });
+            } else if (
+              event.type === "content_block_delta" &&
+              event.delta.type === "thinking_delta"
+            ) {
+              const itemId = reasoning.streamBlocks.get(event.index);
+              if (itemId !== undefined) {
+                yield* subagentReasoningDeltas.append({
+                  turnId: subagent.childThreadId,
+                  itemId,
+                  delta: event.delta.thinking,
+                });
+              }
+            } else if (
+              event.type === "content_block_start" &&
+              event.content_block.type === "text" &&
+              reasoning.messageId !== null
+            ) {
+              const index = assistant.nextBlockIndex.get(reasoning.messageId) ?? 0;
+              assistant.nextBlockIndex.set(reasoning.messageId, index + 1);
+              const itemId = `${reasoning.messageId}:text:${index}`;
+              assistant.streamBlocks.set(event.index, itemId);
+              assistant.streamItems.set(itemId, {
+                startedAt: yield* DateTime.now,
+                ordinal: ++subagent.nextChildItemOrdinal,
+                status: "completed",
+                text: null,
+              });
+              yield* subagentAssistantDeltas.append({
+                turnId: subagent.childThreadId,
+                itemId,
+                delta: event.content_block.text,
+              });
+            } else if (event.type === "content_block_delta" && event.delta.type === "text_delta") {
+              const itemId = assistant.streamBlocks.get(event.index);
+              if (itemId !== undefined) {
+                yield* subagentAssistantDeltas.append({
+                  turnId: subagent.childThreadId,
+                  itemId,
+                  delta: event.delta.text,
+                });
+              }
+            } else if (event.type === "content_block_stop") {
+              const itemId = reasoning.streamBlocks.get(event.index);
+              if (itemId !== undefined) {
+                yield* subagentReasoningDeltas.complete({
+                  turnId: subagent.childThreadId,
+                  itemId,
+                  emitEmpty: false,
+                });
+                reasoning.streamBlocks.delete(event.index);
+              }
+              const textItemId = assistant.streamBlocks.get(event.index);
+              const textItem =
+                textItemId === undefined ? undefined : assistant.streamItems.get(textItemId);
+              if (textItemId !== undefined && textItem !== undefined) {
+                textItem.text = yield* subagentAssistantDeltas.complete({
+                  turnId: subagent.childThreadId,
+                  itemId: textItemId,
+                  emitEmpty: false,
+                });
+                assistant.streamBlocks.delete(event.index);
+              }
+            }
+            return;
+          }
+
           if (message.type === "stream_event" && !message.parent_tool_use_id) {
             const event = message.event;
             const reasoning = context.reasoning;
@@ -12149,13 +12431,21 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               );
               continue;
             }
-            if (toolUse.name === "TodoWrite" && parentToolUseIdFromSdkMessage(message) === null) {
-              yield* emitClaudePlanProjection({
-                context,
-                nativeItemId: toolUse.id,
-                kind: "todo_list",
-                steps: claudeTodoSteps(nativeToolInput),
-              }).pipe(Effect.orDie);
+            if (toolUse.name === "TodoWrite") {
+              const parentToolUseId = parentToolUseIdFromSdkMessage(message);
+              const subagent =
+                parentToolUseId === null
+                  ? undefined
+                  : yield* resolveSubagentByToolUseId(context, parentToolUseId);
+              if (parentToolUseId === null || subagent !== undefined) {
+                yield* emitClaudePlanProjection({
+                  context,
+                  ...(subagent === undefined ? {} : { subagent }),
+                  nativeItemId: toolUse.id,
+                  kind: "todo_list",
+                  steps: claudeTodoSteps(nativeToolInput),
+                }).pipe(Effect.orDie);
+              }
             }
             yield* ensureToolCallStarted({
               context,
@@ -12291,20 +12581,90 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
 
           const assistantParentToolUseId = parentToolUseIdFromSdkMessage(message);
+          const unstreamedSubagentText: Array<string> = [];
+          let streamedSubagentSnapshotText = "";
           if (message.type === "assistant" && assistantParentToolUseId !== null) {
-            const thinking = message.message.content.flatMap((block) =>
-              block.type === "thinking" && block.thinking.trim().length > 0 ? [block.thinking] : [],
-            );
-            const subagent =
-              thinking.length === 0
-                ? undefined
-                : yield* resolveSubagentByToolUseId(context, assistantParentToolUseId);
-            if (subagent !== undefined) {
-              yield* emitSubagentThinking(
-                subagentProjectionTarget(subagent),
-                message,
-                yield* DateTime.now,
-              );
+            const subagent = yield* resolveSubagentByToolUseId(context, assistantParentToolUseId);
+            if (subagent !== undefined && !subagent.stream.reasoning.snapshots.has(message.uuid)) {
+              subagent.stream.reasoning.snapshots.add(message.uuid);
+              for (const block of message.message.content) {
+                if (block.type === "text") {
+                  const assistant = subagent.stream.assistant;
+                  const index = assistant.snapshotBlockIndex.get(message.message.id) ?? 0;
+                  assistant.snapshotBlockIndex.set(message.message.id, index + 1);
+                  const itemId = `${message.message.id}:text:${index}`;
+                  const streamed = assistant.streamItems.get(itemId);
+                  if (streamed === undefined) {
+                    unstreamedSubagentText.push(block.text);
+                  } else {
+                    const text =
+                      streamed.text !== null && (!block.text || block.text === streamed.text)
+                        ? streamed.text
+                        : yield* subagentAssistantDeltas.complete({
+                            turnId: subagent.childThreadId,
+                            itemId,
+                            ...(block.text ? { finalText: block.text } : {}),
+                            emitEmpty: false,
+                          });
+                    streamed.text = text;
+                    if (text.length > 0) {
+                      streamedSubagentSnapshotText =
+                        streamedSubagentSnapshotText.length > 0
+                          ? `${streamedSubagentSnapshotText}\n${text}`
+                          : text;
+                    }
+                  }
+                }
+                if (block.type !== "thinking") {
+                  const update = subagent.stream.reasoning.lastThinking;
+                  subagent.stream.reasoning.lastThinking = null;
+                  if (
+                    block.type === "tool_use" &&
+                    update !== null &&
+                    update.text.trim() !== "" &&
+                    update.messageId === message.message.id &&
+                    update.followsThinking &&
+                    claudeWritesUpdatesAsThinking(message.message.model)
+                  ) {
+                    yield* emitSubagentConversationMessage({
+                      nativeItemId: update.itemId,
+                      threadId: subagent.childThreadId,
+                      rootNodeId: subagent.childRootNodeId,
+                      role: "assistant",
+                      text: update.text,
+                      ordinal: ++subagent.nextChildItemOrdinal,
+                      now: yield* DateTime.now,
+                    });
+                  }
+                  continue;
+                }
+                const index =
+                  subagent.stream.reasoning.snapshotBlockIndex.get(message.message.id) ?? 0;
+                subagent.stream.reasoning.snapshotBlockIndex.set(message.message.id, index + 1);
+                const itemId = `${message.message.id}:thinking:${index}`;
+                yield* ensureSubagentReasoningBlock(subagent, itemId);
+                const finalText =
+                  block.thinking || subagent.stream.reasoning.blocks.get(itemId)?.text;
+                const completedText = yield* subagentReasoningDeltas.complete({
+                  turnId: subagent.childThreadId,
+                  itemId,
+                  ...(finalText ? { finalText } : {}),
+                  emitEmpty: false,
+                });
+                const previous = subagent.stream.reasoning.lastThinking;
+                subagent.stream.reasoning.lastThinking = {
+                  messageId: message.message.id,
+                  itemId,
+                  text: completedText,
+                  followsThinking: previous !== null && previous.messageId === message.message.id,
+                };
+              }
+              if (
+                streamedSubagentSnapshotText.length > 0 &&
+                unstreamedSubagentText.join("").length === 0
+              ) {
+                subagent.stream.assistant.emittedNativeItemIds.add(message.uuid);
+              }
             }
           }
           const assistantText = assistantTextFromSdkMessage(message);
@@ -12330,15 +12690,25 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 ? `${subagent.lastAssistantText ?? ""}\n${assistantText.text}`
                 : assistantText.text;
             subagent.lastAssistantMessageId = nativeMessageId;
-            yield* emitSubagentConversationMessage({
-              nativeItemId: assistantText.nativeItemId,
-              threadId: subagent.childThreadId,
-              rootNodeId: subagent.childRootNodeId,
-              role: "assistant",
-              text: assistantText.text,
-              ordinal: ++subagent.nextChildItemOrdinal,
-              now,
-            });
+            if (subagent.stream.assistant.emittedNativeItemIds.has(assistantText.nativeItemId)) {
+              return;
+            }
+            const unstreamed =
+              streamedSubagentSnapshotText.length === 0
+                ? assistantText.text
+                : unstreamedSubagentText.join("");
+            if (unstreamed.length > 0) {
+              subagent.stream.assistant.emittedNativeItemIds.add(assistantText.nativeItemId);
+              yield* emitSubagentConversationMessage({
+                nativeItemId: assistantText.nativeItemId,
+                threadId: subagent.childThreadId,
+                rootNodeId: subagent.childRootNodeId,
+                role: "assistant",
+                text: unstreamed,
+                ordinal: ++subagent.nextChildItemOrdinal,
+                now,
+              });
+            }
             return;
           }
           if (isClaudeGoalAcknowledgement(message)) {

@@ -1965,6 +1965,20 @@ interface ActiveAcpSubagent {
   readonly assistantMessages: Map<string, string>;
   // Messages whose latest text waits for a delayed flush.
   readonly pendingAssistantMessages: Set<string>;
+  readonly reasoningMessages: Map<string, string>;
+  readonly pendingReasoningMessages: Set<string>;
+  readonly reasoningStartedAt: Map<string, DateTime.Utc>;
+  readonly openReasoningIds: Set<string>;
+  readonly plans: Map<
+    string,
+    {
+      readonly id: OrchestrationV2PlanArtifact["id"];
+      readonly startedAt: DateTime.Utc;
+      readonly nativeItemId: string;
+      readonly ordinal: number;
+      latest: OrchestrationV2PlanArtifact | null;
+    }
+  >;
   readonly childItemOrdinals: Map<string, number>;
   nextChildOrdinal: number;
   terminalStatusProjected: boolean;
@@ -3535,8 +3549,250 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             ),
           );
 
+        const emitSubagentReasoning = Effect.fnUntraced(function* (
+          subagent: ActiveAcpSubagent,
+          text: string,
+          mode: "append" | "replace" = "append",
+          messageId?: string | null,
+        ) {
+          if (text.length === 0 && mode === "append") return;
+          const nativeItemId = `${subagent.task.nativeTaskRef?.nativeId ?? subagent.task.id}:reasoning:${messageId ?? "thought"}`;
+          const previous = subagent.reasoningMessages.get(nativeItemId);
+          const nextText = mode === "replace" ? text : `${previous ?? ""}${text}`;
+          subagent.reasoningMessages.set(nativeItemId, nextText);
+          if (mode === "append") {
+            subagent.openReasoningIds.add(nativeItemId);
+            if (previous !== undefined) {
+              if (subagent.pendingReasoningMessages.has(nativeItemId)) return;
+              subagent.pendingReasoningMessages.add(nativeItemId);
+              yield* writeSubagentReasoning(subagent, nativeItemId, true, true).pipe(
+                Effect.delay(ACP_SUBAGENT_TEXT_FLUSH_INTERVAL),
+                Effect.forkIn(sessionScope),
+              );
+              return;
+            }
+          } else {
+            subagent.openReasoningIds.delete(nativeItemId);
+          }
+          subagent.pendingReasoningMessages.delete(nativeItemId);
+          yield* writeSubagentReasoning(subagent, nativeItemId, false, mode === "append");
+        });
+
+        const writeSubagentReasoning = (
+          subagent: ActiveAcpSubagent,
+          nativeItemId: string,
+          onlyIfPending: boolean,
+          streaming: boolean,
+        ) =>
+          textEmissionPermit.withPermit(
+            writeSubagentReasoningUnlocked(subagent, nativeItemId, onlyIfPending, streaming),
+          );
+
+        const writeSubagentReasoningUnlocked = Effect.fnUntraced(function* (
+          subagent: ActiveAcpSubagent,
+          nativeItemId: string,
+          onlyIfPending: boolean,
+          streaming: boolean,
+        ) {
+          if (onlyIfPending && !subagent.pendingReasoningMessages.delete(nativeItemId)) return;
+          const text = subagent.reasoningMessages.get(nativeItemId);
+          if (text === undefined || text.length === 0) return;
+          const now = yield* DateTime.now;
+          const startedAt = subagent.reasoningStartedAt.get(nativeItemId) ?? now;
+          subagent.reasoningStartedAt.set(nativeItemId, startedAt);
+          const ordinal = resolveSubagentChildOrdinal(subagent, nativeItemId);
+          const stillStreaming = streaming && subagent.openReasoningIds.has(nativeItemId);
+          yield* emitProviderEvent({
+            type: "turn_item.updated",
+            driver,
+            turnItem: {
+              id: providerTurnItemId(nativeItemId),
+              threadId: subagent.childThreadId,
+              runId: null,
+              nodeId: subagent.childRootNodeId,
+              providerThreadId: subagent.task.providerThreadId,
+              providerTurnId: null,
+              nativeItemRef: { driver, nativeId: nativeItemId, strength: "weak" },
+              parentItemId: null,
+              ordinal,
+              type: "reasoning",
+              title: "Thinking",
+              text,
+              streaming: stillStreaming,
+              status: stillStreaming ? "running" : "completed",
+              startedAt,
+              completedAt: stillStreaming ? null : now,
+              updatedAt: now,
+            },
+          });
+        });
+
+        const closeSubagentReasoning = (subagent: ActiveAcpSubagent) =>
+          textEmissionPermit.withPermit(
+            Effect.suspend(() => {
+              const ids = new Set([
+                ...subagent.openReasoningIds,
+                ...subagent.pendingReasoningMessages,
+              ]);
+              subagent.openReasoningIds.clear();
+              subagent.pendingReasoningMessages.clear();
+              return Effect.forEach(
+                [...ids],
+                (nativeItemId) =>
+                  writeSubagentReasoningUnlocked(subagent, nativeItemId, false, false),
+                { discard: true },
+              );
+            }),
+          );
+
+        const emitSubagentPlan = Effect.fnUntraced(function* (
+          subagent: ActiveAcpSubagent,
+          update: AcpPlanUpdate,
+        ) {
+          yield* closeSubagentReasoning(subagent);
+          const existing = subagent.plans.get(update.nativePlanId);
+          if (update.kind === "removed" && existing === undefined) return;
+          const now = yield* DateTime.now;
+          let planState = existing;
+          if (planState === undefined) {
+            const nativeItemId = `${subagent.task.nativeTaskRef?.nativeId ?? subagent.task.id}:plan:${encodeURIComponent(update.nativePlanId)}`;
+            planState = {
+              id: yield* idAllocator.allocate
+                .plan({
+                  threadId: subagent.childThreadId,
+                  driver,
+                })
+                .pipe(Effect.orDie),
+              startedAt: now,
+              nativeItemId,
+              ordinal: resolveSubagentChildOrdinal(subagent, nativeItemId),
+              latest: null,
+            };
+          }
+          const nodeId = providerNodeId(planState.nativeItemId);
+          const turnItemId = providerTurnItemId(planState.nativeItemId);
+          const planId = planState.id;
+          const nativeItemRef = {
+            driver,
+            nativeId: planState.nativeItemId,
+            strength: "weak" as const,
+          };
+          const base = {
+            id: planId,
+            threadId: subagent.childThreadId,
+            runId: null,
+            nodeId,
+          } as const;
+          let plan: OrchestrationV2PlanArtifact;
+          if (update.kind === "removed") {
+            if (planState.latest === null) return;
+            plan = { ...planState.latest, status: "superseded" };
+          } else if (update.kind === "items") {
+            const steps: ReadonlyArray<OrchestrationV2PlanStep> = update.plan.flatMap(
+              (step, index) =>
+                step.status === "cancelled"
+                  ? []
+                  : [
+                      {
+                        id: `acp-step-${index + 1}`,
+                        text: nonEmptyText(step.step, `Step ${index + 1}`),
+                        status:
+                          step.status === "inProgress"
+                            ? "running"
+                            : step.status === "completed"
+                              ? "completed"
+                              : "pending",
+                      },
+                    ],
+            );
+            const completed =
+              update.plan.length > 0 && steps.every((step) => step.status === "completed");
+            plan = {
+              ...base,
+              status: completed ? "completed" : "active",
+              kind: "todo_list",
+              steps,
+              ...(update.explanation == null ? {} : { explanation: update.explanation }),
+            };
+          } else {
+            const markdown =
+              update.kind === "markdown"
+                ? update.markdown
+                : update.kind === "file"
+                  ? `Plan file: ${update.uri}`
+                  : `[Unsupported ACP plan content: ${update.contentType}]`;
+            plan = {
+              ...base,
+              status: "active",
+              kind: "proposed_plan",
+              markdown,
+            };
+          }
+          planState.latest = plan;
+          subagent.plans.set(update.nativePlanId, planState);
+          const completed = plan.status === "completed" || plan.status === "superseded";
+          const nodeKind = plan.kind === "todo_list" ? "todo_list" : "plan";
+          yield* emitProviderEvent({
+            type: "node.updated",
+            driver,
+            node: {
+              id: nodeId,
+              threadId: subagent.childThreadId,
+              runId: null,
+              parentNodeId: subagent.childRootNodeId,
+              rootNodeId: subagent.childRootNodeId,
+              kind: nodeKind,
+              status: completed ? "completed" : "running",
+              countsForRun: false,
+              providerThreadId: subagent.task.providerThreadId,
+              providerTurnId: null,
+              nativeItemRef,
+              runtimeRequestId: null,
+              checkpointScopeId: null,
+              startedAt: planState.startedAt,
+              completedAt: completed ? now : null,
+            },
+          });
+          yield* emitProviderEvent({ type: "plan.updated", driver, plan });
+          yield* emitProviderEvent({
+            type: "turn_item.updated",
+            driver,
+            turnItem: {
+              id: turnItemId,
+              threadId: subagent.childThreadId,
+              runId: null,
+              nodeId,
+              providerThreadId: subagent.task.providerThreadId,
+              providerTurnId: null,
+              nativeItemRef,
+              parentItemId: null,
+              ordinal: planState.ordinal,
+              status: completed ? "completed" : "running",
+              title: null,
+              startedAt: planState.startedAt,
+              completedAt: completed ? now : null,
+              updatedAt: now,
+              ...(plan.kind === "todo_list"
+                ? {
+                    type: "todo_list" as const,
+                    planId,
+                    steps: plan.steps,
+                    ...(plan.explanation === undefined ? {} : { explanation: plan.explanation }),
+                  }
+                : {
+                    type: "proposed_plan" as const,
+                    planId,
+                    markdown: plan.markdown,
+                    streaming: !completed,
+                  }),
+            },
+          });
+        });
+
         const flushSubagentAssistant = (subagent: ActiveAcpSubagent) =>
-          textEmissionPermit.withPermit(flushPendingSubagentAssistant(subagent));
+          closeSubagentReasoning(subagent).pipe(
+            Effect.andThen(textEmissionPermit.withPermit(flushPendingSubagentAssistant(subagent))),
+          );
 
         const writeSubagentAssistant = (
           subagent: ActiveAcpSubagent,
@@ -3587,7 +3843,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (update.sessionUpdate === "agent_message_chunk") {
             const text = acpContentBlockDisplayText(update.content);
             if (text !== undefined) {
+              yield* closeSubagentReasoning(subagent);
               yield* emitSubagentAssistant(subagent, text, "append", update.messageId);
+            }
+          } else if (update.sessionUpdate === "agent_thought_chunk") {
+            const text = acpContentBlockDisplayText(update.content);
+            if (text !== undefined) {
+              yield* emitSubagentReasoning(subagent, text, "append", update.messageId);
             }
           } else if (update.sessionUpdate === "tool_call_content_chunk") {
             yield* projectSubagentTool(subagent, notification.sessionId, update, undefined, owner);
@@ -3599,9 +3861,219 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 return display === undefined ? [] : [display];
               })
               .join("\n");
+            yield* closeSubagentReasoning(subagent);
             yield* emitSubagentAssistant(subagent, text, "replace", update.messageId);
+          } else if (update.sessionUpdate === "agent_thought") {
+            if (update.content === undefined) return;
+            const text = (update.content ?? [])
+              .flatMap((content) => {
+                const display = acpContentBlockDisplayText(content);
+                return display === undefined ? [] : [display];
+              })
+              .join("\n");
+            yield* emitSubagentReasoning(subagent, text, "replace", update.messageId);
+          } else if (update.sessionUpdate === "plan") {
+            for (const event of parseSessionUpdateEvent(notification).events) {
+              if (event._tag === "PlanUpdated") {
+                yield* emitSubagentPlan(subagent, event.payload);
+              }
+            }
           }
         });
+
+        const buildStandardAcpToolTurnItem = (input: {
+          readonly base: {
+            readonly id: OrchestrationV2TurnItem["id"];
+            readonly threadId: ThreadId;
+            readonly runId: ActiveAcpTurn["input"]["runId"] | null;
+            readonly nodeId: OrchestrationV2ExecutionNode["id"];
+            readonly providerThreadId: ProviderThreadId | null;
+            readonly providerTurnId: OrchestrationV2ProviderTurn["id"] | null;
+            readonly nativeItemRef: {
+              readonly driver: typeof driver;
+              readonly nativeId: string;
+              readonly strength: "strong";
+            };
+            readonly parentItemId: null;
+            readonly ordinal: number;
+            readonly status: ProjectedToolStatus;
+            readonly title: string | null;
+            readonly startedAt: DateTime.Utc;
+            readonly completedAt: DateTime.Utc | null;
+            readonly updatedAt: DateTime.Utc;
+          };
+          readonly toolCall: AcpToolCallState;
+          readonly status: ProjectedToolStatus;
+        }): OrchestrationV2TurnItem => {
+          const { base, toolCall, status } = input;
+          const title = base.title;
+          const rawInput = toolCall.data.rawInput;
+          const rawOutput = toolCall.data.rawOutput ?? toolCall.data.content;
+          const changes = structuredFileChanges(toolCall);
+          const path = changes[0]?.path ?? pathFromToolCall(toolCall);
+          const diffText =
+            acpToolCallDiffPatch(toolCall.data.content) ?? textFromUnknown(rawOutput);
+          const rawInputRecord = unknownRecord(rawInput);
+          const inputVariant =
+            typeof rawInputRecord?.variant === "string"
+              ? rawInputRecord.variant.trim().toLowerCase()
+              : "";
+          const rawOutputRecord = unknownRecord(rawOutput);
+          const outputCommand =
+            typeof rawOutputRecord?.command === "string" &&
+            rawOutputRecord.command.trim().length > 0
+              ? rawOutputRecord.command.trim()
+              : undefined;
+          const monitorCommand =
+            (typeof rawInputRecord?.command === "string" && rawInputRecord.command.trim().length > 0
+              ? rawInputRecord.command.trim()
+              : undefined) ?? outputCommand;
+          const outputIsBashResult =
+            typeof rawOutputRecord?.type === "string" &&
+            rawOutputRecord.type.trim().toLowerCase() === "bash" &&
+            commandExitCode(rawOutput) !== undefined;
+          const projectAsCommandExecution = inputVariant === "monitor" || outputIsBashResult;
+          if (changes.length > 0) {
+            return {
+              ...base,
+              type: "file_change",
+              fileName: changes[0]!.path,
+              changes,
+              ...(diffText === undefined ? {} : { diffStr: diffText }),
+            };
+          }
+          switch (toolCall.kind) {
+            case "read":
+              return {
+                ...base,
+                title: path ? formatReadToolLabel(path) : (title ?? "Read file"),
+                type: "dynamic_tool",
+                toolName: "Read",
+                ...(path !== undefined &&
+                path.length <= 4096 &&
+                !/[\r\n]/.test(path) &&
+                isWorkspaceImagePreviewPath(path)
+                  ? { viewedImagePath: path }
+                  : {}),
+                input:
+                  path === undefined ||
+                  ["path", "filePath", "file_path"].some((key) => rawInputRecord?.[key] === path)
+                    ? (rawInputRecord ?? {})
+                    : { ...rawInputRecord, path },
+                ...(rawOutput === undefined ? {} : { output: rawOutput }),
+              };
+            case "search": {
+              const backendSearch = acpBackendWebSearch(
+                rawInputRecord,
+                rawOutput,
+                typeof toolCall.data.title === "string" ? toolCall.data.title : title,
+              );
+              if (backendSearch !== undefined) {
+                const label = nonEmptyText(toolCall.data.title, title ?? "Web search")
+                  .replace(/:\s*$/u, "")
+                  // Antigravity titles the call "Running search_web".
+                  .replace(/^\s*(?:run(?:ning)?\s+)?(?:web_search|search_web)\s*$/iu, "Web search");
+                return {
+                  ...base,
+                  title:
+                    backendSearch.query === undefined ? label : `${label}: ${backendSearch.query}`,
+                  type: "web_search",
+                  ...(backendSearch.query === undefined ? {} : { patterns: [backendSearch.query] }),
+                  ...(backendSearch.results.length === 0 ? {} : { results: backendSearch.results }),
+                };
+              }
+              const pathIsQuery = resolvedPathInfo(toolCall)?.fromQuery === true;
+              return {
+                ...base,
+                title:
+                  formatSearchToolLabel({
+                    rawInput: rawInputRecord,
+                    input: rawInputRecord,
+                    ...(path === undefined ? {} : { pattern: path }),
+                  }) ?? title,
+                type: "file_search",
+                ...(path === undefined ? {} : { pattern: path }),
+                ...(path === undefined || (pathIsQuery && textFromUnknown(rawOutput) === undefined)
+                  ? {}
+                  : {
+                      results: [
+                        {
+                          fileName: path,
+                          ...(textFromUnknown(rawOutput) === undefined
+                            ? {}
+                            : { preview: textFromUnknown(rawOutput) }),
+                        },
+                      ],
+                    }),
+              };
+            }
+            case "execute": {
+              const exitCode = acpProjectedCommandExitCode(status, rawOutput);
+              return {
+                ...base,
+                type: "command_execution",
+                input: toolCall.command ?? monitorCommand ?? "",
+                ...(textFromUnknown(rawOutput) === undefined
+                  ? {}
+                  : { output: textFromUnknown(rawOutput) }),
+                ...(exitCode === undefined ? {} : { exitCode }),
+              };
+            }
+            case "edit":
+            case "delete":
+            case "move": {
+              const snippet = acpToolCallSnippetEdit(toolCall.data.content);
+              const unpreviewable = acpToolCallDiffUnpreviewable(toolCall.data.content);
+              return {
+                ...base,
+                type: "file_change",
+                fileName: path ?? toolCall.title ?? "File change",
+                ...(snippet ??
+                  (unpreviewable || diffText === undefined ? {} : { diffStr: diffText })),
+              };
+            }
+            case "fetch": {
+              // Grok rawOutput.Content is unreadable by textFromUnknown; bounded content blocks duplicate it.
+              const snippet = textFromUnknown(toolCall.data.content) ?? textFromUnknown(rawOutput);
+              return {
+                ...base,
+                type: "web_search",
+                ...(path === undefined ? {} : { patterns: [path] }),
+                ...(path === undefined
+                  ? {}
+                  : {
+                      results: [
+                        {
+                          url: path,
+                          ...(snippet === undefined ? {} : { snippet }),
+                        },
+                      ],
+                    }),
+              };
+            }
+            default:
+              if (projectAsCommandExecution) {
+                const exitCode = acpProjectedCommandExitCode(status, rawOutput);
+                return {
+                  ...base,
+                  type: "command_execution",
+                  input: toolCall.command ?? monitorCommand ?? "",
+                  ...(textFromUnknown(rawOutput) === undefined
+                    ? {}
+                    : { output: textFromUnknown(rawOutput) }),
+                  ...(exitCode === undefined ? {} : { exitCode }),
+                  ...(inputVariant === "monitor" ? { monitor: true } : {}),
+                };
+              }
+              return {
+                ...base,
+                type: "dynamic_tool",
+                toolName: toolCall.title ?? toolCall.kind ?? null,
+                input: rawInput ?? {},
+                ...(rawOutput === undefined ? {} : { output: rawOutput }),
+              };
+          }
+        };
 
         const projectSubagentTool = Effect.fnUntraced(function* (
           subagent: ActiveAcpSubagent,
@@ -3630,7 +4102,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               data: { content: appendToolContentText(previous?.data.content, text) },
             };
           }
-          const merged = mergeToolCallState(previous, toolCall);
+          const mergedRaw = mergeToolCallState(previous, toolCall);
+          const merged = flavor.normalizeToolCall?.(mergedRaw) ?? mergedRaw;
           projectedStatus ??= owner === undefined ? undefined : stoppedToolStatus(owner, merged);
           if (merged.status !== "failed") subagent.interruptedToolIds.delete(key);
           if (projectedStatus === "interrupted") subagent.interruptedToolIds.add(key);
@@ -3642,6 +4115,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             !shouldPersistToolUpdate(context, key, previous, merged, merged.status)
           )
             return;
+          yield* closeSubagentReasoning(subagent);
           const mcpIdentity = extractMcpToolCallIdentity(merged, {
             embeddedTerminalCommands: [
               ...embeddedTerminalCommands(sessionId, toolCall.toolCallId),
@@ -3655,45 +4129,48 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const startedAt = context.toolStartedAt.get(key) ?? now;
           context.toolStartedAt.set(key, startedAt);
           const ordinal = resolveSubagentChildOrdinal(subagent, key);
-          yield* emitProviderEvent({
-            type: "turn_item.updated",
-            driver,
-            turnItem: {
-              id: providerTurnItemId(key),
-              threadId: subagent.childThreadId,
-              runId: null,
-              nodeId: subagent.childRootNodeId,
-              providerThreadId: subagent.task.providerThreadId,
-              providerTurnId: null,
-              nativeItemRef: { driver, nativeId: key, strength: "strong" },
-              parentItemId: null,
-              ordinal,
-              status,
-              title: merged.title ?? merged.kind ?? "Tool",
-              startedAt,
-              completedAt: completedAtForStatus(status, now),
-              updatedAt: now,
-              type: "dynamic_tool",
-              ...(mcpIdentity === undefined
-                ? {}
-                : mcpToolPresentation({
+          const base = {
+            id: providerTurnItemId(key),
+            threadId: subagent.childThreadId,
+            runId: null,
+            nodeId: subagent.childRootNodeId,
+            providerThreadId: subagent.task.providerThreadId,
+            providerTurnId: null,
+            nativeItemRef: { driver, nativeId: key, strength: "strong" as const },
+            parentItemId: null,
+            ordinal,
+            status,
+            title: merged.title ?? merged.kind ?? null,
+            startedAt,
+            completedAt: completedAtForStatus(status, now),
+            updatedAt: now,
+          } as const;
+          const rawInputRecord = unknownRecord(merged.data.rawInput);
+          const rawOutput = merged.data.rawOutput ?? merged.data.content;
+          const rawOutputRecord = unknownRecord(rawOutput);
+          const turnItem: OrchestrationV2TurnItem =
+            mcpIdentity !== undefined
+              ? {
+                  ...base,
+                  title: null,
+                  ...mcpToolPresentation({
                     serverName: mcpIdentity.server,
                     toolName: mcpIdentity.tool,
                     source: unknownRecord(
-                      (
-                        unknownRecord(unknownRecord(merged.data.rawOutput)?.result) ??
-                        unknownRecord(merged.data.rawOutput)
-                      )?._meta,
+                      (unknownRecord(rawOutputRecord?.result) ?? rawOutputRecord)?._meta,
                     )?.source,
-                  })),
-              toolName:
-                mcpIdentity === undefined
-                  ? (merged.title ?? merged.kind ?? "Tool")
-                  : `${mcpIdentity.server}.${mcpIdentity.tool}`,
-              input: merged.data.rawInput ?? null,
-              output: merged.data.rawOutput ?? merged.data.content ?? null,
-            },
-          });
+                  }),
+                  type: "dynamic_tool",
+                  toolName: `${mcpIdentity.server}.${mcpIdentity.tool}`,
+                  input:
+                    mcpIdentity.input ??
+                    unknownRecord(rawInputRecord?.arguments) ??
+                    rawInputRecord ??
+                    {},
+                  ...(rawOutput === undefined ? {} : { output: acpMcpToolCallOutput(rawOutput) }),
+                }
+              : buildStandardAcpToolTurnItem({ base, toolCall: merged, status });
+          yield* emitProviderEvent({ type: "turn_item.updated", driver, turnItem });
         });
 
         const terminalizeSubagentTools = Effect.fnUntraced(function* (subagent: ActiveAcpSubagent) {
@@ -3812,6 +4289,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             assistantText: "",
             assistantMessages: new Map(),
             pendingAssistantMessages: new Set(),
+            reasoningMessages: new Map(),
+            pendingReasoningMessages: new Set(),
+            reasoningStartedAt: new Map(),
+            openReasoningIds: new Set(),
+            plans: new Map(),
             childItemOrdinals: new Map(),
             nextChildOrdinal: 101,
             terminalStatusProjected: false,
@@ -4039,6 +4521,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             child.subagent.assistantText = "";
             child.subagent.assistantMessages.clear();
             child.subagent.pendingAssistantMessages.clear();
+            child.subagent.reasoningMessages.clear();
+            child.subagent.pendingReasoningMessages.clear();
+            child.subagent.reasoningStartedAt.clear();
+            child.subagent.openReasoningIds.clear();
+            child.subagent.plans.clear();
           }
           child.status = status;
           child.result = result;
@@ -4754,30 +5241,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           } as const;
           const rawInput = toolCall.data.rawInput;
           const rawOutput = toolCall.data.rawOutput ?? toolCall.data.content;
-          const changes = structuredFileChanges(toolCall);
-          const path = changes[0]?.path ?? pathFromToolCall(toolCall);
-          const diffText =
-            acpToolCallDiffPatch(toolCall.data.content) ?? textFromUnknown(rawOutput);
           const rawInputRecord = unknownRecord(rawInput);
-          const inputVariant =
-            typeof rawInputRecord?.variant === "string"
-              ? rawInputRecord.variant.trim().toLowerCase()
-              : "";
           const rawOutputRecord = unknownRecord(rawOutput);
-          const outputCommand =
-            typeof rawOutputRecord?.command === "string" &&
-            rawOutputRecord.command.trim().length > 0
-              ? rawOutputRecord.command.trim()
-              : undefined;
-          const monitorCommand =
-            (typeof rawInputRecord?.command === "string" && rawInputRecord.command.trim().length > 0
-              ? rawInputRecord.command.trim()
-              : undefined) ?? outputCommand;
-          const outputIsBashResult =
-            typeof rawOutputRecord?.type === "string" &&
-            rawOutputRecord.type.trim().toLowerCase() === "bash" &&
-            commandExitCode(rawOutput) !== undefined;
-          const projectAsCommandExecution = inputVariant === "monitor" || outputIsBashResult;
           const mcpIdentity = extractMcpToolCallIdentity(toolCall, {
             embeddedTerminalCommands: embeddedTerminalCommands(
               context.nativeThreadId,
@@ -4971,164 +5436,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             yield* emitProviderEvent({ type: "turn_item.updated", driver, turnItem });
             yield* rearmDeferredFinalize(context);
             return;
-          } else if (changes.length > 0) {
-            turnItem = {
-              ...base,
-              type: "file_change",
-              fileName: changes[0]!.path,
-              changes,
-              ...(diffText === undefined ? {} : { diffStr: diffText }),
-            };
           } else {
-            switch (toolCall.kind) {
-              case "read":
-                turnItem = {
-                  ...base,
-                  title: path ? formatReadToolLabel(path) : (title ?? "Read file"),
-                  type: "dynamic_tool",
-                  toolName: "Read",
-                  ...(path !== undefined &&
-                  path.length <= 4096 &&
-                  !/[\r\n]/.test(path) &&
-                  isWorkspaceImagePreviewPath(path)
-                    ? { viewedImagePath: path }
-                    : {}),
-                  input:
-                    path === undefined ||
-                    ["path", "filePath", "file_path"].some((key) => rawInputRecord?.[key] === path)
-                      ? (rawInputRecord ?? {})
-                      : { ...rawInputRecord, path },
-                  ...(rawOutput === undefined ? {} : { output: rawOutput }),
-                };
-                break;
-              case "search": {
-                const backendSearch = acpBackendWebSearch(
-                  rawInputRecord,
-                  rawOutput,
-                  typeof toolCall.data.title === "string" ? toolCall.data.title : title,
-                );
-                if (backendSearch !== undefined) {
-                  const label = nonEmptyText(toolCall.data.title, title ?? "Web search")
-                    .replace(/:\s*$/u, "")
-                    // Antigravity titles the call "Running search_web".
-                    .replace(
-                      /^\s*(?:run(?:ning)?\s+)?(?:web_search|search_web)\s*$/iu,
-                      "Web search",
-                    );
-                  turnItem = {
-                    ...base,
-                    title:
-                      backendSearch.query === undefined
-                        ? label
-                        : `${label}: ${backendSearch.query}`,
-                    type: "web_search",
-                    ...(backendSearch.query === undefined
-                      ? {}
-                      : { patterns: [backendSearch.query] }),
-                    ...(backendSearch.results.length === 0
-                      ? {}
-                      : { results: backendSearch.results }),
-                  };
-                  break;
-                }
-                const pathIsQuery = resolvedPathInfo(toolCall)?.fromQuery === true;
-                turnItem = {
-                  ...base,
-                  title:
-                    formatSearchToolLabel({
-                      rawInput: rawInputRecord,
-                      input: rawInputRecord,
-                      ...(path === undefined ? {} : { pattern: path }),
-                    }) ?? title,
-                  type: "file_search",
-                  ...(path === undefined ? {} : { pattern: path }),
-                  ...(path === undefined ||
-                  (pathIsQuery && textFromUnknown(rawOutput) === undefined)
-                    ? {}
-                    : {
-                        results: [
-                          {
-                            fileName: path,
-                            ...(textFromUnknown(rawOutput) === undefined
-                              ? {}
-                              : { preview: textFromUnknown(rawOutput) }),
-                          },
-                        ],
-                      }),
-                };
-                break;
-              }
-              case "execute": {
-                const exitCode = acpProjectedCommandExitCode(status, rawOutput);
-                turnItem = {
-                  ...base,
-                  type: "command_execution",
-                  input: toolCall.command ?? monitorCommand ?? "",
-                  ...(textFromUnknown(rawOutput) === undefined
-                    ? {}
-                    : { output: textFromUnknown(rawOutput) }),
-                  ...(exitCode === undefined ? {} : { exitCode }),
-                };
-                break;
-              }
-              case "edit":
-              case "delete":
-              case "move": {
-                const snippet = acpToolCallSnippetEdit(toolCall.data.content);
-                const unpreviewable = acpToolCallDiffUnpreviewable(toolCall.data.content);
-                turnItem = {
-                  ...base,
-                  type: "file_change",
-                  fileName: path ?? toolCall.title ?? "File change",
-                  ...(snippet ??
-                    (unpreviewable || diffText === undefined ? {} : { diffStr: diffText })),
-                };
-                break;
-              }
-              case "fetch": {
-                // Grok rawOutput.Content is unreadable by textFromUnknown; bounded content blocks duplicate it.
-                const snippet =
-                  textFromUnknown(toolCall.data.content) ?? textFromUnknown(rawOutput);
-                turnItem = {
-                  ...base,
-                  type: "web_search",
-                  ...(path === undefined ? {} : { patterns: [path] }),
-                  ...(path === undefined
-                    ? {}
-                    : {
-                        results: [
-                          {
-                            url: path,
-                            ...(snippet === undefined ? {} : { snippet }),
-                          },
-                        ],
-                      }),
-                };
-                break;
-              }
-              default:
-                if (projectAsCommandExecution) {
-                  const exitCode = acpProjectedCommandExitCode(status, rawOutput);
-                  turnItem = {
-                    ...base,
-                    type: "command_execution",
-                    input: toolCall.command ?? monitorCommand ?? "",
-                    ...(textFromUnknown(rawOutput) === undefined
-                      ? {}
-                      : { output: textFromUnknown(rawOutput) }),
-                    ...(exitCode === undefined ? {} : { exitCode }),
-                    ...(inputVariant === "monitor" ? { monitor: true } : {}),
-                  };
-                } else {
-                  turnItem = {
-                    ...base,
-                    type: "dynamic_tool",
-                    toolName: toolCall.title ?? toolCall.kind ?? null,
-                    input: rawInput ?? {},
-                    ...(rawOutput === undefined ? {} : { output: rawOutput }),
-                  };
-                }
-            }
+            turnItem = buildStandardAcpToolTurnItem({ base, toolCall, status });
           }
           yield* emitProviderEvent({ type: "turn_item.updated", driver, turnItem });
           yield* rearmDeferredFinalize(context);
@@ -6229,11 +6538,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 );
               return;
             }
-            const isDisplayableAssistantUpdate =
+            const isDisplayableSubagentUpdate =
               (update.sessionUpdate === "agent_message_chunk" &&
                 acpContentBlockDisplayText(update.content) !== undefined) ||
-              (update.sessionUpdate === "agent_message" && update.content !== undefined);
-            if (!isDisplayableAssistantUpdate) {
+              (update.sessionUpdate === "agent_message" && update.content !== undefined) ||
+              (update.sessionUpdate === "agent_thought_chunk" &&
+                acpContentBlockDisplayText(update.content) !== undefined) ||
+              (update.sessionUpdate === "agent_thought" && update.content !== undefined) ||
+              update.sessionUpdate === "plan";
+            if (!isDisplayableSubagentUpdate) {
               return;
             }
             if (subagent !== undefined) {
