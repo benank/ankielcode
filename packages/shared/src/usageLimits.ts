@@ -24,10 +24,21 @@ export function exhaustedUsageWindow(
   now: number,
   model?: string,
 ) {
-  const windows = provider?.usageLimits?.windows ?? [];
-  const exhausted = windows.filter(
+  if (model !== undefined && provider?.driver !== "cursor") {
+    return usageWindowsForModel(provider, now, model).find(isFullUsageWindow);
+  }
+  const exhausted = liveUsageWindows(provider, now, model).filter(isFullUsageWindow);
+  if (model === undefined) return exhausted[0];
+  const api = exhausted.find((window) => window.id === "apiPercentUsed");
+  const auto = exhausted.find((window) => window.id === "autoPercentUsed");
+  return /^(auto|default|grok|composer)/.test(model) ? auto && api : api;
+}
+
+const isFullUsageWindow = (window: ServerProviderUsageWindow) => (window.usedPercent ?? 0) >= 100;
+
+function liveUsageWindows(provider: ServerProvider | undefined, now: number, model?: string) {
+  return (provider?.usageLimits?.windows ?? []).filter(
     (window) =>
-      (window.usedPercent ?? 0) >= 100 &&
       (model === undefined || window.modelIds === undefined || window.modelIds.includes(model)) &&
       (model === undefined ||
         window.providerIds === undefined ||
@@ -36,16 +47,25 @@ export function exhaustedUsageWindow(
         !Number.isFinite(Date.parse(window.resetsAt)) ||
         Date.parse(window.resetsAt) > now),
   );
-  if (model === undefined) return exhausted[0];
+}
+
+/** The unreset windows that limit `model`, at any usage; `exhaustedUsageWindow` reads the same set. */
+export function usageWindowsForModel(
+  provider: ServerProvider | undefined,
+  now: number,
+  model: string,
+): ServerProviderUsageWindow[] {
+  const windows = liveUsageWindows(provider, now, model);
   switch (provider?.driver) {
-    case "cursor": {
-      const api = exhausted.find((window) => window.id === "apiPercentUsed");
-      const auto = exhausted.find((window) => window.id === "autoPercentUsed");
-      return /^(auto|default|grok|composer)/.test(model) ? auto && api : api;
-    }
+    case "cursor":
+      return windows.filter(
+        (window) =>
+          window.id === "apiPercentUsed" ||
+          (window.id === "autoPercentUsed" && /^(auto|default|grok|composer)/.test(model)),
+      );
     case "antigravity": {
       const family = model.match(/^(gemini|claude|gpt)-/)?.[1];
-      return exhausted.find((window) => {
+      return windows.filter((window) => {
         const pool = window.id.match(/^(gemini|claude|gpt|3p)-/)?.[1];
         return (
           pool === undefined ||
@@ -57,17 +77,17 @@ export function exhaustedUsageWindow(
     }
     case "codex": {
       // Seat-based plans spend credits only past their plan windows, so the credit cap blocks only plans without them.
-      const hasPlanWindows = windows.some(
+      const hasPlanWindows = (provider.usageLimits?.windows ?? []).some(
         (window) => window.id === "primary" || window.id === "secondary",
       );
-      return exhausted.find((window) => window.id !== "individual" || !hasPlanWindows);
+      return windows.filter((window) => window.id !== "individual" || !hasPlanWindows);
     }
     case "opencode":
-      return exhausted.find(
+      return windows.filter(
         (window) => !window.id.startsWith("go_") || model.startsWith("opencode-go/"),
       );
     default:
-      return exhausted[0];
+      return windows;
   }
 }
 

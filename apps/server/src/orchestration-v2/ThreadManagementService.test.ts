@@ -27,6 +27,9 @@ import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
+import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
+import * as ModelRouterService from "../router/ModelRouterService.ts";
+import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 
 it("stamps authoritative provenance on commands that create threads or messages", () => {
   const command: OrchestrationV2Command = {
@@ -193,6 +196,127 @@ it.effect(
     }).pipe(Effect.provide(layerTest));
   },
 );
+
+it.effect("shadow-routes new user turns, including a new thread's first message", () => {
+  const threadId = ThreadId.make("thread:thread-management:shadow");
+  const instanceId = ProviderInstanceId.make("codex_work");
+  const recorded: Array<ModelRouterService.ShadowDecisionInput> = [];
+  const layerTest = ThreadManagementService.layerWithLegacyImporter.pipe(
+    Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
+    Layer.provide(Layer.mock(ThreadWorktreeRestore)({})),
+    Layer.provide(
+      Layer.mock(LegacyV1ThreadImporter.LegacyV1ThreadImporter)({
+        ensureTranscript: Effect.fn("test.ensureTranscript")(() =>
+          Effect.succeed({ importedThreadCount: 0, importedMessageCount: 0 }),
+        ),
+      }),
+    ),
+    Layer.provide(
+      Layer.succeed(
+        ModelRouterService.ModelRouterService,
+        ModelRouterService.ModelRouterService.of({
+          route: Effect.fn("test.route")(() => Effect.succeedNone),
+          recordShadowDecision: Effect.fn("test.recordShadowDecision")((input) =>
+            Effect.sync(() => void recorded.push(input)),
+          ),
+        }),
+      ),
+    ),
+    Layer.provide(
+      Layer.mock(Orchestrator.OrchestratorV2)({
+        getThreadRecords: () =>
+          Effect.succeed({
+            thread: {
+              id: threadId,
+              projectId: ProjectId.make("project:thread-management:shadow"),
+              deletedAt: null,
+              modelSelection: { instanceId, model: "gpt-6.2-sol" },
+            },
+          } as unknown as OrchestrationV2ThreadProjection),
+        dispatch: (command) =>
+          Effect.succeed({
+            sequence: 1,
+            ...(command.commandId === "command:shadow:replayed" ? { replayed: true as const } : {}),
+            storedEvents: [
+              {
+                event: {
+                  type: "run.created",
+                  threadId,
+                  payload: {
+                    id: RunId.make(`run:${command.commandId}`),
+                    ordinal: 3,
+                    modelSelection: { instanceId, model: "gpt-6.2-sol" },
+                  },
+                },
+              },
+            ],
+          } as never),
+      }),
+    ),
+    Layer.provide(
+      ServerSettings.layerTest({
+        providerInstances: { [instanceId]: { driver: "codex", enabled: true } },
+      }),
+    ),
+    Layer.provide(layerReceiptsTest),
+  );
+  const send = (key: string, extra: Partial<OrchestrationV2Command> = {}) =>
+    Effect.flatMap(ThreadManagementService.ThreadManagementService, (threads) =>
+      threads.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`command:shadow:${key}`),
+        threadId,
+        messageId: MessageId.make(`message:shadow:${key}`),
+        text: `prompt ${key}`,
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+        ...extra,
+      } as OrchestrationV2Command & { readonly type: "message.dispatch" }),
+    );
+
+  return Effect.gen(function* () {
+    yield* send("user");
+    yield* send("agent", { createdBy: "agent", creationSource: "mcp" });
+    yield* send("replayed");
+    yield* send("restart", { restartContinuationOfRunId: RunId.make("run:cut") });
+    yield* Effect.flatMap(ThreadManagementService.ThreadManagementService, (threads) =>
+      threads.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("command:shadow:create"),
+        threadId,
+        createdBy: "user",
+        creationSource: "web",
+        initialMessage: {
+          messageId: MessageId.make("message:shadow:create"),
+          text: "first prompt",
+          attachments: [],
+        },
+      } as never),
+    );
+    expect(recorded).toEqual([
+      {
+        kind: "chat",
+        threadId,
+        runId: "run:command:shadow:user",
+        isSubagent: false,
+        turnOrdinal: 3,
+        prompt: "prompt user",
+        actualSelection: { instanceId, model: "gpt-6.2-sol" },
+      },
+      {
+        kind: "chat",
+        threadId,
+        runId: "run:command:shadow:create",
+        isSubagent: false,
+        turnOrdinal: 3,
+        prompt: "first prompt",
+        actualSelection: { instanceId, model: "gpt-6.2-sol" },
+      },
+    ]);
+  }).pipe(Effect.provide(layerTest));
+});
 
 it.effect("waitForThread follows a restart continuation instead of the cut run", () =>
   Effect.gen(function* () {

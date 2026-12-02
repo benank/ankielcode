@@ -60,6 +60,8 @@
         "@napi-rs/keyring",
         "ffi-rs",
         "transcribe-cpp",
+        // The model router's encoder worker loads it from disk by resolved path.
+        "onnxruntime-web",
       ],
     },
     "apps/desktop": {

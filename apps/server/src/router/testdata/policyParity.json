@@ -1,0 +1,1435 @@
+{
+  "policy": {
+    "task_features": [
+      "bias",
+      "is_subagent",
+      "complexity=trivial",
+      "complexity=simple",
+      "complexity=moderate",
+      "complexity=complex",
+      "complexity=frontier",
+      "task_type=quick_edit",
+      "task_type=bug_fix",
+      "task_type=refactor",
+      "task_type=architecture",
+      "task_type=research",
+      "task_type=code_review",
+      "task_type=debugging",
+      "task_type=devops",
+      "task_type=general",
+      "domain=ml_ai",
+      "domain=web_frontend",
+      "domain=backend_infra",
+      "domain=mobile_ios",
+      "domain=gamedev",
+      "domain=general_code",
+      "domain=non_code",
+      "effort_tier=low",
+      "effort_tier=medium",
+      "effort_tier=high",
+      "subagent_clarity=clear_scoped",
+      "subagent_clarity=exploratory_open",
+      "subagent_clarity=complex_multi_step",
+      "read_only",
+      "needs_frontier",
+      "sub_x_clear",
+      "sub_x_open_or_multi",
+      "sub_x_read_only"
+    ],
+    "candidate_features": [
+      "preference",
+      "tier",
+      "cost",
+      "speed",
+      "daily_driver",
+      "ml_ai",
+      "quick_review",
+      "scoped_subagent",
+      "frontier",
+      "local",
+      "review",
+      "role_subagent"
+    ],
+    "weights": [
+      [
+        3.008929, 0.022399, -0.203722, -0.040331, -0.007735, 0.0, 0.0, 0.0, -0.007735, -0.016774,
+        0.065788, 0.0
+      ],
+      [
+        0.001606, 0.004115, 0.005399, -0.004632, 0.003374, 0.0, 0.0, 0.0, 0.003374, -0.001485,
+        0.003426, 0.0
+      ],
+      [
+        -0.000174, -0.500402, 0.000288, -0.000525, -0.001407, 0.0, 0.0, 1.5, -0.001407, 0.000166,
+        0.002387, 0.0
+      ],
+      [
+        0.000809, -0.245387, 0.007655, -0.006315, -0.004133, 0.0, 0.0, 1.5, -0.004133, -0.004413,
+        0.011382, 0.0
+      ],
+      [
+        0.003134, 0.008602, 0.016573, -0.014257, -0.002458, 0.0, 0.0, 0.0, -0.002458, -0.006555,
+        0.022583, 0.0
+      ],
+      [
+        0.004126, 0.508136, 0.017501, -0.015368, 0.000688, 0.0, 0.0, 0.0, 0.000688, -0.005013,
+        0.022816, 0.0
+      ],
+      [
+        0.001034, 1.00145, 0.004261, -0.003866, -0.000425, 0.0, 0.0, 0.0, -0.000425, -0.000958,
+        0.00662, 0.0
+      ],
+      [
+        0.000421, 0.003634, 0.005467, -0.00407, -0.005198, 0.0, 0.0, 0.0, -0.005198, -0.004472,
+        0.008365, 0.0
+      ],
+      [
+        0.001073, 0.003592, 0.007767, -0.006924, 0.000893, 0.0, 0.0, 0.0, 0.000893, -0.00227,
+        0.010247, 0.0
+      ],
+      [
+        0.00088, 0.001446, 0.002858, -0.002517, 0.000251, 0.0, 0.0, 0.0, 0.000251, -0.000932,
+        0.003647, 0.0
+      ],
+      [
+        0.001564, 0.002315, 0.00497, -0.004342, 0.000223, 0.0, 0.0, 0.0, 0.000223, -0.001514,
+        0.006451, 0.0
+      ],
+      [
+        0.000592, 0.000964, 0.002948, -0.003137, -0.001379, 0.0, 0.0, 0.0, -0.001379, 0.00024,
+        0.006101, 0.0
+      ],
+      [
+        0.001754, 0.005147, 0.006997, -0.005746, 0.001468, 0.0, 0.0, 0.0, 0.001468, -0.00292,
+        0.505926, 0.0
+      ],
+      [
+        0.00037, 0.002036, 0.005817, -0.005286, 0.000203, 0.0, 0.0, 0.0, 0.000203, -0.001346,
+        0.008649, 0.0
+      ],
+      [
+        0.000196, 0.000585, 0.001605, -0.001369, -0.00104, 0.0, 0.0, 0.0, -0.00104, -0.000744,
+        0.002879, 0.0
+      ],
+      [
+        0.002079, 0.00268, 0.007849, -0.006939, -0.003157, 0.0, 0.0, 0.0, -0.003157, -0.002816,
+        0.013524, 0.0
+      ],
+      [
+        0.000321, 0.000118, 0.003594, -0.003556, -0.001376, 3.0, 0.0, 0.0, -0.001376, -0.000242,
+        0.007808, 0.0
+      ],
+      [
+        0.001298, 0.004186, 0.007058, -0.005764, -0.002118, 0.0, 0.0, 0.0, -0.002118, -0.003691,
+        0.009229, 0.0
+      ],
+      [
+        0.000637, 0.001599, 0.003256, -0.002861, -4.8e-5, 0.0, 0.0, 0.0, -4.8e-5, -0.001099,
+        0.00438, 0.0
+      ],
+      [
+        0.000292, 0.000686, 0.00132, -0.001135, -7.9e-5, 0.0, 0.0, 0.0, -7.9e-5, -0.000501,
+        0.001722, 0.0
+      ],
+      [
+        0.002502, 0.007414, 0.012474, -0.010432, 0.000467, 0.0, 0.0, 0.0, 0.000467, -0.004798,
+        0.013751, 0.0
+      ],
+      [
+        0.004869, 0.010366, 0.018822, -0.016425, 0.00158, 0.0, 0.0, 0.0, 0.00158, -0.006535,
+        0.022998, 0.0
+      ],
+      [
+        -0.00099, -0.001969, -0.000245, -0.000158, -0.006162, 0.0, 0.0, 0.0, -0.006162, 9.3e-5,
+        0.005901, 0.0
+      ],
+      [
+        -0.000924, 0.000841, 0.003098, -0.002631, -0.008538, 0.0, 0.0, 0.0, -0.008538, -0.002825,
+        0.010109, 0.0
+      ],
+      [
+        0.006314, 0.015437, 0.029525, -0.025639, -0.000887, 0.0, 0.0, 0.0, -0.000887, -0.01045,
+        0.038294, 0.0
+      ],
+      [
+        0.00354, 0.006121, 0.013656, -0.01206, 0.00169, 0.0, 0.0, 0.0, 0.00169, -0.003499, 0.017385,
+        0.0
+      ],
+      [
+        0.002516, 0.012159, 0.020028, -0.01636, -0.006829, 0.0, 0.0, 0.0, -0.006829, -0.010464,
+        0.026324, 0.0
+      ],
+      [
+        0.002016, 0.003389, 0.009311, -0.008701, -0.001346, 0.0, 0.0, 0.0, -0.001346, -0.00186,
+        0.015165, 0.0
+      ],
+      [
+        0.004398, 0.006852, 0.01694, -0.015269, 0.000439, 0.0, 0.0, 0.0, 0.000439, -0.00445,
+        0.024299, 0.0
+      ],
+      [
+        0.001952, 0.006379, 0.007996, -0.006818, 0.00094, 0.0, 3.0, 0.0, -0.49906, -0.002717,
+        0.00706, 0.0
+      ],
+      [
+        0.003218, 0.005674, 0.012762, -0.011322, 0.000796, 0.0, 0.0, 0.0, 1.000796, -0.003499,
+        0.017037, 0.0
+      ],
+      [
+        0.001179, 0.002857, 0.004, -0.003506, 0.002764, 0.0, 0.0, 3.0, -0.497236, -0.00097, 0.00276,
+        0.0
+      ],
+      [
+        0.000427, 0.001258, 0.001399, -0.001126, 0.00061, 0.0, 0.0, 0.0, 1.00061, -0.000516,
+        0.000666, 0.0
+      ],
+      [
+        0.000802, 0.003, 0.002696, -0.002024, 0.001367, 0.0, 1.0, 0.0, 0.001367, -0.00127, 0.00031,
+        0.0
+      ]
+    ],
+    "temperature": 1.0393581478886358,
+    "subscription_beta": 6.0,
+    "usage_beta": 2.0,
+    "usage_knee": 0.7,
+    "abstain_threshold": 0.0,
+    "candidates": {
+      "claude-opus-5-5": {
+        "vector": [1.0, 1.0, 0.5, -0.5, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0],
+        "quota_pool": "claude",
+        "provider": "claudeAgent",
+        "daily_driver": true
+      },
+      "gemini-4-neon": {
+        "vector": [0.9, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0],
+        "quota_pool": "antigravity:gemini",
+        "provider": "antigravity",
+        "daily_driver": true
+      },
+      "gpt-6.2-sol": {
+        "vector": [0.75, 1.0, 0.5, -0.5, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0],
+        "quota_pool": "codex",
+        "provider": "codex",
+        "daily_driver": true
+      },
+      "claude-sonnet-5-5": {
+        "vector": [0.6, 0.5, -0.5, 0.5, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+        "quota_pool": "claude",
+        "provider": "claudeAgent",
+        "daily_driver": false
+      },
+      "inkling-2-mini": {
+        "vector": [0.55, -0.5, -1.0, 0.5, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        "quota_pool": "spark-local",
+        "provider": "pi",
+        "daily_driver": false
+      },
+      "claude-haiku-5-5": {
+        "vector": [0.35, -0.5, -1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0],
+        "quota_pool": "claude",
+        "provider": "claudeAgent",
+        "daily_driver": false
+      },
+      "gpt-6.2-astra": {
+        "vector": [0.05, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0],
+        "quota_pool": "codex",
+        "provider": "codex",
+        "daily_driver": false
+      }
+    }
+  },
+  "scenarios": {
+    "none": [],
+    "claude_ultra": [
+      { "pool": "claude", "usedPercent": 10, "plan": "ultra" },
+      { "pool": "antigravity:gemini", "usedPercent": 10, "plan": "pro" }
+    ],
+    "google_ultra": [
+      { "pool": "claude", "usedPercent": 10, "plan": "pro" },
+      { "pool": "antigravity:gemini", "usedPercent": 10, "plan": "ultra" }
+    ],
+    "claude_blocked": [
+      { "pool": "claude", "usedPercent": 100 },
+      { "pool": "antigravity:gemini", "usedPercent": 10 },
+      { "pool": "codex", "usedPercent": 10 }
+    ],
+    "claude_blocked_neon_hot": [
+      { "pool": "claude", "usedPercent": 100 },
+      { "pool": "antigravity:gemini", "usedPercent": 97 },
+      { "pool": "codex", "usedPercent": 10 }
+    ],
+    "claude_blocked_codex_hot": [
+      { "pool": "claude", "usedPercent": 100 },
+      { "pool": "antigravity:gemini", "usedPercent": 10 },
+      { "pool": "codex", "usedPercent": 97 }
+    ],
+    "opus_window_exhausted": [
+      { "pool": "claude", "usedPercent": 100, "modelIds": ["claude-opus-5-5"] },
+      { "pool": "claude", "usedPercent": 40 }
+    ],
+    "codex_blocked": [{ "pool": "codex", "usedPercent": 100 }],
+    "all_blocked": [
+      { "pool": "claude", "usedPercent": 100 },
+      { "pool": "codex", "usedPercent": 100 },
+      { "pool": "antigravity:gemini", "usedPercent": 100 },
+      { "pool": "spark-local", "usedPercent": 100 }
+    ]
+  },
+  "cases": {
+    "general": {
+      "isSubagent": false,
+      "taskProbs": {
+        "complexity": {
+          "trivial": 0.013921495527,
+          "simple": 0.106255710125,
+          "moderate": 0.430278807878,
+          "complex": 0.376425713301,
+          "frontier": 0.0731182843447
+        },
+        "task_type": {
+          "quick_edit": 0.117211125791,
+          "bug_fix": 0.0834569707513,
+          "refactor": 0.438347131014,
+          "architecture": 0.0531310066581,
+          "research": 0.00674549257383,
+          "code_review": 0.0572950653732,
+          "debugging": 0.038090378046,
+          "devops": 0.11206355691,
+          "general": 0.0936592519283
+        },
+        "domain": {
+          "ml_ai": 0.0382403284311,
+          "web_frontend": 0.066735804081,
+          "backend_infra": 0.355186074972,
+          "mobile_ios": 0.0350084006786,
+          "gamedev": 0.0143632953987,
+          "general_code": 0.462147265673,
+          "non_code": 0.0283188223839
+        },
+        "is_read_only_or_review": { "true": 0.0206559747458, "false": 0.979343950748 },
+        "needs_frontier": { "true": 0.257545977831, "false": 0.742454051971 },
+        "effort_tier": { "low": 0.117202498019, "medium": 0.669540882111, "high": 0.213256642222 },
+        "subagent_clarity": {
+          "clear_scoped": 0.611723005772,
+          "exploratory_open": 0.146734535694,
+          "complex_multi_step": 0.241542384028
+        }
+      },
+      "decisions": {
+        "none": {
+          "selectedModel": "claude-opus-5-5",
+          "abstain": false,
+          "fallback": false,
+          "blocked": [],
+          "ranked": [
+            ["claude-opus-5-5", 0.3744713636],
+            ["gemini-4-neon", 0.262716308],
+            ["gpt-6.2-sol", 0.180928741],
+            ["claude-sonnet-5-5", 0.08352064457],
+            ["inkling-2-mini", 0.05998328086],
+            ["claude-haiku-5-5", 0.02762062267],
+            ["gpt-6.2-astra", 0.01075903927]
+          ]
+        },
+        "claude_ultra": {
+          "selectedModel": "claude-opus-5-5",
+          "abstain": false,
+          "fallback": false,
+          "blocked": [],
+          "ranked": [
+            ["claude-opus-5-5", 0.8857073345],
+            ["gemini-4-neon", 0.04800187451],
+            ["gpt-6.2-sol", 0.03305816372],
+            ["claude-sonnet-5-5", 0.01526036785],
+            ["inkling-2-mini", 0.01095976851],
+            ["claude-haiku-5-5", 0.005046666777],
+            ["gpt-6.2-astra", 0.001965824112]
+          ]
+        },
+        "google_ultra": {
+          "selectedModel": "gemini-4-neon",
+          "abstain": false,
+          "fallback": false,
+          "blocked": [],
+          "ranked": [
+            ["gemini-4-neon", 0.8218318401],
+            ["claude-opus-5-5", 0.09049281098],
+            ["gpt-6.2-sol", 0.04372230284],
+            ["claude-sonnet-5-5", 0.02018316656],
+            ["inkling-2-mini", 0.0144952491],
+            ["claude-haiku-5-5", 0.006674656675],
+            ["gpt-6.2-astra", 0.002599973727]
+          ]
+        },
+        "claude_blocked": {
+          "selectedModel": "gemini-4-neon",
+          "abstain": false,
+          "fallback": true,
+          "blocked": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
+          "ranked": [
+            ["gemini-4-neon", 0.5107363123],
+            ["gpt-6.2-sol", 0.3517363603],
+            ["inkling-2-mini", 0.1166111076],
+            ["gpt-6.2-astra", 0.02091621979]
+          ]
+        },
+        "claude_blocked_neon_hot": {
+          "selectedModel": "gpt-6.2-sol",
+          "abstain": false,
+          "fallback": true,
+          "blocked": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
+          "ranked": [
+            ["gpt-6.2-sol", 0.5894374043],
+            ["inkling-2-mini", 0.1954161023],
+            ["gemini-4-neon", 0.1800952342],
+            ["gpt-6.2-astra", 0.0350512591]
+          ]
+        },
+        "claude_blocked_codex_hot": {
+          "selectedModel": "gemini-4-neon",
+          "abstain": false,
+          "fallback": true,
+          "blocked": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
+          "ranked": [
+            ["gemini-4-neon", 0.723667907],
+            ["inkling-2-mini", 0.1652275629],
+            ["gpt-6.2-sol", 0.1048684622],
+            ["gpt-6.2-astra", 0.006236067842]
+          ]
+        },
+        "opus_window_exhausted": {
+          "selectedModel": "gemini-4-neon",
+          "abstain": false,
+          "fallback": true,
+          "blocked": ["claude-opus-5-5"],
+          "ranked": [
+            ["gemini-4-neon", 0.4199908569],
+            ["gpt-6.2-sol", 0.28924134],
+            ["claude-sonnet-5-5", 0.1335200976],
+            ["inkling-2-mini", 0.09589214205],
+            ["claude-haiku-5-5", 0.04415564862],
+            ["gpt-6.2-astra", 0.01719991483]
+          ]
+        },
+        "codex_blocked": {
+          "selectedModel": "claude-opus-5-5",
+          "abstain": false,
+          "fallback": false,
+          "blocked": ["gpt-6.2-sol", "gpt-6.2-astra"],
+          "ranked": [
+            ["claude-opus-5-5", 0.4632756433],
+            ["gemini-4-neon", 0.325018355],
+            ["claude-sonnet-5-5", 0.1033272077],
+            ["inkling-2-mini", 0.07420805896],
+            ["claude-haiku-5-5", 0.03417073502]
+          ]
+        },
+        "all_blocked": {
+          "selectedModel": null,
+          "abstain": true,
+          "fallback": true,
+          "blocked": [
+            "claude-opus-5-5",
+            "gemini-4-neon",
+            "gpt-6.2-sol",
+            "claude-sonnet-5-5",
+            "inkling-2-mini",
+            "claude-haiku-5-5",
+            "gpt-6.2-astra"
+          ],
+          "ranked": []
+        }
+      }
+    },
+    "ml": {
+      "isSubagent": false,
+      "taskProbs": {
+        "complexity": {
+          "trivial": 0.0390841178596,
+          "simple": 0.104822061956,
+          "moderate": 0.379081636667,
+          "complex": 0.410369485617,
+          "frontier": 0.0666426122189
+        },
+        "task_type": {
+          "quick_edit": 0.0108650894836,
+          "bug_fix": 0.0552985854447,
+          "refactor": 0.00125912867952,
+          "architecture": 0.00437702890486,
+          "research": 0.268097221851,
+          "code_review": 0.03469324857,
+          "debugging": 0.588807761669,
+          "devops": 0.0113990809768,
+          "general": 0.0252028219402
+        },
+        "domain": {
+          "ml_ai": 0.849447131157,
+          "web_frontend": 0.00485263252631,
+          "backend_infra": 0.0123469177634,
+          "mobile_ios": 0.00760355312377,
+          "gamedev": 0.0376309305429,
+          "general_code": 0.0456228777766,
+          "non_code": 0.0424958653748
+        },
+        "is_read_only_or_review": { "true": 0.184928566217, "false": 0.815071463585 },
+        "needs_frontier": { "true": 0.279038071632, "false": 0.720961987972 },
+        "effort_tier": { "low": 0.0863197743893, "medium": 0.679706811905, "high": 0.233973413706 },
+        "subagent_clarity": {
+          "clear_scoped": 0.358738064766,
+          "exploratory_open": 0.466338247061,
+          "complex_multi_step": 0.174923673272
+        }
+      },
+      "decisions": {
+        "none": {
+          "selectedModel": "gemini-4-neon",
+          "abstain": false,
+          "fallback": false,
+          "blocked": [],
+          "ranked": [
+            ["gemini-4-neon", 0.7736914794],
+            ["claude-opus-5-5", 0.1038291124],
+            ["gpt-6.2-sol", 0.05019204601],
+            ["inkling-2-mini", 0.02922893996],
+            ["claude-sonnet-5-5", 0.02618778715],
+            ["claude-haiku-5-5", 0.01363399062],
+            ["gpt-6.2-astra", 0.003236644424]
+          ]
+        },
+        "claude_ultra": {
+          "selectedModel": "gemini-4-neon",
+          "abstain": false,
+          "fallback": false,
+          "blocked": [],
+          "ranked": [
+            ["gemini-4-neon", 0.770139372],
+            ["claude-opus-5-5", 0.107943537],
+            ["gpt-6.2-sol", 0.0499616085],
+            ["inkling-2-mini", 0.0290947465],
+            ["claude-sonnet-5-5", 0.02606755598],
+            ["claude-haiku-5-5", 0.01357139539],
+            ["gpt-6.2-astra", 0.003221784614]
+          ]
+        },
+        "google_ultra": {
+          "selectedModel": "gemini-4-neon",
+          "abstain": false,
+          "fallback": false,
+          "blocked": [],
+          "ranked": [
+            ["gemini-4-neon", 0.7812110129],
+            ["claude-opus-5-5", 0.1003791915],
+            ["gpt-6.2-sol", 0.04852431928],
+            ["inkling-2-mini", 0.02825775252],
+            ["claude-sonnet-5-5", 0.02531764784],
+            ["claude-haiku-5-5", 0.01318097521],
+            ["gpt-6.2-astra", 0.003129100722]
+          ]
+        },
+        "claude_blocked": {
+          "selectedModel": "gemini-4-neon",
+          "abstain": false,
+          "fallback": false,
+          "blocked": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
+          "ranked": [
+            ["gemini-4-neon", 0.9034767136],
+            ["gpt-6.2-sol", 0.05861166367],
+            ["inkling-2-mini", 0.03413203754],
+            ["gpt-6.2-astra", 0.003779585203]
+          ]
+        },
+        "claude_blocked_neon_hot": {
+          "selectedModel": "gemini-4-neon",
+          "abstain": false,
+          "fallback": false,
+          "blocked": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
+          "ranked": [
+            ["gemini-4-neon", 0.6632501371],
+            ["gpt-6.2-sol", 0.2044840208],
+            ["inkling-2-mini", 0.1190796479],
+            ["gpt-6.2-astra", 0.01318619419]
+          ]
+        },
+        "claude_blocked_codex_hot": {
+          "selectedModel": "gemini-4-neon",
+          "abstain": false,
+          "fallback": false,
+          "blocked": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
+          "ranked": [
+            ["gemini-4-neon", 0.9502908354],
+            ["inkling-2-mini", 0.03590060704],
+            ["gpt-6.2-sol", 0.0129720521],
+            ["gpt-6.2-astra", 0.0008365054509]
+          ]
+        },
+        "opus_window_exhausted": {
+          "selectedModel": "gemini-4-neon",
+          "abstain": false,
+          "fallback": false,
+          "blocked": ["claude-opus-5-5"],
+          "ranked": [
+            ["gemini-4-neon", 0.863330298],
+            ["gpt-6.2-sol", 0.05600722664],
+            ["inkling-2-mini", 0.03261536429],
+            ["claude-sonnet-5-5", 0.02922186774],
+            ["claude-haiku-5-5", 0.01521360581],
+            ["gpt-6.2-astra", 0.003611637545]
+          ]
+        },
+        "codex_blocked": {
+          "selectedModel": "gemini-4-neon",
+          "abstain": false,
+          "fallback": false,
+          "blocked": ["gpt-6.2-sol", "gpt-6.2-astra"],
+          "ranked": [
+            ["gemini-4-neon", 0.8173620641],
+            ["claude-opus-5-5", 0.1096896888],
+            ["inkling-2-mini", 0.0308787512],
+            ["claude-sonnet-5-5", 0.02766594222],
+            ["claude-haiku-5-5", 0.01440355363]
+          ]
+        },
+        "all_blocked": {
+          "selectedModel": null,
+          "abstain": true,
+          "fallback": true,
+          "blocked": [
+            "claude-opus-5-5",
+            "gemini-4-neon",
+            "gpt-6.2-sol",
+            "claude-sonnet-5-5",
+            "inkling-2-mini",
+            "claude-haiku-5-5",
+            "gpt-6.2-astra"
+          ],
+          "ranked": []
+        }
+      }
+    },
+    "readonly": {
+      "isSubagent": false,
+      "taskProbs": {
+        "complexity": {
+          "trivial": 0.0570190809667,
+          "simple": 0.234241247177,
+          "moderate": 0.37685406208,
+          "complex": 0.25468236208,
+          "frontier": 0.0772032216191
+        },
+        "task_type": {
+          "quick_edit": 0.014767200686,
+          "bug_fix": 0.0348504334688,
+          "refactor": 0.0184854660183,
+          "architecture": 0.0140011161566,
+          "research": 0.0437954775989,
+          "code_review": 0.758439183235,
+          "debugging": 0.0752712786198,
+          "devops": 0.00935969129205,
+          "general": 0.0310301333666
+        },
+        "domain": {
+          "ml_ai": 0.107338950038,
+          "web_frontend": 0.101561509073,
+          "backend_infra": 0.0217085946351,
+          "mobile_ios": 0.0278783477843,
+          "gamedev": 0.0225465912372,
+          "general_code": 0.653521895409,
+          "non_code": 0.0654441192746
+        },
+        "is_read_only_or_review": { "true": 0.765818119049, "false": 0.234181821346 },
+        "needs_frontier": { "true": 0.259342044592, "false": 0.740657925606 },
+        "effort_tier": { "low": 0.115111634135, "medium": 0.696298658848, "high": 0.188589677215 },
+        "subagent_clarity": {
+          "clear_scoped": 0.577220797539,
+          "exploratory_open": 0.248621493578,
+          "complex_multi_step": 0.174157738686
+        }
+      },
+      "decisions": {
+        "none": {
+          "selectedModel": "inkling-2-mini",
+          "abstain": false,
+          "fallback": false,
+          "blocked": [],
+          "ranked": [
+            ["inkling-2-mini", 0.4141939617],
+            ["claude-opus-5-5", 0.1866419292],
+            ["claude-haiku-5-5", 0.1350808189],
+            ["gemini-4-neon", 0.1124010634],
+            ["gpt-6.2-sol", 0.09013077919],
+            ["claude-sonnet-5-5", 0.05558352775],
+            ["gpt-6.2-astra", 0.00596791991]
+          ]
+        },
+        "claude_ultra": {
+          "selectedModel": "inkling-2-mini",
+          "abstain": false,
+          "fallback": false,
+          "blocked": [],
+          "ranked": [
+            ["inkling-2-mini", 0.4040556892],
+            ["claude-opus-5-5", 0.2065505869],
+            ["claude-haiku-5-5", 0.1317744304],
+            ["gemini-4-neon", 0.1096498098],
+            ["gpt-6.2-sol", 0.08792463789],
+            ["claude-sonnet-5-5", 0.05422300344],
+            ["gpt-6.2-astra", 0.005821842458]
+          ]
+        },
+        "google_ultra": {
+          "selectedModel": "inkling-2-mini",
+          "abstain": false,
+          "fallback": false,
+          "blocked": [],
+          "ranked": [
+            ["inkling-2-mini", 0.4080283765],
+            ["claude-opus-5-5", 0.1838636252],
+            ["claude-haiku-5-5", 0.1330700404],
+            ["gemini-4-neon", 0.1256136339],
+            ["gpt-6.2-sol", 0.08878911549],
+            ["claude-sonnet-5-5", 0.05475612558],
+            ["gpt-6.2-astra", 0.005879082982]
+          ]
+        },
+        "claude_blocked": {
+          "selectedModel": "inkling-2-mini",
+          "abstain": false,
+          "fallback": false,
+          "blocked": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
+          "ranked": [
+            ["inkling-2-mini", 0.6651648244],
+            ["gemini-4-neon", 0.1805077826],
+            ["gpt-6.2-sol", 0.1447433557],
+            ["gpt-6.2-astra", 0.009584037349]
+          ]
+        },
+        "claude_blocked_neon_hot": {
+          "selectedModel": "inkling-2-mini",
+          "abstain": false,
+          "fallback": false,
+          "blocked": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
+          "ranked": [
+            ["inkling-2-mini", 0.775725493],
+            ["gpt-6.2-sol", 0.1688019372],
+            ["gemini-4-neon", 0.04429551736],
+            ["gpt-6.2-astra", 0.0111770524]
+          ]
+        },
+        "claude_blocked_codex_hot": {
+          "selectedModel": "inkling-2-mini",
+          "abstain": false,
+          "fallback": false,
+          "blocked": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
+          "ranked": [
+            ["inkling-2-mini", 0.7574649332],
+            ["gemini-4-neon", 0.2055555412],
+            ["gpt-6.2-sol", 0.03468302365],
+            ["gpt-6.2-astra", 0.002296501919]
+          ]
+        },
+        "opus_window_exhausted": {
+          "selectedModel": "inkling-2-mini",
+          "abstain": false,
+          "fallback": false,
+          "blocked": ["claude-opus-5-5"],
+          "ranked": [
+            ["inkling-2-mini", 0.5092393825],
+            ["claude-haiku-5-5", 0.1660779228],
+            ["gemini-4-neon", 0.1381938256],
+            ["gpt-6.2-sol", 0.1108131614],
+            ["claude-sonnet-5-5", 0.06833832446],
+            ["gpt-6.2-astra", 0.00733738328]
+          ]
+        },
+        "codex_blocked": {
+          "selectedModel": "inkling-2-mini",
+          "abstain": false,
+          "fallback": false,
+          "blocked": ["gpt-6.2-sol", "gpt-6.2-astra"],
+          "ranked": [
+            ["inkling-2-mini", 0.4582291909],
+            ["claude-opus-5-5", 0.2064848551],
+            ["claude-haiku-5-5", 0.1494420007],
+            ["gemini-4-neon", 0.1243510362],
+            ["claude-sonnet-5-5", 0.06149291708]
+          ]
+        },
+        "all_blocked": {
+          "selectedModel": null,
+          "abstain": true,
+          "fallback": true,
+          "blocked": [
+            "claude-opus-5-5",
+            "gemini-4-neon",
+            "gpt-6.2-sol",
+            "claude-sonnet-5-5",
+            "inkling-2-mini",
+            "claude-haiku-5-5",
+            "gpt-6.2-astra"
+          ],
+          "ranked": []
+        }
+      }
+    },
+    "clear_sub": {
+      "isSubagent": true,
+      "taskProbs": {
+        "complexity": {
+          "trivial": 0.0318782776594,
+          "simple": 0.409358799458,
+          "moderate": 0.436137199402,
+          "complex": 0.107062086463,
+          "frontier": 0.0155636547133
+        },
+        "task_type": {
+          "quick_edit": 0.672565221786,
+          "bug_fix": 0.0342573933303,
+          "refactor": 0.08291143924,
+          "architecture": 0.0147154126316,
+          "research": 0.0057554715313,
+          "code_review": 0.0404007360339,
+          "debugging": 0.00447185756639,
+          "devops": 0.0623284727335,
+          "general": 0.0825939849019
+        },
+        "domain": {
+          "ml_ai": 0.0630768463016,
+          "web_frontend": 0.102362707257,
+          "backend_infra": 0.12834353745,
+          "mobile_ios": 0.0486189126968,
+          "gamedev": 0.0240294635296,
+          "general_code": 0.54773825407,
+          "non_code": 0.0858302339911
+        },
+        "is_read_only_or_review": { "true": 0.0333749689162, "false": 0.966625034809 },
+        "needs_frontier": { "true": 0.091749638319, "false": 0.908250391483 },
+        "effort_tier": { "low": 0.36471414566, "medium": 0.584055602551, "high": 0.051230262965 },
+        "subagent_clarity": {
+          "clear_scoped": 0.946897983551,
+          "exploratory_open": 0.0155805330724,
+          "complex_multi_step": 0.0375214219093
+        }
+      },
+      "decisions": {
+        "none": {
+          "selectedModel": "claude-sonnet-5-5",
+          "abstain": false,
+          "fallback": false,
+          "blocked": [],
+          "ranked": [
+            ["claude-sonnet-5-5", 0.7885972473],
+            ["claude-opus-5-5", 0.07154787606],
+            ["gemini-4-neon", 0.05400993407],
+            ["gpt-6.2-sol", 0.03457121679],
+            ["inkling-2-mini", 0.03174090734],
+            ["claude-haiku-5-5", 0.01475754316],
+            ["gpt-6.2-astra", 0.004775275292]
+          ]
+        },
+        "claude_ultra": {
+          "selectedModel": "claude-sonnet-5-5",
+          "abstain": false,
+          "fallback": false,
+          "blocked": [],
+          "ranked": [
+            ["claude-sonnet-5-5", 0.7882195043],
+            ["claude-opus-5-5", 0.07199261042],
+            ["gemini-4-neon", 0.05398406297],
+            ["gpt-6.2-sol", 0.03455465696],
+            ["inkling-2-mini", 0.03172570325],
+            ["claude-haiku-5-5", 0.01475047421],
+            ["gpt-6.2-astra", 0.004772987905]
+          ]
+        },
+        "google_ultra": {
+          "selectedModel": "claude-sonnet-5-5",
+          "abstain": false,
+          "fallback": false,
+          "blocked": [],
+          "ranked": [
+            ["claude-sonnet-5-5", 0.7883120638],
+            ["claude-opus-5-5", 0.07152200193],
+            ["gemini-4-neon", 0.05435203609],
+            ["gpt-6.2-sol", 0.03455871467],
+            ["inkling-2-mini", 0.03172942876],
+            ["claude-haiku-5-5", 0.01475220634],
+            ["gpt-6.2-astra", 0.004773548391]
+          ]
+        },
+        "claude_blocked": {
+          "selectedModel": "gemini-4-neon",
+          "abstain": false,
+          "fallback": true,
+          "blocked": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
+          "ranked": [
+            ["gemini-4-neon", 0.4317432879],
+            ["gpt-6.2-sol", 0.2763545459],
+            ["inkling-2-mini", 0.2537296876],
+            ["gpt-6.2-astra", 0.03817247865]
+          ]
+        },
+        "claude_blocked_neon_hot": {
+          "selectedModel": "gpt-6.2-sol",
+          "abstain": false,
+          "fallback": true,
+          "blocked": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
+          "ranked": [
+            ["gpt-6.2-sol", 0.4192883994],
+            ["inkling-2-mini", 0.3849616956],
+            ["gemini-4-neon", 0.1378341671],
+            ["gpt-6.2-astra", 0.05791573799]
+          ]
+        },
+        "claude_blocked_codex_hot": {
+          "selectedModel": "gemini-4-neon",
+          "abstain": false,
+          "fallback": true,
+          "blocked": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
+          "ranked": [
+            ["gemini-4-neon", 0.5743898829],
+            ["inkling-2-mini", 0.337561161],
+            ["gpt-6.2-sol", 0.07736292078],
+            ["gpt-6.2-astra", 0.01068603533]
+          ]
+        },
+        "opus_window_exhausted": {
+          "selectedModel": "claude-sonnet-5-5",
+          "abstain": false,
+          "fallback": false,
+          "blocked": ["claude-opus-5-5"],
+          "ranked": [
+            ["claude-sonnet-5-5", 0.8493677024],
+            ["gemini-4-neon", 0.05817201843],
+            ["gpt-6.2-sol", 0.03723532522],
+            ["inkling-2-mini", 0.034186908],
+            ["claude-haiku-5-5", 0.01589478098],
+            ["gpt-6.2-astra", 0.005143264977]
+          ]
+        },
+        "codex_blocked": {
+          "selectedModel": "claude-sonnet-5-5",
+          "abstain": false,
+          "fallback": false,
+          "blocked": ["gpt-6.2-sol", "gpt-6.2-astra"],
+          "ranked": [
+            ["claude-sonnet-5-5", 0.8208966509],
+            ["claude-opus-5-5", 0.07447833737],
+            ["gemini-4-neon", 0.05622207552],
+            ["inkling-2-mini", 0.03304095293],
+            ["claude-haiku-5-5", 0.01536198332]
+          ]
+        },
+        "all_blocked": {
+          "selectedModel": null,
+          "abstain": true,
+          "fallback": true,
+          "blocked": [
+            "claude-opus-5-5",
+            "gemini-4-neon",
+            "gpt-6.2-sol",
+            "claude-sonnet-5-5",
+            "inkling-2-mini",
+            "claude-haiku-5-5",
+            "gpt-6.2-astra"
+          ],
+          "ranked": []
+        }
+      }
+    },
+    "sub_ml": {
+      "isSubagent": true,
+      "taskProbs": {
+        "complexity": {
+          "trivial": 0.0197549462318,
+          "simple": 0.0954104661942,
+          "moderate": 0.318323463202,
+          "complex": 0.471705287695,
+          "frontier": 0.0948058888316
+        },
+        "task_type": {
+          "quick_edit": 0.11129578203,
+          "bug_fix": 0.41920414567,
+          "refactor": 0.0253090281039,
+          "architecture": 0.0218364968896,
+          "research": 0.0506140291691,
+          "code_review": 0.0882837623358,
+          "debugging": 0.14057135582,
+          "devops": 0.0918669849634,
+          "general": 0.0510183311999
+        },
+        "domain": {
+          "ml_ai": 0.719383120537,
+          "web_frontend": 0.00893640797585,
+          "backend_infra": 0.0468551144004,
+          "mobile_ios": 0.0152101255953,
+          "gamedev": 0.038342308253,
+          "general_code": 0.13957823813,
+          "non_code": 0.0316946767271
+        },
+        "is_read_only_or_review": { "true": 0.0354981310666, "false": 0.964501798153 },
+        "needs_frontier": { "true": 0.282324790955, "false": 0.717675149441 },
+        "effort_tier": { "low": 0.135586291552, "medium": 0.63085436821, "high": 0.233559384942 },
+        "subagent_clarity": {
+          "clear_scoped": 0.627421438694,
+          "exploratory_open": 0.125850439072,
+          "complex_multi_step": 0.24672819674
+        }
+      },
+      "decisions": {
+        "none": {
+          "selectedModel": "gemini-4-neon",
+          "abstain": false,
+          "fallback": false,
+          "blocked": [],
+          "ranked": [
+            ["gemini-4-neon", 0.6292890581],
+            ["claude-sonnet-5-5", 0.1505164049],
+            ["claude-opus-5-5", 0.1285491132],
+            ["gpt-6.2-sol", 0.06209566489],
+            ["inkling-2-mini", 0.01822012334],
+            ["claude-haiku-5-5", 0.008216626521],
+            ["gpt-6.2-astra", 0.003113009101]
+          ]
+        },
+        "claude_ultra": {
+          "selectedModel": "gemini-4-neon",
+          "abstain": false,
+          "fallback": false,
+          "blocked": [],
+          "ranked": [
+            ["gemini-4-neon", 0.6268887106],
+            ["claude-sonnet-5-5", 0.1499422781],
+            ["claude-opus-5-5", 0.131873158],
+            ["gpt-6.2-sol", 0.06185880844],
+            ["inkling-2-mini", 0.01815062486],
+            ["claude-haiku-5-5", 0.008185285186],
+            ["gpt-6.2-astra", 0.003101134901]
+          ]
+        },
+        "google_ultra": {
+          "selectedModel": "gemini-4-neon",
+          "abstain": false,
+          "fallback": false,
+          "blocked": [],
+          "ranked": [
+            ["gemini-4-neon", 0.6361098543],
+            ["claude-sonnet-5-5", 0.1477470188],
+            ["claude-opus-5-5", 0.1261839084],
+            ["gpt-6.2-sol", 0.06095315242],
+            ["inkling-2-mini", 0.01788488708],
+            ["claude-haiku-5-5", 0.008065446914],
+            ["gpt-6.2-astra", 0.003055732128]
+          ]
+        },
+        "claude_blocked": {
+          "selectedModel": "gemini-4-neon",
+          "abstain": false,
+          "fallback": false,
+          "blocked": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
+          "ranked": [
+            ["gemini-4-neon", 0.8829427428],
+            ["gpt-6.2-sol", 0.08712517081],
+            ["inkling-2-mini", 0.02556428634],
+            ["gpt-6.2-astra", 0.004367800073]
+          ]
+        },
+        "claude_blocked_neon_hot": {
+          "selectedModel": "gemini-4-neon",
+          "abstain": false,
+          "fallback": true,
+          "blocked": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
+          "ranked": [
+            ["gemini-4-neon", 0.6134749862],
+            ["gpt-6.2-sol", 0.2876887658],
+            ["inkling-2-mini", 0.08441369946],
+            ["gpt-6.2-astra", 0.01442254862]
+          ]
+        },
+        "claude_blocked_codex_hot": {
+          "selectedModel": "gemini-4-neon",
+          "abstain": false,
+          "fallback": false,
+          "blocked": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
+          "ranked": [
+            ["gemini-4-neon", 0.9516941839],
+            ["inkling-2-mini", 0.02755488147],
+            ["gpt-6.2-sol", 0.01976030184],
+            ["gpt-6.2-astra", 0.000990632753]
+          ]
+        },
+        "opus_window_exhausted": {
+          "selectedModel": "gemini-4-neon",
+          "abstain": false,
+          "fallback": false,
+          "blocked": ["claude-opus-5-5"],
+          "ranked": [
+            ["gemini-4-neon", 0.7221164929],
+            ["claude-sonnet-5-5", 0.1727193203],
+            ["gpt-6.2-sol", 0.07125549567],
+            ["inkling-2-mini", 0.02090780285],
+            ["claude-haiku-5-5", 0.009428674232],
+            ["gpt-6.2-astra", 0.003572214049]
+          ]
+        },
+        "codex_blocked": {
+          "selectedModel": "gemini-4-neon",
+          "abstain": false,
+          "fallback": false,
+          "blocked": ["gpt-6.2-sol", "gpt-6.2-astra"],
+          "ranked": [
+            ["gemini-4-neon", 0.6731866681],
+            ["claude-sonnet-5-5", 0.1610160478],
+            ["claude-opus-5-5", 0.1375163736],
+            ["inkling-2-mini", 0.01949111297],
+            ["claude-haiku-5-5", 0.008789797565]
+          ]
+        },
+        "all_blocked": {
+          "selectedModel": null,
+          "abstain": true,
+          "fallback": true,
+          "blocked": [
+            "claude-opus-5-5",
+            "gemini-4-neon",
+            "gpt-6.2-sol",
+            "claude-sonnet-5-5",
+            "inkling-2-mini",
+            "claude-haiku-5-5",
+            "gpt-6.2-astra"
+          ],
+          "ranked": []
+        }
+      }
+    },
+    "sub_code": {
+      "isSubagent": true,
+      "taskProbs": {
+        "complexity": {
+          "trivial": 0.0115737216547,
+          "simple": 0.0756056681275,
+          "moderate": 0.526105642319,
+          "complex": 0.346246689558,
+          "frontier": 0.0404683165252
+        },
+        "task_type": {
+          "quick_edit": 0.0215069390833,
+          "bug_fix": 0.570060491562,
+          "refactor": 0.005615263246,
+          "architecture": 0.00559561746195,
+          "research": 0.0162960719317,
+          "code_review": 0.00982959102839,
+          "debugging": 0.309191763401,
+          "devops": 0.0375854223967,
+          "general": 0.0243188329041
+        },
+        "domain": {
+          "ml_ai": 0.0352679155767,
+          "web_frontend": 0.056650031358,
+          "backend_infra": 0.216115385294,
+          "mobile_ios": 0.0589904822409,
+          "gamedev": 0.172735512257,
+          "general_code": 0.41519728303,
+          "non_code": 0.0450433939695
+        },
+        "is_read_only_or_review": { "true": 0.00825629848987, "false": 0.99174374342 },
+        "needs_frontier": { "true": 0.154569998384, "false": 0.845429956913 },
+        "effort_tier": { "low": 0.0593190193176, "medium": 0.792462587357, "high": 0.14821845293 },
+        "subagent_clarity": {
+          "clear_scoped": 0.737681686878,
+          "exploratory_open": 0.152277708054,
+          "complex_multi_step": 0.110040649772
+        }
+      },
+      "decisions": {
+        "none": {
+          "selectedModel": "claude-sonnet-5-5",
+          "abstain": false,
+          "fallback": false,
+          "blocked": [],
+          "ranked": [
+            ["claude-sonnet-5-5", 0.4634441126],
+            ["claude-opus-5-5", 0.2155232124],
+            ["gemini-4-neon", 0.1497508017],
+            ["gpt-6.2-sol", 0.1040653152],
+            ["inkling-2-mini", 0.04060251266],
+            ["claude-haiku-5-5", 0.01887547624],
+            ["gpt-6.2-astra", 0.007738569123]
+          ]
+        },
+        "claude_ultra": {
+          "selectedModel": "claude-sonnet-5-5",
+          "abstain": false,
+          "fallback": false,
+          "blocked": [],
+          "ranked": [
+            ["claude-sonnet-5-5", 0.4443490047],
+            ["claude-opus-5-5", 0.2478457051],
+            ["gemini-4-neon", 0.1435806776],
+            ["gpt-6.2-sol", 0.09977755238],
+            ["inkling-2-mini", 0.03892958308],
+            ["claude-haiku-5-5", 0.01809775732],
+            ["gpt-6.2-astra", 0.007419719862]
+          ]
+        },
+        "google_ultra": {
+          "selectedModel": "claude-sonnet-5-5",
+          "abstain": false,
+          "fallback": false,
+          "blocked": [],
+          "ranked": [
+            ["claude-sonnet-5-5", 0.4500074109],
+            ["claude-opus-5-5", 0.209274517],
+            ["gemini-4-neon", 0.1744021989],
+            ["gpt-6.2-sol", 0.1010481346],
+            ["inkling-2-mini", 0.03942531818],
+            ["claude-haiku-5-5", 0.01832821684],
+            ["gpt-6.2-astra", 0.007514203677]
+          ]
+        },
+        "claude_blocked": {
+          "selectedModel": "gemini-4-neon",
+          "abstain": false,
+          "fallback": true,
+          "blocked": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
+          "ranked": [
+            ["gemini-4-neon", 0.4956056066],
+            ["gpt-6.2-sol", 0.3444078633],
+            ["inkling-2-mini", 0.1343754603],
+            ["gpt-6.2-astra", 0.02561106985]
+          ]
+        },
+        "claude_blocked_neon_hot": {
+          "selectedModel": "gpt-6.2-sol",
+          "abstain": false,
+          "fallback": true,
+          "blocked": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
+          "ranked": [
+            ["gpt-6.2-sol", 0.5658281608],
+            ["inkling-2-mini", 0.2207656319],
+            ["gemini-4-neon", 0.1713297449],
+            ["gpt-6.2-astra", 0.04207646252]
+          ]
+        },
+        "claude_blocked_codex_hot": {
+          "selectedModel": "gemini-4-neon",
+          "abstain": false,
+          "fallback": true,
+          "blocked": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
+          "ranked": [
+            ["gemini-4-neon", 0.7001660499],
+            ["inkling-2-mini", 0.1898387226],
+            ["gpt-6.2-sol", 0.1023818456],
+            ["gpt-6.2-astra", 0.007613381918]
+          ]
+        },
+        "opus_window_exhausted": {
+          "selectedModel": "claude-sonnet-5-5",
+          "abstain": false,
+          "fallback": false,
+          "blocked": ["claude-opus-5-5"],
+          "ranked": [
+            ["claude-sonnet-5-5", 0.5907684204],
+            ["gemini-4-neon", 0.1908925849],
+            ["gpt-6.2-sol", 0.1326556972],
+            ["inkling-2-mini", 0.05175744305],
+            ["claude-haiku-5-5", 0.02406122977],
+            ["gpt-6.2-astra", 0.009864624735]
+          ]
+        },
+        "codex_blocked": {
+          "selectedModel": "claude-sonnet-5-5",
+          "abstain": false,
+          "fallback": false,
+          "blocked": ["gpt-6.2-sol", "gpt-6.2-astra"],
+          "ranked": [
+            ["claude-sonnet-5-5", 0.5217812873],
+            ["claude-opus-5-5", 0.2426527302],
+            ["gemini-4-neon", 0.1686010545],
+            ["inkling-2-mini", 0.04571345443],
+            ["claude-haiku-5-5", 0.02125147353]
+          ]
+        },
+        "all_blocked": {
+          "selectedModel": null,
+          "abstain": true,
+          "fallback": true,
+          "blocked": [
+            "claude-opus-5-5",
+            "gemini-4-neon",
+            "gpt-6.2-sol",
+            "claude-sonnet-5-5",
+            "inkling-2-mini",
+            "claude-haiku-5-5",
+            "gpt-6.2-astra"
+          ],
+          "ranked": []
+        }
+      }
+    },
+    "sub_readonly": {
+      "isSubagent": true,
+      "taskProbs": {
+        "complexity": {
+          "trivial": 0.0481839179993,
+          "simple": 0.159312650561,
+          "moderate": 0.349252164364,
+          "complex": 0.319350779057,
+          "frontier": 0.123900473118
+        },
+        "task_type": {
+          "quick_edit": 0.0101528167725,
+          "bug_fix": 0.00576266087592,
+          "refactor": 0.0202122870833,
+          "architecture": 0.0601056143641,
+          "research": 0.249633491039,
+          "code_review": 0.558061361313,
+          "debugging": 0.0247356686741,
+          "devops": 0.0167789142579,
+          "general": 0.0545572154224
+        },
+        "domain": {
+          "ml_ai": 0.115428626537,
+          "web_frontend": 0.0818622559309,
+          "backend_infra": 0.066272854805,
+          "mobile_ios": 0.0242435596883,
+          "gamedev": 0.0421297959983,
+          "general_code": 0.571820378304,
+          "non_code": 0.0982425287366
+        },
+        "is_read_only_or_review": { "true": 0.939478158951, "false": 0.060521826148 },
+        "needs_frontier": { "true": 0.329746305943, "false": 0.670253694057 },
+        "effort_tier": { "low": 0.115621127188, "medium": 0.65724593401, "high": 0.227132901549 },
+        "subagent_clarity": {
+          "clear_scoped": 0.633376896381,
+          "exploratory_open": 0.20335572958,
+          "complex_multi_step": 0.163267329335
+        }
+      },
+      "decisions": {
+        "none": {
+          "selectedModel": "inkling-2-mini",
+          "abstain": false,
+          "fallback": false,
+          "blocked": [],
+          "ranked": [
+            ["inkling-2-mini", 0.5308668498],
+            ["claude-haiku-5-5", 0.1889989944],
+            ["claude-sonnet-5-5", 0.118373297],
+            ["claude-opus-5-5", 0.07420061073],
+            ["gemini-4-neon", 0.04953023775],
+            ["gpt-6.2-sol", 0.03580312405],
+            ["gpt-6.2-astra", 0.002226886223]
+          ]
+        },
+        "claude_ultra": {
+          "selectedModel": "inkling-2-mini",
+          "abstain": false,
+          "fallback": false,
+          "blocked": [],
+          "ranked": [
+            ["inkling-2-mini", 0.5308230286],
+            ["claude-haiku-5-5", 0.1889833932],
+            ["claude-sonnet-5-5", 0.1183635257],
+            ["claude-opus-5-5", 0.07427703225],
+            ["gemini-4-neon", 0.0495261492],
+            ["gpt-6.2-sol", 0.03580016863],
+            ["gpt-6.2-astra", 0.002226702402]
+          ]
+        },
+        "google_ultra": {
+          "selectedModel": "inkling-2-mini",
+          "abstain": false,
+          "fallback": false,
+          "blocked": [],
+          "ranked": [
+            ["inkling-2-mini", 0.5308375976],
+            ["claude-haiku-5-5", 0.1889885801],
+            ["claude-sonnet-5-5", 0.1183667743],
+            ["claude-opus-5-5", 0.07419652206],
+            ["gemini-4-neon", 0.0495826113],
+            ["gpt-6.2-sol", 0.0358011512],
+            ["gpt-6.2-astra", 0.002226763516]
+          ]
+        },
+        "claude_blocked": {
+          "selectedModel": "inkling-2-mini",
+          "abstain": false,
+          "fallback": false,
+          "blocked": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
+          "ranked": [
+            ["inkling-2-mini", 0.8584146],
+            ["gemini-4-neon", 0.08009066537],
+            ["gpt-6.2-sol", 0.05789384744],
+            ["gpt-6.2-astra", 0.003600887204]
+          ]
+        },
+        "claude_blocked_neon_hot": {
+          "selectedModel": "inkling-2-mini",
+          "abstain": false,
+          "fallback": false,
+          "blocked": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
+          "ranked": [
+            ["inkling-2-mini", 0.9163636636],
+            ["gpt-6.2-sol", 0.06180209206],
+            ["gemini-4-neon", 0.01799027176],
+            ["gpt-6.2-astra", 0.003843972587]
+          ]
+        },
+        "claude_blocked_codex_hot": {
+          "selectedModel": "inkling-2-mini",
+          "abstain": false,
+          "fallback": false,
+          "blocked": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
+          "ranked": [
+            ["inkling-2-mini", 0.9022220559],
+            ["gemini-4-neon", 0.08417793077],
+            ["gpt-6.2-sol", 0.0128036506],
+            ["gpt-6.2-astra", 0.0007963627167]
+          ]
+        },
+        "opus_window_exhausted": {
+          "selectedModel": "inkling-2-mini",
+          "abstain": false,
+          "fallback": false,
+          "blocked": ["claude-opus-5-5"],
+          "ranked": [
+            ["inkling-2-mini", 0.5734145604],
+            ["claude-haiku-5-5", 0.2041468126],
+            ["claude-sonnet-5-5", 0.1278606341],
+            ["gemini-4-neon", 0.05349996805],
+            ["gpt-6.2-sol", 0.03867265897],
+            ["gpt-6.2-astra", 0.002405365838]
+          ]
+        },
+        "codex_blocked": {
+          "selectedModel": "inkling-2-mini",
+          "abstain": false,
+          "fallback": false,
+          "blocked": ["gpt-6.2-sol", "gpt-6.2-astra"],
+          "ranked": [
+            ["inkling-2-mini", 0.5518538577],
+            ["claude-haiku-5-5", 0.1964707802],
+            ["claude-sonnet-5-5", 0.123053004],
+            ["claude-opus-5-5", 0.07713401823],
+            ["gemini-4-neon", 0.05148833984]
+          ]
+        },
+        "all_blocked": {
+          "selectedModel": null,
+          "abstain": true,
+          "fallback": true,
+          "blocked": [
+            "claude-opus-5-5",
+            "gemini-4-neon",
+            "gpt-6.2-sol",
+            "claude-sonnet-5-5",
+            "inkling-2-mini",
+            "claude-haiku-5-5",
+            "gpt-6.2-astra"
+          ],
+          "ranked": []
+        }
+      }
+    }
+  }
+}

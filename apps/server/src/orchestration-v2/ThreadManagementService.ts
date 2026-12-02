@@ -73,6 +73,7 @@ import { cancelledBeforeStart } from "./RestartBackgroundNote.ts";
 import { contextBoundaryOrdinal } from "./contextBoundary.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ModelRouterService from "../router/ModelRouterService.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import { checkOutput, outputRequestProblem } from "./runOutput.ts";
 
@@ -637,6 +638,7 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
   const worktreeRestore = yield* ThreadWorktreeRestore;
+  const modelRouter = yield* ModelRouterService.ModelRouterService;
 
   const assertProviderInstanceEnabled: ThreadManagementServiceShape["assertProviderInstanceEnabled"] =
     (input) =>
@@ -831,10 +833,61 @@ const make = Effect.gen(function* () {
     }
   };
 
+  // Shadow-routes each new user turn, including a new thread's first message. Continuations,
+  // notifications and replays repeat text the router already saw.
+  const userTurn = (command: OrchestrationV2ServerCommand) => {
+    if (command.type === "thread.create") {
+      return command.initialMessage === undefined
+        ? undefined
+        : { threadId: command.threadId, prompt: command.initialMessage.text };
+    }
+    if (
+      command.type !== "message.dispatch" ||
+      command.notification !== undefined ||
+      command.delegatedCompletion !== undefined ||
+      command.idleCompaction !== undefined ||
+      command.restartContinuationOfRunId !== undefined ||
+      command.usageLimitContinuationOfRunId !== undefined ||
+      command.manualContinuationOfRunId !== undefined
+    ) {
+      return undefined;
+    }
+    return { threadId: command.threadId, prompt: command.text };
+  };
+
+  const shadowRouteUserTurn = (
+    command: OrchestrationV2ServerCommand,
+    result: Orchestrator.OrchestratorV2DispatchResult,
+  ) => {
+    const turn =
+      "createdBy" in command && command.createdBy === "user" && !result.replayed
+        ? userTurn(command)
+        : undefined;
+    const created =
+      turn === undefined
+        ? undefined
+        : result.storedEvents.find(
+            ({ event }) => event.type === "run.created" && event.threadId === turn.threadId,
+          )?.event;
+    return turn !== undefined && created?.type === "run.created"
+      ? modelRouter.recordShadowDecision({
+          kind: "chat",
+          threadId: turn.threadId,
+          runId: created.payload.id,
+          isSubagent: false,
+          // The router was trained on run ordinals as Ankiel stores them (first run is 1).
+          turnOrdinal: created.payload.ordinal,
+          prompt: turn.prompt,
+          actualSelection: created.payload.modelSelection,
+        })
+      : Effect.void;
+  };
+
   const dispatch: ThreadManagementServiceShape["dispatch"] = (command) =>
     ensureCommandTranscripts(command).pipe(
       Effect.andThen(assertDispatchTargetEnabled(command)),
       Effect.andThen(orchestrator.dispatch(command)),
+      Effect.tap((result) => shadowRouteUserTurn(command, result)),
     );
 
   const getProjectThreadRecords: ThreadManagementServiceShape["getProjectThreadRecords"] = (
@@ -1992,6 +2045,7 @@ export const layer: Layer.Layer<
 > = Layer.effect(ThreadManagementService, make).pipe(
   Layer.provide(layerLegacyV1ThreadImporterNoop),
   Layer.provide(layerThreadWorktreeRestoreNoop),
+  Layer.provide(ModelRouterService.layerDisabled),
   Layer.provide(ThreadCommandExecutor.layer),
 );
 
@@ -2000,6 +2054,7 @@ export const layerWithLegacyImporter: Layer.Layer<
   never,
   | LegacyV1ThreadImporter.LegacyV1ThreadImporter
   | ThreadWorktreeRestore
+  | ModelRouterService.ModelRouterService
   | Orchestrator.OrchestratorV2
   | ProviderSessionManager.ProviderSessionManagerV2
   | ServerSettings.ServerSettingsService
