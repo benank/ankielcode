@@ -47,6 +47,10 @@ import {
   THREAD_DETAILS_PANEL_LABEL_CLASS,
 } from "./threadDetailsPanelStyles";
 import { Menu, MenuPopup } from "../ui/menu";
+import { TodoStepList } from "./TodoStepList";
+import type { deriveActiveTodoList } from "../../session-logic";
+
+type ActiveTodoList = NonNullable<ReturnType<typeof deriveActiveTodoList>>;
 
 interface ThreadDetailsPanelProps extends Pick<
   ComponentProps<typeof ThreadDetailsCard>,
@@ -93,6 +97,8 @@ interface ThreadDetailsPanelProps extends Pick<
   ) => Promise<ProjectScriptActionResult>;
   onDeleteProjectScript: (scriptId: string) => Promise<ProjectScriptActionResult>;
   usage: ThreadDetailsUsageInput;
+  /** The working run's unfinished task list, shown until every step is done. */
+  activeTodoList: ActiveTodoList | null;
 }
 
 export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
@@ -196,11 +202,23 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
         return (
           <>
             <div className="group/details-items">
+              {visible.tasks && props.activeTodoList ? (
+                <ThreadDetailsSection
+                  headingId="thread-details-tasks-heading"
+                  title={gt("Tasks {done}/{total}", {
+                    done: props.activeTodoList.steps.filter((step) => step.status === "completed")
+                      .length,
+                    total: props.activeTodoList.steps.length,
+                  })}
+                  separated={false}
+                >
+                  <TodoStepList steps={props.activeTodoList.steps} live framed={false} />
+                </ThreadDetailsSection>
+              ) : null}
               {show.environment || show.openIn || show.scripts ? (
                 <ThreadDetailsSection
                   headingId="thread-details-workspace-heading"
                   title={gt("Workspace")}
-                  separated={false}
                   showHeading={false}
                 >
                   <div className="flex flex-col">

@@ -1,6 +1,6 @@
 import { T, Var, useGT } from "gt-react";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
-import type { EnvironmentId, OrchestrationV2ProjectedTurnItem } from "@ankielcode/contracts";
+import type { EnvironmentId, OrchestrationV2ProjectedTurnItem, RunId } from "@ankielcode/contracts";
 import {
   isJsonToolText,
   toolCallLines,
@@ -12,7 +12,7 @@ import {
 import { formatDiffCount } from "@ankielcode/client-runtime/diff-count";
 import { isJavaScriptReplTool } from "@ankielcode/shared/toolActivity";
 import { ExternalLinkIcon } from "lucide-react";
-import { memo, type ReactNode, Suspense, use } from "react";
+import { type ComponentProps, memo, type ReactNode, Suspense, use } from "react";
 
 import { useRenderedAppearance } from "../../hooks/useTheme";
 import { cn } from "../../lib/utils";
@@ -28,7 +28,12 @@ import { CommandOutputPanel, useCommandOutputStreaming } from "./CommandOutputPa
 import { resolveExternalWebLinkHref } from "./externalLinkContextMenu";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { ShellCommandBlock } from "./ShellCommandBlock";
-import { useInitialOutputReady, type TurnItemSource } from "./timelineRowContext";
+import { TodoStepList } from "./TodoStepList";
+import {
+  TimelineRowActivityCtx,
+  useInitialOutputReady,
+  type TurnItemSource,
+} from "./timelineRowContext";
 
 interface V2ItemInspectorProps {
   readonly onInitialOutputReady?: (() => void) | undefined;
@@ -241,6 +246,15 @@ function ToolCallBody(
   );
 }
 
+function TimelineTodoStepList({
+  runId,
+  ...props
+}: Omit<ComponentProps<typeof TodoStepList>, "live"> & { readonly runId: RunId | null }) {
+  const { isWorking, latestRunId } = use(TimelineRowActivityCtx);
+  // A running step from a run that already ended holds still instead of spinning forever.
+  return <TodoStepList {...props} live={isWorking && runId !== null && runId === latestRunId} />;
+}
+
 export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspectorProps) {
   const gt = useGT();
   // Command rows stream their output, including the final output, from the server.
@@ -420,13 +434,10 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
       {item.type === "system_notice" ? <StructuredValue value={item.message} /> : null}
       {item.type === "error" ? <StructuredValue value={item.failure.message} /> : null}
       {item.type === "todo_list" ? (
-        <StructuredValue
-          value={item.steps
-            .map(
-              (step) =>
-                `${step.status === "completed" ? "✓" : step.status === "running" ? "◉" : "○"} ${step.text}`,
-            )
-            .join("\n")}
+        <TimelineTodoStepList
+          steps={item.steps}
+          explanation={item.explanation}
+          runId={item.runId}
         />
       ) : null}
     </div>

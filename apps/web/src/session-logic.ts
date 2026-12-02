@@ -1200,3 +1200,22 @@ export function deriveCanInterruptRunningThread(
 }
 
 export type { TurnDiffSummary };
+
+type TodoListPlan = Extract<OrchestrationV2PlanArtifact, { readonly kind: "todo_list" }>;
+
+/** The working run's newest task list while some of it is still left to do. */
+export function deriveActiveTodoList(
+  plans: ReadonlyArray<OrchestrationV2PlanArtifact> | undefined,
+  runId: RunId | null | undefined,
+): TodoListPlan | null {
+  if (!plans || runId == null) return null;
+  const plan = plans.findLast(
+    (candidate): candidate is TodoListPlan =>
+      candidate.kind === "todo_list" && candidate.runId === runId,
+  );
+  return plan &&
+    plan.status !== "superseded" &&
+    plan.steps.some((step) => step.status !== "completed")
+    ? plan
+    : null;
+}

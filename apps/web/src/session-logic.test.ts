@@ -14,6 +14,7 @@ import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  deriveActiveTodoList,
   deriveCanInterruptRunningThread,
   deriveTimelineEntriesFromVisibleTurnItems,
   deriveTimelineEntriesFromVisibleTurnItemsWithState,
@@ -563,5 +564,45 @@ describe("incremental v2 timeline entries", () => {
     expect(next.entries.find((entry) => entry.kind === "proposed-plan")).toMatchObject({
       proposedPlan: { status: "superseded" },
     });
+  });
+});
+
+describe("deriveActiveTodoList", () => {
+  const runId = RunId.make("run-todo");
+  const todoList = (
+    id: string,
+    statuses: ReadonlyArray<"pending" | "running" | "completed">,
+    overrides: { runId?: RunId; status?: "active" | "superseded" } = {},
+  ): OrchestrationV2PlanArtifact => ({
+    id: PlanId.make(id),
+    threadId: ThreadId.make("thread-todo"),
+    runId: overrides.runId ?? runId,
+    nodeId: NodeId.make("node-todo"),
+    kind: "todo_list",
+    status: overrides.status ?? "active",
+    steps: statuses.map((status, index) => ({
+      id: `step-${index}`,
+      text: `Step ${index}`,
+      status,
+    })),
+  });
+
+  it("returns the run's newest list while steps remain", () => {
+    const plans = [todoList("old", ["pending"]), todoList("new", ["completed", "running"])];
+    expect(deriveActiveTodoList(plans, runId)?.id).toBe(PlanId.make("new"));
+  });
+
+  it("hides a finished, superseded or earlier run's list", () => {
+    expect(deriveActiveTodoList([todoList("done", ["completed", "completed"])], runId)).toBeNull();
+    expect(
+      deriveActiveTodoList([todoList("gone", ["pending"], { status: "superseded" })], runId),
+    ).toBeNull();
+    expect(
+      deriveActiveTodoList(
+        [todoList("earlier", ["pending"], { runId: RunId.make("run-old") })],
+        runId,
+      ),
+    ).toBeNull();
+    expect(deriveActiveTodoList([todoList("idle", ["pending"])], null)).toBeNull();
   });
 });
