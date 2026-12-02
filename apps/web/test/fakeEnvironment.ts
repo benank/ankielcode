@@ -228,6 +228,8 @@ export interface FakeThread {
   readonly olderSettled?: true;
   readonly id: ThreadId;
   readonly title: string;
+  readonly createdAt?: DateTime.Utc;
+  readonly updatedAt?: DateTime.Utc;
   /** Defaults to GPT-5.4 on Codex. */
   readonly modelSelection?: ModelSelection;
   /** The first is the thread's active provider thread. */
@@ -301,8 +303,8 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     hasActionableProposedPlan: false,
     itemCount: thread.items.length,
     visibleItemCount: thread.items.length,
-    createdAt: AT,
-    updatedAt: AT,
+    createdAt: thread.createdAt ?? AT,
+    updatedAt: thread.updatedAt ?? thread.createdAt ?? AT,
     archivedAt: null,
     settledOverride: thread.olderSettled ? "settled" : null,
     settledAt: thread.olderSettled ? AT : null,
@@ -338,8 +340,8 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
       forkedFrom: null,
       createdBy: shell.createdBy,
       creationSource: shell.creationSource,
-      createdAt: AT,
-      updatedAt: AT,
+      createdAt: shell.createdAt,
+      updatedAt: shell.updatedAt,
       archivedAt: null,
       settledOverride: shell.settledOverride,
       settledAt: shell.settledAt,
@@ -634,6 +636,20 @@ export function installFakeEnvironment(
 /** Commands the app dispatched to the environment, oldest first. */
 export function dispatchedCommands(): ReadonlyArray<OrchestrationV2Command> {
   return dispatched;
+}
+
+/** Updates an existing thread and pushes the new shell to the connected app. */
+export function publishFakeThreadUpdate(thread: FakeThread): void {
+  if (shellSubscriber === null) throw new Error("The app has not subscribed to the shell");
+  threads = threads.map((candidate) => (candidate.id === thread.id ? thread : candidate));
+  Effect.runSync(
+    Queue.offer(shellSubscriber, {
+      kind: "thread.updated",
+      sequence: ++sequence,
+      location: "active",
+      thread: shellOf(thread),
+    }),
+  );
 }
 
 /** Answers one RPC method with `handler` until disposed. */

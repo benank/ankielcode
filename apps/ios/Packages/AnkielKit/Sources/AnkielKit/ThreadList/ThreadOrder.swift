@@ -107,11 +107,12 @@ struct ThreadTree: Sendable {
     for root in roots where children[root] != nil {
       var rows: [Child] = []
       func visit(_ parent: String, _ depth: Int) {
-        let sorted = (children[parent] ?? []).sorted { l, r in
-          l.thread.createdAt.rawValue != r.thread.createdAt.rawValue
-            ? l.thread.createdAt.rawValue < r.thread.createdAt.rawValue : l.key < r.key
-        }
-        for child in sorted {
+        let sorted = (children[parent] ?? [])
+          .map { (facts: $0, activity: $0.thread.updatedAt.date ?? $0.createdAt) }
+          .sorted { l, r in
+            l.activity != r.activity ? l.activity > r.activity : l.facts.key < r.facts.key
+          }
+        for (child, _) in sorted {
           rootByChild[child.key] = root
           rows.append(Child(facts: child, parentKey: parent, depth: depth))
           visit(child.key, min(depth + 1, 4))

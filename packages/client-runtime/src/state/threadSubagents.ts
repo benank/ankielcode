@@ -2,10 +2,11 @@ import * as DateTime from "effect/DateTime";
 import type {
   OrchestrationV2Subagent,
   OrchestrationV2ThreadProjection,
+  ThreadId,
 } from "@ankielcode/contracts";
-import { copySorted } from "@ankielcode/shared/Array";
 
 import { isActiveSubagentStatus, isTerminalSubagentStatus } from "./subagentRuntime.ts";
+import { subagentActivityMillis } from "./threadSort.ts";
 import { resolveActiveThreadRun } from "./threadWorkflows.ts";
 import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
@@ -29,8 +30,24 @@ export interface SubagentPillSegment {
   readonly accessibilityLabel: string;
 }
 
-function orderKey(subagent: Subagent): number {
-  return DateTime.toEpochMillis(subagent.startedAt ?? subagent.updatedAt);
+export function orderSubagentsByActivity(
+  subagents: ReadonlyArray<Subagent>,
+  childUpdatedAt: (threadId: ThreadId) => DateTime.Utc | undefined,
+): ReadonlyArray<Subagent> {
+  if (subagents.length < 2) return subagents;
+  return subagents
+    .map((subagent) => ({
+      subagent,
+      timestamp: subagentActivityMillis(
+        subagent.childThreadId === null ? undefined : childUpdatedAt(subagent.childThreadId),
+        subagent.updatedAt,
+      ),
+    }))
+    .sort(
+      (left, right) =>
+        right.timestamp - left.timestamp || left.subagent.id.localeCompare(right.subagent.id),
+    )
+    .map(({ subagent }) => subagent);
 }
 
 export function deriveThreadTurnSubagents(
@@ -68,14 +85,11 @@ export function deriveThreadTurnSubagents(
     eligible.some((subagent) => subagent.runId === latestStartedRun.id);
   const runId =
     activeRun?.id ?? (latestStartedRunHasAgents ? latestStartedRun.id : latestUpdated.runId);
-  const subagents = copySorted(
-    eligible.filter(
-      (subagent) =>
-        subagent.runId === runId ||
-        isActiveSubagentStatus(subagent.status) ||
-        subagent.workflow !== undefined,
-    ),
-    (left, right) => orderKey(left) - orderKey(right) || left.id.localeCompare(right.id),
+  const subagents = eligible.filter(
+    (subagent) =>
+      subagent.runId === runId ||
+      isActiveSubagentStatus(subagent.status) ||
+      subagent.workflow !== undefined,
   );
   if (subagents.length === 0) return null;
 

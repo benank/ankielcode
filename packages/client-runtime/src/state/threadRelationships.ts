@@ -6,6 +6,7 @@ import {
 import * as DateTime from "effect/DateTime";
 
 import type { ThreadStructure } from "./models.ts";
+import { subagentActivityMillis } from "./threadSort.ts";
 
 export type ThreadRelationshipKind = "parent" | "fork" | "subagent" | "transfer";
 
@@ -20,6 +21,7 @@ export interface ThreadRelationshipEdge {
   readonly targetThreadId: ThreadId;
   readonly kind: ThreadRelationshipKind;
   readonly status: string | null;
+  readonly subagentUpdatedAt?: DateTime.Utc;
 }
 
 export interface ThreadRelationshipGraph {
@@ -109,6 +111,7 @@ export function deriveThreadRelationshipGraph(input: {
         sourceThreadId: ownerThreadId,
         targetThreadId: subagent.childThreadId,
         kind: "subagent",
+        subagentUpdatedAt: subagent.updatedAt,
         status:
           child?.activityRunStatus ??
           (child?.latestRunId != null && !isOrchestrationV2WorkActive(subagent.status)
@@ -170,17 +173,7 @@ export function threadRelationshipRowStatus(
   return thread?.activityRunStatus ?? thread?.status ?? null;
 }
 
-function threadCreatedAtMillis(node: ThreadRelationshipNode | undefined): number | null {
-  const createdAt: unknown = node?.thread?.createdAt;
-  if (!DateTime.isDateTime(createdAt)) return null;
-  const millis = DateTime.toEpochMillis(createdAt);
-  return Number.isFinite(millis) ? millis : null;
-}
-
-/**
- * Web pins the parent and distinct merge-back target before newest-created-first ordering.
- * Mobile does not share this exception; do not reuse it as the canonical relationship order.
- */
+/** Web pins the parent and distinct merge-back target ahead of other relationships. */
 export function orderWebThreadLineageRows(input: {
   readonly graph: ThreadRelationshipGraph;
   readonly rows: ReadonlyArray<ThreadRelationshipWalkRow>;
@@ -192,17 +185,19 @@ export function orderWebThreadLineageRows(input: {
     if (row.threadId === input.mergeTargetThreadId) return 1;
     return 2;
   };
+  const timestamp = (row: ThreadRelationshipWalkRow): number => {
+    const thread = input.graph.nodes.get(row.threadId)?.thread;
+    if (row.edge.kind === "subagent" && row.threadId === row.edge.targetThreadId) {
+      return subagentActivityMillis(thread?.updatedAt, row.edge.subagentUpdatedAt);
+    }
+    return thread ? DateTime.toEpochMillis(thread.createdAt) : -Infinity;
+  };
 
   return [...input.rows].sort((left, right) => {
     const rankDelta = pinRank(left) - pinRank(right);
     if (rankDelta !== 0) return rankDelta;
-    const leftCreatedAt = threadCreatedAtMillis(input.graph.nodes.get(left.threadId));
-    const rightCreatedAt = threadCreatedAtMillis(input.graph.nodes.get(right.threadId));
-    if (leftCreatedAt !== rightCreatedAt) {
-      if (leftCreatedAt === null) return 1;
-      if (rightCreatedAt === null) return -1;
-      return rightCreatedAt - leftCreatedAt;
-    }
+    const activityDelta = timestamp(right) - timestamp(left);
+    if (activityDelta) return activityDelta;
     return left.threadId < right.threadId ? -1 : left.threadId > right.threadId ? 1 : 0;
   });
 }

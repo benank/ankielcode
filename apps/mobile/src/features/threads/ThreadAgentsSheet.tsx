@@ -3,7 +3,10 @@ import {
   deriveWorkflowGroups,
   projectedSubagentsToRuntime,
 } from "@ankielcode/client-runtime/state/subagentRuntime";
-import type { ThreadTurnSubagents } from "@ankielcode/client-runtime/state/thread-subagents";
+import {
+  orderSubagentsByActivity,
+  type ThreadTurnSubagents,
+} from "@ankielcode/client-runtime/state/thread-subagents";
 import {
   isOrchestrationV2WorkActive,
   type EnvironmentId,
@@ -22,7 +25,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { AppText as Text } from "../../components/ui/AppText";
-import { environmentThreadDetails } from "../../state/threads";
+import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
 import { SubagentRow } from "./SubagentRow";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 import { SubagentStopButton } from "./SubagentStopButton";
@@ -53,7 +56,26 @@ export function ThreadAgentsSheet({ route }: StaticScreenProps<AgentsTarget>) {
   const insets = useSafeAreaInsets();
   const gt = useGT();
   const messages = useMessages();
-  const turn = useThreadTurnSubagents(target);
+  const orderedTurnAtom = useMemo(
+    () =>
+      Atom.make((get) => {
+        const turn = get(environmentThreadDetails.turnSubagentsAtom(target));
+        if (turn === null) return null;
+        const subagents = orderSubagentsByActivity(
+          turn.subagents,
+          (threadId) =>
+            get(
+              environmentThreadShells.quietThreadShellAtom({
+                environmentId: target.environmentId,
+                threadId,
+              }),
+            )?.source.updatedAt,
+        );
+        return { ...turn, subagents };
+      }),
+    [target],
+  );
+  const turn = useAtomValue(orderedTurnAtom);
   const subagents = turn?.subagents ?? [];
   const hasLiveAgent = (turn?.liveCount ?? 0) > 0;
   const workflowGroups = useMemo(

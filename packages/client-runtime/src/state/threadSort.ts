@@ -8,9 +8,20 @@ import {
   LEADING_ORDER_TIER,
   pinOrderKeyBetween,
 } from "@ankielcode/shared/pinOrderKey";
+import * as DateTime from "effect/DateTime";
 import type { EnvironmentThreadShell } from "./models.ts";
 
 export { generateSpreadPinOrderKeys, pinOrderKeyBetween } from "@ankielcode/shared/pinOrderKey";
+
+export function subagentActivityMillis(
+  threadUpdatedAt: DateTime.Utc | undefined,
+  taskUpdatedAt: DateTime.Utc | undefined,
+): number {
+  return Math.max(
+    threadUpdatedAt === undefined ? -Infinity : DateTime.toEpochMillis(threadUpdatedAt),
+    taskUpdatedAt === undefined ? -Infinity : DateTime.toEpochMillis(taskUpdatedAt),
+  );
+}
 
 export interface ThreadSortInput {
   readonly createdAt: string;

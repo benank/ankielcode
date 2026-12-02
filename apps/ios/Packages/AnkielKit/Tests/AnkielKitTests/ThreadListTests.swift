@@ -399,6 +399,24 @@ import Testing
     #expect(childRow.swipe.primary == .archive)
   }
 
+  @Test func `subagent siblings move up after new activity`() throws {
+    let parent = try thread("parent")
+    var older = try thread("older") {
+      $0.lineage = ThreadShell.Lineage(parentThreadId: parent.id, relationshipToParent: .known(.subagent), rootThreadId: parent.id)
+      $0.createdAt = self.at(1)
+      $0.updatedAt = self.at(1)
+    }
+    let newer = try thread("newer") {
+      $0.lineage = older.lineage
+      $0.createdAt = self.at(2)
+      $0.updatedAt = self.at(2)
+    }
+
+    #expect(rows(layout([parent, older, newer])).map(\.ref.threadId) == ["parent", "newer", "older"])
+    older.updatedAt = at(3)
+    #expect(rows(layout([parent, older, newer])).map(\.ref.threadId) == ["parent", "older", "newer"])
+  }
+
   @Test func `dismissed rows are hidden while their command runs`() throws {
     let built = layout([try thread("a"), try thread("b")]) { $0.hiddenKeys = ["env-1:a"] }
     #expect(keys(built) == ["folder:env-1:project-1", "b"])

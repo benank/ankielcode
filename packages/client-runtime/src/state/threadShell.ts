@@ -71,7 +71,7 @@ export interface ThreadNavigationBranch {
 export function buildThreadNavigationTree<
   T extends Pick<
     EnvironmentThreadShell,
-    "id" | "environmentId" | "lineage" | "archivedAt" | "createdAt"
+    "id" | "environmentId" | "lineage" | "archivedAt" | "updatedAt"
   >,
 >(threads: readonly T[]) {
   const byKey = new Map<string, T>();
@@ -116,7 +116,7 @@ export function buildThreadNavigationTree<
       if (children === undefined) return;
       children.sort(
         (a, b) =>
-          a.thread.createdAt.localeCompare(b.thread.createdAt) || a.key.localeCompare(b.key),
+          b.thread.updatedAt.localeCompare(a.thread.updatedAt) || a.key.localeCompare(b.key),
       );
       for (const child of children) {
         rootByChild.set(child.key, root);

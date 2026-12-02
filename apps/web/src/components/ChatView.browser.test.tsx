@@ -3,6 +3,7 @@ import { scopeProjectRef } from "@ankielcode/client-runtime/environment";
 import { ORCHESTRATION_V2_WS_METHODS, ThreadId, WS_METHODS } from "@ankielcode/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@ankielcode/contracts/settings";
 import type * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
@@ -21,6 +22,7 @@ import {
   answerRpc,
   dispatchedCommands,
   installFakeEnvironment,
+  publishFakeThreadUpdate,
   threadWithHistory,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
@@ -133,6 +135,43 @@ it("a new draft does not load its reserved thread before the server lists it", a
     .filter((url) => url.includes(`/api/orchestration/threads/${threadId}/`));
   // A 404 here marks the thread deleted, and the view never loads it once the send creates it.
   expect(threadRequests).toEqual([]);
+});
+
+it("the sidebar moves a subagent above its siblings when it becomes active again", async () => {
+  const parent = threadWithHistory("agent-parent", 1);
+  const older = {
+    ...threadWithHistory("older-agent", 1),
+    providerSubagentOf: parent.id,
+    createdAt: DateTime.makeUnsafe("2026-03-17T19:13:00.000Z"),
+  };
+  const newer = {
+    ...threadWithHistory("newer-agent", 1),
+    providerSubagentOf: parent.id,
+    createdAt: DateTime.makeUnsafe("2026-03-17T19:14:00.000Z"),
+  };
+  using _environment = installFakeEnvironment([parent, older, newer]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${parent.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const sidebarAgentTitles = () =>
+    [
+      ...document.querySelectorAll(
+        `[data-sidebar-title="${older.title}"], [data-sidebar-title="${newer.title}"]`,
+      ),
+    ].map((row) => row.getAttribute("data-sidebar-title"));
+
+  await vi.waitFor(() => expect(sidebarAgentTitles()).toEqual([newer.title, older.title]));
+  publishFakeThreadUpdate({ ...older, updatedAt: DateTime.add(newer.createdAt, { minutes: 1 }) });
+  await vi.waitFor(() => expect(sidebarAgentTitles()).toEqual([older.title, newer.title]));
 });
 
 it("a failed image-only first send of a new thread keeps the new draft", async () => {
