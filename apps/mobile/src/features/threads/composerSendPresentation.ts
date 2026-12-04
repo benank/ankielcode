@@ -30,6 +30,8 @@ const ACTION_LABEL: Record<ActiveTurnComposerAction, string> = {
 export function resolveComposerSendPresentation(
   input: {
     readonly editingQueuedMessage: boolean;
+    /** Editing a message that already ran; sending rewinds and restarts from it. */
+    readonly editingSentMessage?: boolean;
     readonly running: boolean;
     readonly canSteer: boolean;
     readonly followUpBehavior: FollowUpBehavior;
@@ -39,7 +41,9 @@ export function resolveComposerSendPresentation(
 ): ComposerSendPresentation {
   if (input.editingQueuedMessage) {
     return {
-      label: resolve(msg("Update queued message")),
+      label: input.editingSentMessage
+        ? resolve(msg("Send edited message"))
+        : resolve(msg("Update queued message")),
       icon: "checkmark",
       action: null,
       alternate: null,

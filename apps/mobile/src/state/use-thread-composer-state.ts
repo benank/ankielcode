@@ -3,7 +3,7 @@ import { errorDisplayMessage } from "@ankielcode/client-runtime/errors";
 import * as Effect from "effect/Effect";
 import * as Dialog from "../components/ui/Dialog";
 import { AuthOrchestrationOperateScope } from "@ankielcode/contracts";
-import { readEnvironmentScope } from "./session";
+import { readEnvironmentScope, useEnvironmentScope } from "./session";
 import { useAtomValue } from "@effect/atom-react";
 import { compactBeforeSendTokens } from "@ankielcode/client-runtime/state/context-window";
 import { threadRuntimeIsActive } from "@ankielcode/client-runtime/state/shell";
@@ -68,7 +68,11 @@ import {
 } from "../lib/composerImages";
 import { retainComposerAttachmentFileForPreview } from "../lib/composerAttachmentPreviewRetention";
 import { scopedThreadKey } from "../lib/scopedEntities";
-import { buildThreadFeed, createThreadFeedCache } from "../lib/threadActivity";
+import {
+  buildThreadFeed,
+  createThreadFeedCache,
+  type ThreadFeedMessage,
+} from "../lib/threadActivity";
 import {
   acknowledgedThreadMessagesAtom,
   pruneCaughtUpAcknowledgedThreadMessages,
@@ -117,14 +121,29 @@ import { DEFAULT_FOLLOW_UP_BEHAVIOR } from "../lib/followUpBehavior";
 import { mobilePreferencesAtom } from "./preferences";
 import { environmentThreadDetails } from "./threads";
 import {
+  beginSentMessageEdit,
   endQueuedRunEdit,
   getQueuedRunEdit,
+  markSentMessageEditRewound,
   queuedEditDraftKey,
   removeQueuedRunEditAttachment,
   resolveQueuedEditPayload,
   startQueuedRunEditSave,
   useQueuedRunEdit,
+  type QueuedRunEdit,
 } from "./queued-run-edit";
+import {
+  deriveAvailableRevertTurnCounts,
+  deriveRewindTurnCountByUserMessageId,
+  findRevertCheckpoint,
+  waitForRevertedMessage,
+} from "@ankielcode/client-runtime/state/thread-rewind";
+import {
+  rewindFileRestore,
+  turnHasChanges,
+} from "@ankielcode/client-runtime/state/thread-repositories";
+import type { ThreadCheckpointSummary } from "@ankielcode/client-runtime/state/thread-checkpoints";
+import { EMPTY_THREAD_HISTORY_META } from "@ankielcode/client-runtime/state/thread-history-merge";
 import { msg, useLocale, useMessages } from "gt-react-native";
 import { m } from "../i18n/messages";
 import { setPendingConnectionError } from "./use-remote-environment-registry";
@@ -154,6 +173,29 @@ function setKeepFullHistory(threadKey: string, keep: boolean) {
 }
 
 const EMPTY_THREAD_SEQUENCE_ATOM = Atom.make(0);
+const EMPTY_CHECKPOINT_SUMMARIES_ATOM = Atom.make<ReadonlyArray<ThreadCheckpointSummary>>([]);
+const EMPTY_THREAD_HISTORY_ATOM = Atom.make(EMPTY_THREAD_HISTORY_META);
+const NO_REWIND_TARGETS: ReadonlyMap<MessageId, number> = new Map();
+
+/** Resolves with whether to restore files too, or null when the user backs out. */
+function confirmSentMessageRewind() {
+  return new Promise<boolean | null>((resolve) => {
+    Dialog.alert(
+      m(msg("Edit from here?")),
+      m(
+        msg(
+          "Sending rewinds the chat to before this message and continues from your edit. “Revert files too” also undoes later edits to files.",
+        ),
+      ),
+      [
+        { text: m(msg("Cancel")), style: "cancel", onPress: () => resolve(null) },
+        { text: m(msg("Revert files too")), style: "destructive", onPress: () => resolve(true) },
+        { text: m(msg("Keep changes")), onPress: () => resolve(false) },
+      ],
+      { cancelable: true, onDismiss: () => resolve(null) },
+    );
+  });
+}
 
 export function appendReviewCommentToDraft(input: {
   readonly environmentId: EnvironmentId;
@@ -250,6 +292,24 @@ export function useThreadComposerState(input: {
     label: "edit queued message",
     reportFailure: false,
   });
+  const revertCheckpoint = useAtomCommand(threadEnvironment.revertCheckpoint, {
+    label: "rewind thread",
+    reportFailure: false,
+  });
+  const startEditedTurn = useAtomCommand(threadEnvironment.startTurn, {
+    label: "send edited message",
+    reportFailure: false,
+  });
+  const checkpointSummaries = useAtomValue(
+    selectedThreadDetailRef === null
+      ? EMPTY_CHECKPOINT_SUMMARIES_ATOM
+      : environmentThreadDetails.checkpointSummariesAtom(selectedThreadDetailRef),
+  );
+  const threadHistory = useAtomValue(
+    selectedThreadDetailRef === null
+      ? EMPTY_THREAD_HISTORY_ATOM
+      : environmentThreadDetails.historyAtom(selectedThreadDetailRef),
+  );
   const [isSavingQueuedEdit, setIsSavingQueuedEdit] = useState(false);
   const savingQueuedEditRef = useRef(false);
   const startingSideChatRef = useRef(false);
@@ -485,6 +545,230 @@ export function useThreadComposerState(input: {
     ? (selectedThreadRuntime?.activeRunId ?? null)
     : null;
 
+  const canOperateSelectedThread = useEnvironmentScope(
+    selectedThreadShell?.environmentId ?? null,
+    AuthOrchestrationOperateScope,
+  );
+  const selectedThreadProvider = serverConfig?.providers.find(
+    (provider) =>
+      provider.instanceId === selectedThreadProjection?.projection.thread.modelSelection.instanceId,
+  );
+  // Message id -> the run ordinal its edit rewinds to; a message absent here cannot be edited.
+  const sentMessageRewindTurnCounts: ReadonlyMap<MessageId, number> =
+    selectedThreadShell === null ||
+    selectedThreadShell === undefined ||
+    selectedThreadProjection === null ||
+    selectedThreadShell.lineage.relationshipToParent === "subagent" ||
+    selectedThreadProvider?.supportsConversationRollback === false ||
+    !canOperateSelectedThread ||
+    // Edit is off mid-turn; a fresh map per streamed update would re-render every row.
+    activeThreadBusy
+      ? NO_REWIND_TARGETS
+      : deriveRewindTurnCountByUserMessageId({
+          entries: selectedThreadFeed.flatMap((entry) =>
+            entry.type === "message"
+              ? [
+                  {
+                    runId: entry.message.runId,
+                    inherited: entry.message.visibility === "inherited",
+                    ...(entry.message.role === "user"
+                      ? {
+                          userMessage: {
+                            id: entry.message.id,
+                            inputIntent: entry.message.inputIntent,
+                          },
+                        }
+                      : {}),
+                  },
+                ]
+              : [],
+          ),
+          checkpoints: checkpointSummaries,
+          // A paged history window cannot identify the first loaded run as the thread start.
+          threadStartCheckpointAvailable:
+            !threadHistory.hasMoreHistory &&
+            findRevertCheckpoint(selectedThreadProjection.projection, 0) !== undefined,
+          availableRevertTurnCounts: deriveAvailableRevertTurnCounts(
+            selectedThreadProjection.projection,
+          ),
+          unsettledRunId: activeRunId,
+        });
+
+  const beginEditSentMessage = (message: ThreadFeedMessage) => {
+    if (!selectedThreadShell || selectedThreadKey === null || message.runId === null) return;
+    const turnCount = sentMessageRewindTurnCounts.get(message.id);
+    if (turnCount === undefined || savingQueuedEditRef.current) return;
+    beginSentMessageEdit(selectedThreadKey, {
+      runId: message.runId,
+      messageId: message.id,
+      originalText: message.text,
+      existingAttachments: message.attachments,
+      ...(message.context ? { context: message.context } : {}),
+      followsThreadSelection: true,
+      rewind: { turnCount },
+    });
+  };
+
+  const saveSentMessageEdit = async (
+    thread: NonNullable<typeof selectedThreadShell>,
+    edit: QueuedRunEdit & { readonly rewind: NonNullable<QueuedRunEdit["rewind"]> },
+    draft: ReturnType<typeof getComposerDraftSnapshot>,
+    text: string,
+  ) => {
+    const threadKey = scopedThreadKey(thread.environmentId, thread.id);
+    const threadRef = { environmentId: thread.environmentId, threadId: thread.id };
+    const { turnCount } = edit.rewind;
+    if (!edit.rewind.rewound && threadRuntimeIsActive(selectedThreadRuntime)) {
+      Dialog.alert(
+        m(msg("Message not sent")),
+        m(msg("Stop the current turn before sending an edited message.")),
+      );
+      return;
+    }
+    const projection = selectedThreadProjection?.projection ?? null;
+    const checkpoint = findRevertCheckpoint(projection, turnCount);
+    let restoreFiles = false;
+    const rolledBackRunIds = new Set(
+      projection?.runs.flatMap((run) => (run.status === "rolled_back" ? [run.id] : [])),
+    );
+    // Ask only when the turns being undone changed files and a snapshot can restore them.
+    if (
+      !edit.rewind.rewound &&
+      checkpointSummaries.some(
+        (summary) =>
+          summary.checkpointTurnCount > turnCount &&
+          !rolledBackRunIds.has(summary.runId) &&
+          turnHasChanges(summary),
+      ) &&
+      // The server refuses file restore outside an isolated worktree.
+      projection !== null &&
+      thread.worktreePath &&
+      rewindFileRestore({ projection, checkpoint, taskFolder: undefined }) === "files"
+    ) {
+      const choice = await confirmSentMessageRewind();
+      if (choice === null) return;
+      restoreFiles = choice;
+    }
+    const finishSave = startQueuedRunEditSave(threadKey);
+    if (finishSave === null) return;
+    savingQueuedEditRef.current = true;
+    setIsSavingQueuedEdit(true);
+    const fail = (title: string, error: unknown) => {
+      savingQueuedEditRef.current = false;
+      setIsSavingQueuedEdit(false);
+      finishSave(false);
+      Dialog.alert(
+        title,
+        errorDisplayMessage(error, m) ?? m(msg("Your edit is still in the composer.")),
+      );
+    };
+    const prepared = await settlePromise(() =>
+      Effect.runPromise(
+        prepareTurnAttachments({
+          environmentId: thread.environmentId,
+          attachments: draft.attachments,
+          supportsImageUploads:
+            selectedEnvironmentRuntime?.serverConfig?.environment.capabilities !== undefined,
+          uploadAttachment: (attachment) =>
+            uploadComposerAttachmentShared(thread.environmentId, attachment),
+        }),
+      ),
+    );
+    if (AsyncResult.isFailure(prepared)) {
+      fail(m(msg("Message not sent")), squashAtomCommandFailure(prepared));
+      return;
+    }
+    if (prepared.value.status !== "ready") {
+      savingQueuedEditRef.current = false;
+      setIsSavingQueuedEdit(false);
+      finishSave(false);
+      return;
+    }
+    const payload = resolveQueuedEditPayload({
+      edit,
+      draftContext: draft.context,
+      draftAttachments: draft.attachments,
+      uploaded: prepared.value.attachments,
+    });
+    if (!edit.rewind.rewound) {
+      const requestId = CommandId.make(uuidv4());
+      const rewound = await settlePromise(() =>
+        waitForRevertedMessage({
+          registry: appAtomRegistry,
+          threadAtom: environmentThreadDetails.stateAtom(threadRef),
+          turnCount,
+          requestId,
+          resolve: m,
+          revert: async () => {
+            const result = await revertCheckpoint({
+              environmentId: thread.environmentId,
+              input: {
+                commandId: requestId,
+                threadId: thread.id,
+                turnCount,
+                restoreFiles,
+                ...(checkpoint === undefined
+                  ? {}
+                  : { checkpointId: checkpoint.id, scopeId: checkpoint.scopeId }),
+              },
+            });
+            if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+          },
+        }),
+      );
+      if (AsyncResult.isFailure(rewound)) {
+        fail(m(msg("Could not rewind the thread")), squashAtomCommandFailure(rewound));
+        return;
+      }
+      markSentMessageEditRewound(threadKey, edit.runId);
+      if (rewound.value.length > 0) {
+        Dialog.alert(
+          m(msg("Some repositories were not rewound")),
+          m(
+            msg(
+              "{count, plural, one {{repositories} had no snapshot from before these turns, so it keeps the changes.} other {{repositories} had no snapshot from before these turns, so they keep the changes.}}",
+              { repositories: rewound.value.join(", "), count: rewound.value.length },
+            ),
+          ),
+        );
+      }
+    }
+    const metadata = makeQueuedMessageMetadata();
+    const started = await startEditedTurn({
+      environmentId: thread.environmentId,
+      input: {
+        threadId: thread.id,
+        commandId: CommandId.make(metadata.commandId),
+        createdAt: metadata.createdAt,
+        message: {
+          messageId: MessageId.make(metadata.messageId),
+          role: "user",
+          ...serializeComposerMessageForServer(
+            restoreAttachmentOnlyBootstrapPrompt(text, payload.attachments.length > 0),
+            payload.context,
+          ),
+          attachments: payload.attachments,
+        },
+        modelSelection: draft.modelSelection ?? thread.modelSelection,
+        runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+      },
+    });
+    if (started._tag === "Failure") {
+      // The rewind already landed; sending again only starts the turn.
+      fail(m(msg("Message not sent")), squashAtomCommandFailure(started));
+      return;
+    }
+    savingQueuedEditRef.current = false;
+    setIsSavingQueuedEdit(false);
+    if (finishSave(true)) {
+      clearComposerDraft(queuedEditDraftKey(threadKey, edit.runId), {
+        deferAttachmentCleanup: true,
+      });
+    }
+    scheduleUnusedComposerAttachmentCleanup(draft.attachments);
+  };
+
   const cancelQueuedRunEdit = () => {
     if (selectedThreadKey === null || savingQueuedEditRef.current) return;
     endQueuedRunEdit(selectedThreadKey);
@@ -508,7 +792,12 @@ export function useThreadComposerState(input: {
       edit.existingAttachments.length === 0 &&
       draft.attachments.length === 0
     ) {
-      Dialog.alert(m(msg("Add a message")), m(msg("A queued message cannot be left empty.")));
+      Dialog.alert(
+        m(msg("Add a message")),
+        edit.rewind
+          ? m(msg("An edited message cannot be left empty."))
+          : m(msg("A queued message cannot be left empty.")),
+      );
       return;
     }
     if (
@@ -526,6 +815,18 @@ export function useThreadComposerState(input: {
       return;
     }
     // A queued message stays in its thread, so saving `/side` would send it to main.
+    if (parseSideChatCommand(text) && edit.rewind) {
+      Dialog.alert(
+        m(msg("Message not sent")),
+        m(
+          msg("An edited message can't start a side chat. Remove {side} or {btw} to send it.", {
+            side: "/side",
+            btw: "/btw",
+          }),
+        ),
+      );
+      return;
+    }
     if (parseSideChatCommand(text)) {
       Dialog.alert(
         m(msg("Queued message not updated")),
@@ -536,6 +837,10 @@ export function useThreadComposerState(input: {
           }),
         ),
       );
+      return;
+    }
+    if (edit.rewind) {
+      await saveSentMessageEdit(thread, { ...edit, rewind: edit.rewind }, draft, text);
       return;
     }
     const finishSave = startQueuedRunEditSave(threadKey);
@@ -1073,6 +1378,8 @@ export function useThreadComposerState(input: {
     resumableRunId,
     canResume,
     queuedRunEdit,
+    sentMessageRewindTurnCounts,
+    beginEditSentMessage,
     isSavingQueuedEdit,
     cancelQueuedRunEdit,
     onRemoveQueuedEditAttachment,

@@ -7,6 +7,7 @@ import type {
   UploadChatAttachment,
 } from "@ankielcode/contracts";
 import * as Equal from "effect/Equal";
+import { Atom } from "effect/reactivity";
 import { useAtomValue } from "@effect/atom-react";
 import { msg } from "gt-react-native";
 import { stripAttachmentOnlyBootstrapPrompt } from "@ankielcode/shared/composerContextReferences";
@@ -41,6 +42,29 @@ export interface QueuedRunEdit {
   readonly context?: OrchestrationMessageContext;
   /** Removing a server attachment changes the message even when the draft looks untouched. */
   readonly removedExistingAttachment?: true;
+  /**
+   * Set when editing a message that already ran: sending rewinds the thread to `turnCount`
+   * and starts a new turn. `rewound` records a rewind that landed before the start failed.
+   */
+  readonly rewind?: { readonly turnCount: number; readonly rewound?: true };
+}
+
+// A sent message's run never returns to the queue, so its edit ends only on send or cancel.
+const SENT_MESSAGE_RUNS: QueuedRunsAtom = Atom.make(null);
+
+export function beginSentMessageEdit(
+  threadKey: string,
+  edit: QueuedRunEdit & { readonly rewind: { readonly turnCount: number } },
+): void {
+  beginQueuedRunEdit(threadKey, edit, SENT_MESSAGE_RUNS);
+}
+
+export function markSentMessageEditRewound(threadKey: string, runId: RunId): void {
+  queuedRunEdits.update(threadKey, (edit) =>
+    edit.runId === runId && edit.rewind
+      ? { ...edit, rewind: { ...edit.rewind, rewound: true } }
+      : edit,
+  );
 }
 
 const queuedRunEdits = makeQueuedRunEditStore<QueuedRunEdit>({

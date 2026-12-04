@@ -1078,6 +1078,8 @@ function ThreadRouteContent(
           activeThreadBusy={composer.activeThreadBusy}
           canStopThread={awaitingBootstrapTurn || composer.interruptibleRunId !== null}
           queuedRunEdit={composer.queuedRunEdit}
+          sentMessageRewindTurnCounts={composer.sentMessageRewindTurnCounts}
+          onEditSentMessage={composer.beginEditSentMessage}
           composerDraftKey={composer.composerDraftKey}
           followUpBehavior={composer.followUpBehavior}
           canSteerActiveTurn={composer.canSteerActiveTurn}

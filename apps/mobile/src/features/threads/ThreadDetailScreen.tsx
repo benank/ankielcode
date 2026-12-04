@@ -178,6 +178,7 @@ import type {
   PendingApproval,
   PendingUserInput,
   ThreadFeedEntry,
+  ThreadFeedMessage,
   ThreadFeedLatestRun,
 } from "../../lib/threadActivity";
 import { PendingApprovalCard } from "./PendingApprovalCard";
@@ -280,6 +281,8 @@ export interface ThreadDetailScreenProps {
   readonly activeThreadBusy: boolean;
   readonly canStopThread: boolean;
   readonly queuedRunEdit: QueuedRunEdit | null;
+  readonly sentMessageRewindTurnCounts: ReadonlyMap<MessageId, number>;
+  readonly onEditSentMessage: (message: ThreadFeedMessage) => void;
   readonly composerDraftKey: string | null;
   readonly followUpBehavior: FollowUpBehavior;
   readonly canSteerActiveTurn: boolean;
@@ -1556,6 +1559,13 @@ function ThreadDetailBody(
                       ? null
                       : handleEditPendingMessage
                   }
+                  sentMessageRewindTurnCounts={props.sentMessageRewindTurnCounts}
+                  // Like a pending edit, an open question owns the composer.
+                  onEditSentMessage={
+                    isProviderSubagent || pendingMessageEditBlocked || props.activeThreadBusy
+                      ? null
+                      : props.onEditSentMessage
+                  }
                   contentPresentation={props.contentPresentation}
                   threadTitle={props.selectedThread.title}
                   latestRun={props.activityRun}
@@ -1719,6 +1729,7 @@ function ThreadDetailBody(
                       >
                         <ComposerQueuedEditBanner
                           saving={props.isSavingQueuedEdit}
+                          sent={props.queuedRunEdit.rewind !== undefined}
                           onCancel={() => {
                             voiceInputSession.cancel(props.composerDraftKey);
                             props.onCancelQueuedRunEdit();
@@ -1972,6 +1983,7 @@ function ThreadDetailBody(
                           props.queuedRunEdit === null
                             ? null
                             : {
+                                sent: props.queuedRunEdit.rewind !== undefined,
                                 existingAttachments: props.queuedRunEdit.existingAttachments,
                                 saving: props.isSavingQueuedEdit,
                                 onRemoveExistingAttachment: props.onRemoveQueuedEditAttachment,

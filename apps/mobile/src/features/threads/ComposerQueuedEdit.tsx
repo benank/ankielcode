@@ -11,6 +11,8 @@ import { assetImageSource } from "../../lib/assetImageSource";
 
 export function ComposerQueuedEditBanner(props: {
   readonly saving: boolean;
+  /** Editing a message that already ran: sending restarts the thread from it. */
+  readonly sent: boolean;
   readonly onCancel: () => void;
 }) {
   const gt = useGT();
@@ -18,12 +20,18 @@ export function ComposerQueuedEditBanner(props: {
     <View className="flex-row items-center gap-2 px-4 pb-2">
       <SymbolView name="pencil" size={12} tintColorClassName="accent-foreground-muted" />
       <Text className="min-w-0 flex-1 text-xs text-foreground-muted" numberOfLines={1}>
-        <T>Editing queued message</T>
+        {props.sent ? (
+          <T>Editing message · Sending restarts from here</T>
+        ) : (
+          <T>Editing queued message</T>
+        )}
       </Text>
       <Button
         label={gt("Cancel")}
         tone="text"
-        accessibilityLabel={gt("Cancel editing queued message")}
+        accessibilityLabel={
+          props.sent ? gt("Cancel editing message") : gt("Cancel editing queued message")
+        }
         disabled={props.saving}
         onPress={props.onCancel}
       />

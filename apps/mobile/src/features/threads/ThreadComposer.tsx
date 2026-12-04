@@ -171,6 +171,8 @@ export interface ThreadComposerProps {
   readonly interactionLocked?: boolean;
   readonly draftKey?: string;
   readonly queuedEdit?: {
+    /** Editing a message that already ran rather than a queued one. */
+    readonly sent: boolean;
     readonly existingAttachments: ReadonlyArray<ChatAttachment>;
     readonly saving: boolean;
     readonly onRemoveExistingAttachment: (attachmentId: string) => void;
@@ -392,6 +394,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const sendPresentation = resolveComposerSendPresentation(
     {
       editingQueuedMessage: queuedEdit !== null,
+      editingSentMessage: queuedEdit?.sent === true,
       running: props.activeThreadBusy && !draftRunsLocally,
       canSteer: props.canSteerActiveTurn,
       followUpBehavior: props.followUpBehavior,
