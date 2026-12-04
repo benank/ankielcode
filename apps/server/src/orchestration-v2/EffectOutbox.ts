@@ -8,6 +8,7 @@ import {
   NonNegativeInt,
   ProviderSessionId,
   RunAttemptId,
+  ProjectId,
   ProviderApprovalDecision,
   ProviderUserInputAnswers,
   ProviderThreadId,
@@ -98,6 +99,9 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     providerSessionId: ProviderSessionId,
     requestId: RuntimeRequestId,
     decision: Schema.optional(ProviderApprovalDecision),
+    projectApproval: Schema.optional(
+      Schema.Struct({ projectId: ProjectId, command: Schema.String }),
+    ),
     feedback: Schema.optional(Schema.String),
     answers: Schema.optional(ProviderUserInputAnswers),
   }),

@@ -464,6 +464,10 @@ interface PendingOpenCodeRequest {
   readonly turnItemId: OrchestrationV2TurnItem["id"];
   readonly requestKind: OpenCodePermissionRequestKind | "user_input";
   readonly createdAt: DateTime.Utc;
+  readonly projectApproval?: Pick<
+    Extract<OrchestrationV2TurnItem, { type: "approval_request" }>,
+    "projectApprovalCommand" | "options"
+  >;
   readonly permission?: PermissionRequest;
   readonly question?: QuestionRequest;
 }
@@ -2035,11 +2039,13 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             title: permission.permission,
             type: "approval_request",
             requestId: pending.requestId,
+            ...pending.projectApproval,
             requestKind: pending.requestKind === "user_input" ? "command" : pending.requestKind,
             prompt:
-              permission.patterns.length === 0
+              pending.projectApproval?.projectApprovalCommand ??
+              (permission.patterns.length === 0
                 ? permission.permission
-                : permission.patterns.join("\n"),
+                : permission.patterns.join("\n")),
           };
         };
 
@@ -2052,6 +2058,26 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
         ) {
           if (pendingRequestsByNativeId.has(nativeRequestId)) return;
           const { state, turn, subagent } = owner;
+          const permission = request.type === "permission" ? request.value : undefined;
+          const command =
+            permission?.permission === "bash" ? permission.metadata.command : undefined;
+          const projectApproval = yield* ProviderHost.projectCommandApproval(
+            host.settings.get,
+            turn.appThread.projectId,
+            typeof command === "string" ? command : undefined,
+          );
+          if (projectApproval.approved) {
+            const delivery = yield* sdkCall(
+              "permission.reply",
+              { requestID: nativeRequestId, reply: "once" },
+              (signal) =>
+                client.permission.reply({ requestID: nativeRequestId, reply: "once" }, { signal }),
+            ).pipe(Effect.timeout("10 seconds"), Effect.option);
+            if (Option.isSome(delivery)) {
+              rememberSettledRequest(nativeRequestId);
+              return;
+            }
+          }
           const now = yield* DateTime.now;
           const requestId = yield* idAllocator.allocate.runtimeRequest({
             driver: OPENCODE_PROVIDER,
@@ -2082,6 +2108,9 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             parentNodeId: subagent?.nodeId ?? turn.rootNodeId,
             turnItemId,
             requestKind,
+            ...(projectApproval.fields === undefined
+              ? {}
+              : { projectApproval: projectApproval.fields }),
             createdAt: now,
             ...(request.type === "permission"
               ? { permission: request.value }

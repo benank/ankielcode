@@ -10025,6 +10025,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
 
       const approvalTurnItem = context.item;
+      let projectApproval: { projectId: ProjectId; command: string } | undefined;
+      if (command.decision === "acceptForProject") {
+        const thread = yield* projectionStore
+          .getThread(command.threadId)
+          .pipe(mapDispatchError(command));
+        if (
+          providerSessionId === null ||
+          thread.projectId === null ||
+          runtimeRequest.kind !== "command" ||
+          approvalTurnItem?.type !== "approval_request" ||
+          approvalTurnItem.requestKind !== "command" ||
+          !approvalTurnItem.projectApprovalCommand ||
+          !approvalTurnItem.options?.some((option) => option.decision === "acceptForProject")
+        ) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "This request does not support project command approvals.",
+          });
+        }
+        projectApproval = {
+          projectId: thread.projectId,
+          command: approvalTurnItem.projectApprovalCommand,
+        };
+      }
       const resolvedNodeStatus =
         command.decision === "decline" || command.decision === "cancel"
           ? ("cancelled" as const)
@@ -10326,7 +10351,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             type: "runtime-request.respond",
             providerSessionId,
             requestId: command.requestId,
-            ...(command.decision === undefined ? {} : { decision: command.decision }),
+            ...(projectApproval === undefined ? {} : { projectApproval }),
+            ...(command.decision === undefined
+              ? {}
+              : { decision: projectApproval === undefined ? command.decision : "accept" }),
             ...(command.feedback === undefined ? {} : { feedback: command.feedback }),
             ...(answers === undefined ? {} : { answers }),
           },

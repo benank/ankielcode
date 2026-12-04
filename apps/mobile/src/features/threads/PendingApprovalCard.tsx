@@ -1,3 +1,4 @@
+import { IconButton } from "../../components/ui/IconButton";
 import { Button } from "../../components/ui/Button";
 import type {
   ProviderApprovalDecision,
@@ -29,7 +30,8 @@ export interface PendingApprovalCardProps {
 
 function optionTone(decision: ProviderApprovalDecision) {
   if (decision === "accept") return "primary" as const;
-  if (decision === "acceptForSession") return "secondary" as const;
+  if (decision === "acceptForSession" || decision === "acceptForProject")
+    return "secondary" as const;
   return "text" as const;
 }
 
@@ -44,6 +46,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
       label: gt("Decline", { $context: "verb, rejects the approval request" }),
     },
   ];
+  const cancel = options.find((option) => option.decision === "cancel");
   const warning = options.find((option) => option.warning)?.warning;
   const canRespond = props.approval.responseCapability === "live";
   const disabled = !canRespond || props.respondingApprovalId === props.approval.requestId;
@@ -55,6 +58,18 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
         <Text className="min-w-0 flex-1 font-ankiel-medium text-base text-foreground">
           {approvalHeading(props.approval, m)}
         </Text>
+        {canRespond && (cancel !== undefined || props.approval.options === undefined) ? (
+          <IconButton
+            icon="xmark"
+            accessibilityLabel={
+              cancel?.label && cancel.label !== "Cancel"
+                ? cancel.label
+                : gt("Cancel approval request")
+            }
+            disabled={disabled || !props.canOperateThread}
+            onPress={() => void props.onRespond(props.approval.requestId, "cancel")}
+          />
+        ) : null}
       </View>
       {props.approval.appName ? (
         <Text className="font-sans text-sm text-foreground-muted">{props.approval.appName}</Text>
@@ -97,16 +112,22 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
         <Text className="font-sans text-xs leading-normal text-foreground-muted">{warning}</Text>
       ) : null}
       <View className="gap-2">
-        {options.map((option) => (
-          <Button
-            key={option.decision}
-            label={option.label}
-            tone={optionTone(option.decision)}
-            disabled={disabled || !props.canOperateThread}
-            onPress={() => void props.onRespond(props.approval.requestId, option.decision)}
-            fullWidth
-          />
-        ))}
+        {options
+          .filter((option) => option.decision !== "cancel")
+          .map((option) => (
+            <Button
+              key={option.decision}
+              label={
+                option.decision === "acceptForProject"
+                  ? gt("Always approve in this project")
+                  : option.label
+              }
+              tone={optionTone(option.decision)}
+              disabled={disabled || !props.canOperateThread}
+              onPress={() => void props.onRespond(props.approval.requestId, option.decision)}
+              fullWidth
+            />
+          ))}
       </View>
       {!props.canOperateThread ? (
         <Text className="font-sans text-xs text-foreground-muted">

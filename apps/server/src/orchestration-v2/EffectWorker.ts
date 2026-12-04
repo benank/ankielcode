@@ -499,6 +499,9 @@ export const layerExecutor: Layer.Layer<
                 threadId: effect.threadId,
                 providerSessionId: effect.request.providerSessionId,
                 requestId: effect.request.requestId,
+                ...(effect.request.projectApproval === undefined
+                  ? {}
+                  : { projectApproval: effect.request.projectApproval }),
                 ...(effect.request.decision === undefined
                   ? {}
                   : { decision: effect.request.decision }),

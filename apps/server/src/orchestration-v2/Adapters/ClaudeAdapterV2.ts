@@ -241,6 +241,7 @@ import {
 } from "@ankielcode/provider-core/server/failure";
 import { turnScopedSelectionTransition } from "@ankielcode/provider-core/server/selectionTransition";
 import { providerMessageTextWithAttachmentPaths } from "@ankielcode/provider-core/server/attachmentPrompt";
+import * as ProviderHost from "@ankielcode/provider-core/server/ProviderHost";
 import * as ProviderAdapter from "@ankielcode/provider-core/server/ProviderAdapter";
 import {
   ProviderAdapterDriverCreateError,
@@ -6045,6 +6046,9 @@ export interface ClaudeAdapterV2Options {
 export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   adapterOptions: ClaudeAdapterV2Options,
 ) {
+  const approvalHost = Option.getOrUndefined(
+    yield* Effect.serviceOption(ProviderHost.ProviderHost),
+  );
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
@@ -9510,6 +9514,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           readonly appName?: string;
           readonly options?: ReadonlyArray<ProviderApprovalOption>;
           readonly presentation?: ReturnType<typeof claudeApprovalPresentation>;
+          readonly projectApprovalCommand?: string;
 
           readonly questions?: ReadonlyArray<OrchestrationV2UserInputQuestion>;
         }) {
@@ -9601,8 +9606,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   requestKind: input.requestKind as ProviderRequestKind,
                   ...(input.prompt === undefined ? {} : { prompt: input.prompt }),
                   ...(input.appName === undefined ? {} : { appName: input.appName }),
-                  ...(input.options === undefined ? {} : { options: input.options }),
                   ...input.presentation,
+                  ...(input.options === undefined ? {} : { options: input.options }),
+                  ...(input.projectApprovalCommand === undefined
+                    ? {}
+                    : { projectApprovalCommand: input.projectApprovalCommand }),
                 }
               : {
                   type: "user_input_request" as const,
@@ -13390,17 +13398,41 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             callbackOptions.description ??
             callbackOptions.decisionReason ??
             summarizeClaudeToolRequest(toolName, nativeToolInput);
+          const presentation = claudeApprovalPresentation({
+            permissionMode: context.queryPolicy.permissionMode,
+            prompt,
+            callbackOptions,
+          });
+          const projectApproval = yield* ProviderHost.projectCommandApproval(
+            approvalHost?.settings.get,
+            context.input.appThread.projectId,
+            toolName === "Bash" &&
+              typeof command === "string" &&
+              callbackOptions.suppressAlwaysAllowRule !== true &&
+              presentation.fullAccessOverride !== "provider_check"
+              ? command
+              : undefined,
+            presentation.options,
+          );
+          if (projectApproval.approved) {
+            return permissionResultFromDecision({
+              toolName,
+              toolInput,
+              toolUseID: callbackOptions.toolUseID,
+              decision: "accept",
+            });
+          }
           const artifacts = yield* buildApprovalRequestArtifacts({
             context,
             nativeItemId: nativeRequestId,
             nativeRequestId,
             requestKind,
             prompt,
-            presentation: claudeApprovalPresentation({
-              permissionMode: context.queryPolicy.permissionMode,
-              prompt,
-              callbackOptions,
-            }),
+            presentation,
+            ...(projectApproval.fields === undefined
+              ? {}
+              : { options: projectApproval.fields.options }),
+            ...projectApproval.fields,
           });
           const decision = yield* Deferred.make<ClaudeApprovalResponse, never>();
           yield* Ref.update(pendingRuntimeRequests, (current) => {

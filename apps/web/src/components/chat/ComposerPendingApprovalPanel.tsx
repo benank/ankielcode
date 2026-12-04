@@ -5,11 +5,12 @@ import {
   fullAccessOverrideExplanation,
 } from "@ankielcode/client-runtime/state/thread-requests";
 import { msg, T, useMessages } from "gt-react";
-import { TriangleAlertIcon } from "lucide-react";
+import { TriangleAlertIcon, XIcon } from "lucide-react";
 import { memo } from "react";
 import { type PendingApproval } from "../../session-logic";
 import { PixelStatus } from "../PixelStatus";
-import { InlineButton } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
 import { composerFloatingLayerProps } from "./composerEventScope";
@@ -48,6 +49,9 @@ export const ComposerPendingApprovalPanel = memo(function ComposerPendingApprova
   const canRespond = approval.responseCapability === "live";
   const Detail = approval.requestKind === "mcp-elicitation" ? "span" : "code";
   const warning = approval.options?.find((option) => option.warning)?.warning;
+  const cancel = approval.options?.find((option) => option.decision === "cancel");
+  const cancelLabel =
+    cancel?.label && cancel.label !== "Cancel" ? cancel.label : m(msg("Cancel approval request"));
 
   return (
     <div
@@ -56,33 +60,59 @@ export const ComposerPendingApprovalPanel = memo(function ComposerPendingApprova
       role="group"
       data-approval-popup="true"
     >
-      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-        <PixelStatus kind="attention" />
-        <span className="text-sm font-medium text-foreground">{label}</span>
-        {approval.appName ? (
-          <span className="min-w-0 truncate text-xs text-muted-foreground">{approval.appName}</span>
-        ) : null}
-        {approval.fullAccessOverride ? (
-          <Popover>
-            <PopoverTrigger openOnHover render={<InlineButton tone="muted" />}>
-              {m(FULL_ACCESS_OVERRIDE_QUESTION)}
-            </PopoverTrigger>
-            <PopoverPopup
-              {...composerFloatingLayerProps}
-              aria-label={m(FULL_ACCESS_OVERRIDE_QUESTION)}
-              tooltipStyle
-              side="top"
-              className="max-w-[min(22rem,calc(100vw-2rem))] whitespace-normal"
-            >
-              {fullAccessOverrideExplanation(approval.fullAccessOverride, m)}
-            </PopoverPopup>
-          </Popover>
-        ) : null}
-        {pendingCount > 1 ? (
-          <span className="ms-auto shrink-0 text-xs font-medium text-muted-foreground tabular-nums">
-            1/{pendingCount}
-          </span>
-        ) : null}
+      <div className="flex min-w-0 items-start justify-between gap-2">
+        <div className="flex min-h-8 min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <PixelStatus kind="attention" />
+          <span className="text-sm font-medium text-foreground">{label}</span>
+          {approval.appName ? (
+            <span className="min-w-0 truncate text-xs text-muted-foreground">
+              {approval.appName}
+            </span>
+          ) : null}
+          {approval.fullAccessOverride ? (
+            <Popover>
+              <PopoverTrigger openOnHover render={<InlineButton tone="muted" />}>
+                {m(FULL_ACCESS_OVERRIDE_QUESTION)}
+              </PopoverTrigger>
+              <PopoverPopup
+                {...composerFloatingLayerProps}
+                aria-label={m(FULL_ACCESS_OVERRIDE_QUESTION)}
+                tooltipStyle
+                side="top"
+                className="max-w-[min(22rem,calc(100vw-2rem))] whitespace-normal"
+              >
+                {fullAccessOverrideExplanation(approval.fullAccessOverride, m)}
+              </PopoverPopup>
+            </Popover>
+          ) : null}
+        </div>
+        <div className="flex min-h-8 shrink-0 items-center gap-2">
+          {pendingCount > 1 ? (
+            <span className="text-xs font-medium text-muted-foreground tabular-nums">
+              1/{pendingCount}
+            </span>
+          ) : null}
+          {canRespond && (cancel !== undefined || approval.options === undefined) ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    variant="ghost-muted"
+                    size="icon-sm"
+                    aria-label={cancelLabel}
+                    disabled={disabled || isResponding}
+                    onClick={() => void onRespondToApproval(approval.requestId, "cancel")}
+                  >
+                    <XIcon />
+                  </Button>
+                }
+              />
+              <TooltipPopup {...composerFloatingLayerProps} side="top">
+                {cancelLabel}
+              </TooltipPopup>
+            </Tooltip>
+          ) : null}
+        </div>
       </div>
 
       <Detail

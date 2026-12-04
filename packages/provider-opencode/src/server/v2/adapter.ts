@@ -2655,6 +2655,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               { type: "approval_request" }
             >["requestKind"];
             readonly prompt: string;
+            readonly projectApprovalCommand?: string;
             readonly options: Extract<
               OrchestrationV2TurnItem,
               { type: "approval_request" }
@@ -2728,6 +2729,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               requestId,
               requestKind: body.requestKind,
               prompt: body.prompt,
+              ...(body.projectApprovalCommand === undefined
+                ? {}
+                : { projectApprovalCommand: body.projectApprovalCommand }),
               ...(body.options === undefined ? {} : { options: body.options }),
             }
           : {
@@ -2761,29 +2765,48 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
 
     const onPermissionAsked = Effect.fnUntraced(function* (data: Permission.Request) {
       const turn = threads.get(data.sessionID)?.active;
-      const toolName =
-        data.source === undefined ? undefined : turn?.tools.get(data.source.id)?.name;
+      const tool = data.source === undefined ? undefined : turn?.tools.get(data.source.id);
       const save = data.save ?? [];
+      const options = [
+        { decision: "cancel", label: "Cancel" },
+        { decision: "decline", label: "Decline" },
+        ...(save.length > 0
+          ? [{ decision: "acceptForSession" as const, label: sessionGrantLabel(data.action, save) }]
+          : []),
+        { decision: "accept", label: "Approve" },
+      ] as const;
+      const command = data.action === "shell" ? tool?.input["command"] : undefined;
+      const projectApproval = yield* ProviderHost.projectCommandApproval(
+        host.settings.get,
+        turn?.input.appThread.projectId,
+        typeof command === "string" ? command : undefined,
+        options,
+      );
+      if (
+        projectApproval.approved &&
+        (yield* deliver(
+          client.permission
+            .reply({
+              sessionID: Session.ID.make(data.sessionID),
+              requestID: Permission.ID.make(data.id),
+              decision: "once",
+            })
+            .pipe(Effect.catchTags(permissionGone)),
+        ))
+      )
+        return;
+
       yield* showRequest(
         data.sessionID,
         { type: "permission", id: data.id, action: data.action, resources: data.resources, save },
         {
           type: "approval_request",
-          requestKind: openCodePermissionRequestKind(data.action, toolName),
-          prompt: data.resources.length === 0 ? data.action : data.resources.join("\n"),
-          options: [
-            { decision: "cancel", label: "Cancel" },
-            { decision: "decline", label: "Decline" },
-            ...(save.length > 0
-              ? [
-                  {
-                    decision: "acceptForSession" as const,
-                    label: sessionGrantLabel(data.action, save),
-                  },
-                ]
-              : []),
-            { decision: "accept", label: "Approve" },
-          ],
+          requestKind: openCodePermissionRequestKind(data.action, tool?.name),
+          prompt:
+            projectApproval.fields?.projectApprovalCommand ??
+            (data.resources.length === 0 ? data.action : data.resources.join("\n")),
+          options,
+          ...projectApproval.fields,
         },
       );
     });

@@ -1,4 +1,5 @@
 import {
+  type ProjectId,
   ProviderApprovalDecision,
   ProviderSessionId,
   ProviderUserInputAnswers,
@@ -11,6 +12,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import * as ServerSettings from "../serverSettings.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 
@@ -54,6 +56,7 @@ export interface RuntimeRequestServiceV2Shape {
     readonly providerSessionId: ProviderSessionId;
     readonly requestId: RuntimeRequestId;
     readonly decision?: ProviderApprovalDecision;
+    readonly projectApproval?: { readonly projectId: ProjectId; readonly command: string };
     readonly feedback?: string;
     readonly answers?: ProviderUserInputAnswers;
   }) => Effect.Effect<void, RuntimeRequestResponseExecutionError>;
@@ -67,12 +70,15 @@ export class RuntimeRequestServiceV2 extends Context.Service<
 export const layer: Layer.Layer<
   RuntimeRequestServiceV2,
   never,
-  ProjectionStore.ProjectionStoreV2 | ProviderSessionManager.ProviderSessionManagerV2
+  | ProjectionStore.ProjectionStoreV2
+  | ProviderSessionManager.ProviderSessionManagerV2
+  | ServerSettings.ServerSettingsService
 > = Layer.effect(
   RuntimeRequestServiceV2,
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+    const settings = yield* ServerSettings.ServerSettingsService;
 
     return RuntimeRequestServiceV2.of({
       respond: Effect.fn("RuntimeRequestService.respond")(
@@ -115,9 +121,15 @@ export const layer: Layer.Layer<
               requestId: input.requestId,
             });
           }
+          if (input.projectApproval !== undefined) {
+            yield* settings.updateSettings({
+              setProjectCommandApproval: { ...input.projectApproval, approved: true },
+            });
+          }
           yield* session.value.respondToRuntimeRequest({
             requestId: input.requestId,
             ...(input.decision === undefined ? {} : { decision: input.decision }),
+            ...(input.projectApproval === undefined ? {} : { projectApproval: true }),
             ...(input.feedback === undefined ? {} : { feedback: input.feedback }),
             ...(input.answers === undefined ? {} : { answers: input.answers }),
           });

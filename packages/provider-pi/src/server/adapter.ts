@@ -2489,6 +2489,11 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           command === undefined ? undefined : normalizeCommandApprovalPattern(command);
         const turn = threadState?.activeTurn ?? null;
         const approvalTarget = toolCallId && turn !== null ? { turn, toolCallId } : undefined;
+        const projectApproval = yield* ProviderHost.projectCommandApproval(
+          host.settings.get,
+          turn?.turnInput.appThread.projectId,
+          toolCallId ? command : undefined,
+        );
         const confirm = (confirmed: boolean) =>
           connection.send({ type: "extension_ui_response", id: nativeRequestId, confirmed });
         const presentPrompt = Effect.fnUntraced(function* (
@@ -2510,6 +2515,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             approvalTarget === undefined
               ? undefined
               : { ...approvalTarget, ...(escalatedBy === undefined ? {} : { escalatedBy }) },
+            projectApproval.fields,
           );
         });
         if (method === "confirm") {
@@ -2527,6 +2533,15 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             yield* confirm(true);
             return;
           }
+        }
+        if (projectApproval.approved) {
+          yield* recordToolApproval(approvalTarget, {
+            outcome: "allowed",
+            source: "user",
+            reason: "Approved for this project",
+          });
+          yield* confirm(true);
+          return;
         }
         const runtimeMode = input.runtimePolicy.runtimeMode;
         if (toolCall !== undefined && runtimeMode !== "full-access") {
@@ -2607,6 +2622,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         commandPattern: string | undefined,
         createdAt: DateTime.Utc,
         toolApproval?: PiToolApprovalTarget,
+        projectApproval?: Pick<
+          Extract<OrchestrationV2TurnItem, { type: "approval_request" }>,
+          "projectApprovalCommand" | "options"
+        >,
       ) {
         const state = threadState;
         const turn = state?.activeTurn ?? null;
@@ -2683,6 +2702,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 requestId,
                 requestKind: piApprovalRequestKind(title),
                 prompt: recordString(event, "message") ?? title,
+                ...projectApproval,
               }
             : {
                 ...itemBase,

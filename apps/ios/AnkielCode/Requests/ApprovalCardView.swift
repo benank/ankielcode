@@ -16,6 +16,31 @@ struct ApprovalCardView: View {
 
   private var options: [ApprovalOption] { ApprovalChoices.options(approval, labels: RequestCopy.labels) }
 
+  private var cancel: ApprovalOption? {
+    options.first { $0.decision == "cancel" } ?? (approval.options == nil
+      ? ApprovalOption(decision: "cancel", label: String(localized: "Cancel approval request"))
+      : nil)
+  }
+
+  private var cancelButton: AnyView? {
+    guard approval.isLive, let cancel else { return nil }
+    return AnyView(
+      Button {
+        choose(cancel)
+      } label: {
+        Image(systemName: "xmark")
+          .font(Typography.subheadline.weight(.semibold))
+          .frame(width: 44, height: 44)
+          .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .foregroundStyle(Palette.textSecondary)
+      .accessibilityLabel(cancel.label == "Cancel" ? String(localized: "Cancel approval request") : cancel.label)
+      .accessibilityIdentifier("approval.cancel")
+      .disabled(!canAnswer || sendingDecision != nil)
+    )
+  }
+
   private var sendingDecision: String? {
     if case .sending(let choice) = controller.phase(approval.requestId) { choice } else { nil }
   }
@@ -31,7 +56,7 @@ struct ApprovalCardView: View {
   var body: some View {
     RequestCardChrome(
       title: RequestCopy.approvalTitle(approval.requestKind), symbol: RequestCopy.approvalSymbol(approval.requestKind),
-      subtitle: subtitle, header: header
+      subtitle: subtitle, header: header, accessory: cancelButton
     ) {
       if from != nil, let appName = approval.appName {
         Text(appName).font(Typography.subheadline).foregroundStyle(Palette.textSecondary)
@@ -65,9 +90,10 @@ struct ApprovalCardView: View {
       }
     } actions: {
       VStack(spacing: Spacing.sm) {
-        ForEach(Array(options.enumerated()), id: \.offset) { index, option in
+        ForEach(options.filter { $0.decision != "cancel" }, id: \.decision) { option in
           RequestButton(
-            title: option.label, role: role(option, index: index), sending: sendingDecision == option.decision,
+            title: option.decision == "acceptForProject" ? String(localized: "Always approve in this project") : option.label,
+            role: role(option), sending: sendingDecision == option.decision,
             disabled: !approval.isLive || !canAnswer || sendingDecision != nil, identifier: "approval.\(option.decision)"
           ) {
             choose(option)
@@ -89,7 +115,7 @@ struct ApprovalCardView: View {
 
   /// RN tones: "accept" is the primary action, "acceptForSession" secondary, the rest quiet. When
   /// the provider offers no plain accept, its first allow-like choice leads.
-  private func role(_ option: ApprovalOption, index: Int) -> RequestButtonRole {
+  private func role(_ option: ApprovalOption) -> RequestButtonRole {
     let primary = options.first { $0.decision == "accept" }?.decision ?? options.first { ApprovalChoices.isAllow($0.decision) }?.decision
     if option.decision == primary { return .primary }
     return ApprovalChoices.isAllow(option.decision) ? .secondary : .quiet

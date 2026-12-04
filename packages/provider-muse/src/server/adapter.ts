@@ -1243,6 +1243,13 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
               : subject.access === "read"
                 ? "file-read"
                 : "file-change";
+        const options = native.type === "approval" ? museApprovalOptions(native.value) : undefined;
+        const projectApproval = yield* ProviderHost.projectCommandApproval(
+          providerHost.settings.get,
+          (turn ?? active)?.input.appThread.projectId,
+          kind === "command" ? subject?.command : undefined,
+          options,
+        );
         const runtimeRequest: OrchestrationV2RuntimeRequest = {
           id: requestId,
           nodeId,
@@ -1306,7 +1313,8 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
                   native.value.subject.target ??
                   native.value.toolName ??
                   "Muse requests permission",
-                options: museApprovalOptions(native.value),
+                ...(options === undefined ? {} : { options }),
+                ...projectApproval.fields,
               }
             : {
                 ...base,
@@ -1326,7 +1334,8 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
                 })),
               };
         // Muse does not propagate allowAll to workflow children; Ankiel answers for them.
-        const autoApprove = child && input.runtimePolicy.runtimeMode === "full-access";
+        const autoApprove =
+          projectApproval.approved || (child && input.runtimePolicy.runtimeMode === "full-access");
         const entry: PendingRequest = {
           native,
           request: runtimeRequest,

@@ -471,6 +471,7 @@ export function toOpenCodePermissionReply(
   decision: ProviderApprovalDecision,
 ): "once" | "always" | "reject" {
   switch (decision) {
+    case "acceptForProject":
     case "accept":
       return "once";
     case "acceptForSession":

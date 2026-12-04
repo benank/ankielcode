@@ -37,7 +37,9 @@ clients read declared capabilities, never provider names.
   [`ToolApprovalReviewer`](../../apps/server/src/permissionReview/ToolApprovalReviewer.ts) through
   `ToolApprovalReviews`. Both act only on a call the adapter received in full; anything unsure asks.
   Pass native approval and question option IDs through unchanged, and ensure every request can be
-  declined.
+  declined. Project command grants come from an explicit user choice and use the provider's
+  one-time response each time. Match the full shell input from the native request, since titles,
+  previews, and native policy patterns can omit arguments or parts of a compound command.
 - **Hide plan mode unless it produces proposed-plan cards.**
 - **Startup phases come from real signals.** An adapter reports the step a starting turn is on as
   `startupPhase` on its provider session, and only when the protocol says so: a notification or an

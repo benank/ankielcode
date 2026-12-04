@@ -189,6 +189,15 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     selectedTargets,
     projectSelected ? (selectedProject?.members.map((member) => member.project) ?? []) : null,
   );
+  const commandApprovals = targets.flatMap((target) => {
+    const { projectId } = target;
+    if (projectId === null) return [];
+    return (target.settings.projectCommandApprovals[projectId] ?? []).map((command) => ({
+      environmentId: target.environment.environmentId,
+      projectId,
+      command,
+    }));
+  });
   const [pendingWrites, setPendingWrites] = useState(0);
   const writeInFlight = useRef(false);
   // Closing views can save after controls disable; queue those patches behind the pending write.
@@ -348,6 +357,30 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     />
                   ))}
                 </SettingsSection>
+                {commandApprovals.length > 0 ? (
+                  <SettingsSection title={gt("Approved commands")}>
+                    {commandApprovals.map(({ environmentId, projectId, command }) => (
+                      <SettingsRow
+                        key={JSON.stringify([environmentId, projectId, command])}
+                        icon="xmark"
+                        label={gt("Revoke approval")}
+                        value={command}
+                        valuePosition="below"
+                        disabled={!writableEnvironments.has(environmentId)}
+                        onPress={() =>
+                          void writeSettings(targets, [
+                            {
+                              environmentId,
+                              patch: {
+                                setProjectCommandApproval: { projectId, command, approved: false },
+                              },
+                            },
+                          ])
+                        }
+                      />
+                    ))}
+                  </SettingsSection>
+                ) : null}
                 <SettingsSection
                   title={gt("Response streaming")}
                   trailing={

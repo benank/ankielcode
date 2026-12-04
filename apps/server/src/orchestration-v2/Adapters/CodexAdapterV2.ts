@@ -166,6 +166,7 @@ import {
   subagentThreadTitle,
 } from "@ankielcode/provider-core/server/subagentProjection";
 import * as IdAllocator from "@ankielcode/provider-core/server/IdAllocator";
+import * as ProviderHost from "@ankielcode/provider-core/server/ProviderHost";
 import * as ProviderAdapter from "@ankielcode/provider-core/server/ProviderAdapter";
 import { buildWorkspaceInstructions } from "@ankielcode/provider-core/server/runtimeInstructions";
 
@@ -240,6 +241,29 @@ function codexCommandApprovalPrompt(
       ...(network ? [`network ${network.protocol} ${network.host}`] : []),
     ].join("\n") || undefined
   );
+}
+
+function codexProjectApprovalCommand(payload: CodexSchema.CommandExecutionRequestApprovalParams) {
+  if (
+    (payload.kind !== undefined && payload.kind !== "command") ||
+    payload.networkApprovalContext != null ||
+    (payload.proposedNetworkPolicyAmendments?.length ?? 0) > 0
+  ) {
+    return undefined;
+  }
+  const argv = payload.proposedExecpolicyAmendment;
+  // Codex renders the shell launcher for display. Use its script only when the
+  // proposed argv describes that whole command, rather than a prefix or one pipeline segment.
+  if (argv?.length === 3) {
+    const [shell, flag, script] = argv as readonly [string, string, string];
+    if (
+      ProviderHost.shellLauncherScript(shell, [flag, script]) !== undefined &&
+      payload.command === `${shell} ${flag} ${JSON.stringify(script)}`
+    ) {
+      return script;
+    }
+  }
+  return payload.command;
 }
 
 function codexFileSystemPathLabel(
@@ -729,6 +753,7 @@ function approvalDecisionToLegacyReviewDecision(
   decision: ProviderApprovalDecision,
 ): CodexSchema.ExecCommandApprovalResponse__ReviewDecision {
   switch (decision) {
+    case "acceptForProject":
     case "accept":
       return "approved";
     case "acceptForSession":
@@ -2124,6 +2149,9 @@ export interface CodexAdapterV2Options {
 export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
   adapterOptions: CodexAdapterV2Options,
 ) {
+  const approvalHost = Option.getOrUndefined(
+    yield* Effect.serviceOption(ProviderHost.ProviderHost),
+  );
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const readMcpSession = (threadId: ThreadId | null) =>
     threadId === null ? Effect.undefined : mcpSessions.read(threadId);
@@ -5060,6 +5088,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           readonly reason?: string | null | undefined;
           readonly appName?: string;
           readonly options?: ReadonlyArray<ProviderApprovalOption>;
+          readonly projectApprovalCommand?: string;
         }) {
           const createdAt = yield* DateTime.now;
           const reason = trimText(input.reason);
@@ -5145,6 +5174,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             ...(reason === undefined ? {} : { reason }),
             ...(input.appName === undefined ? {} : { appName: input.appName }),
             ...(input.options === undefined ? {} : { options: input.options }),
+            ...(input.projectApprovalCommand === undefined
+              ? {}
+              : { projectApprovalCommand: input.projectApprovalCommand }),
           };
           return { node, request, turnItem };
         });
@@ -6346,6 +6378,16 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               } satisfies CodexSchema.CommandExecutionRequestApprovalResponse;
             }
 
+            const projectApproval = yield* ProviderHost.projectCommandApproval(
+              approvalHost?.settings.get,
+              context.input.appThread.projectId,
+              codexProjectApprovalCommand(payload),
+            );
+            if (projectApproval.approved) {
+              return {
+                decision: "accept",
+              } satisfies CodexSchema.CommandExecutionRequestApprovalResponse;
+            }
             const nativeRequestId = payload.approvalId ?? payload.itemId;
             const artifacts = yield* buildApprovalRequestArtifacts({
               context,
@@ -6353,6 +6395,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               nativeRequestId,
               requestKind: "command",
               prompt: codexCommandApprovalPrompt(payload) ?? null,
+              ...projectApproval.fields,
               reason: payload.reason,
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
@@ -6635,6 +6678,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               } satisfies CodexSchema.ExecCommandApprovalResponse;
             }
 
+            const [program, ...args] = payload.command;
+            const projectApproval = yield* ProviderHost.projectCommandApproval(
+              approvalHost?.settings.get,
+              context.input.appThread.projectId,
+              ProviderHost.shellLauncherScript(program ?? "", args),
+            );
+            if (projectApproval.approved) {
+              return { decision: "approved" } satisfies CodexSchema.ExecCommandApprovalResponse;
+            }
             const nativeRequestId = payload.approvalId ?? payload.callId;
             const artifacts = yield* buildApprovalRequestArtifacts({
               context,
@@ -6643,9 +6695,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               requestKind: "command",
               prompt:
                 codexCommandApprovalPrompt({
-                  command: payload.command.join(" "),
+                  command:
+                    projectApproval.fields?.projectApprovalCommand ?? payload.command.join(" "),
                   cwd: payload.cwd,
                 }) ?? null,
+              ...projectApproval.fields,
               reason: payload.reason,
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();

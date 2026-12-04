@@ -59,6 +59,7 @@ export const ProviderApprovalDecision = Schema.Literals([
   "accept",
   "acceptForSession",
   "acceptAlways",
+  "acceptForProject",
   "decline",
   "cancel",
 ]);

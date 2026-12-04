@@ -641,6 +641,8 @@ export interface ProviderAdapterV2InterruptInput {
 export interface ProviderAdapterV2RuntimeRequestResponseInput {
   readonly requestId: RuntimeRequestId;
   readonly decision?: ProviderApprovalDecision;
+  /** The host has saved this one-time acceptance as an exact project command grant. */
+  readonly projectApproval?: true;
   readonly feedback?: string;
   readonly answers?: ProviderUserInputAnswers;
 }

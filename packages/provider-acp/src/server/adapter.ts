@@ -6831,6 +6831,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           params: EffectAcpSchema.RequestPermissionRequest,
           generation: number,
           transportRequestId: string,
+          projectApproval:
+            | Pick<
+                Extract<OrchestrationV2TurnItem, { type: "approval_request" }>,
+                "projectApprovalCommand" | "options"
+              >
+            | undefined,
         ) {
           yield* closeTextStreams(context);
           const resolvedParams = withTrackedPermissionToolCall(
@@ -6915,7 +6921,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             requestId,
             requestKind,
             ...(parsed.detail === undefined ? {} : { prompt: parsed.detail }),
+            ...(projectApproval?.projectApprovalCommand === undefined
+              ? {}
+              : { prompt: projectApproval.projectApprovalCommand }),
             ...(approvalOptions === undefined ? {} : { options: approvalOptions }),
+            ...projectApproval,
           };
           yield* Ref.update(pendingRuntimeRequests, (current) => {
             const updated = new Map(current);
@@ -7643,6 +7653,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const clientPolicyContext = Effect.map(Ref.get(activeTurn), (context) => ({
           policy: context?.input.runtimePolicy ?? latestRuntimePolicy,
           turnKey: context === null ? null : String(context.providerTurnId),
+          projectId: context?.input.appThread.projectId,
         }));
 
         const denyClientRequest = (operation: string, disposition: "ask" | "deny") =>
@@ -7661,25 +7672,38 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             ),
           );
 
-        const guardClientTerminalCreate = clientPolicyContext.pipe(
-          Effect.flatMap(({ policy, turnKey }) => {
-            const disposition = acpClientExecuteDisposition(policy);
+        const guardClientTerminalCreate = Effect.fnUntraced(function* (
+          request: EffectAcpSchema.CreateTerminalRequest,
+        ) {
+          const { policy, turnKey, projectId } = yield* clientPolicyContext;
+          const disposition = acpClientExecuteDisposition(policy);
+          if (disposition === "allow") return;
+          if (disposition === "ask") {
+            if (clientPolicyGrants.allowsExecute(turnKey)) return;
+            const args = request.args ?? [];
+            const command =
+              (request.env?.length ?? 0) === 0
+                ? args.length === 0
+                  ? request.command
+                  : ProviderHost.shellLauncherScript(request.command, args)
+                : undefined;
             if (
-              disposition === "allow" ||
-              (disposition === "ask" && clientPolicyGrants.allowsExecute(turnKey))
-            ) {
-              return Effect.void;
-            }
-            return denyClientRequest("terminal/create", disposition);
-          }),
-        );
+              (yield* ProviderHost.projectCommandApproval(host.settings.get, projectId, command))
+                .approved
+            )
+              return;
+          }
+          return yield* denyClientRequest("terminal/create", disposition);
+        });
 
         const wireAcpRuntimeTerminalHandlers = Effect.fnUntraced(function* (
           targetRuntime: AcpSessionRuntime.AcpSessionRuntime["Service"],
         ) {
           if (clientTerminals === undefined) return;
           yield* targetRuntime.handleCreateTerminal((request) =>
-            guardClientTerminalCreate.pipe(Effect.andThen(clientTerminals.create(request))),
+            guardClientTerminalCreate(request).pipe(
+              Effect.andThen(clientTerminals.create(request)),
+            ),
           );
           yield* targetRuntime.handleTerminalOutput(clientTerminals.output);
           yield* targetRuntime.handleTerminalWaitForExit(clientTerminals.waitForExit);
@@ -7914,13 +7938,42 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           : ({ outcome: { outcome: "selected", optionId } } as const),
                     };
                   }
+                  const active = context ?? (yield* activeContext);
+                  const resolved = withTrackedPermissionToolCall(
+                    params,
+                    active.tools.get(params.toolCall.toolCallId),
+                  );
+                  const allowOnce = selectPermissionOptionId(answerableParams, "accept");
+                  const parsed = parsePermissionRequest(resolved, {
+                    normalizeToolCall: flavor.normalizeToolCall,
+                  });
+                  const rawCommand = unknownRecord(resolved.toolCall.rawInput)?.command;
+                  const command =
+                    parsed.kind === "execute" &&
+                    allowOnce !== undefined &&
+                    typeof rawCommand === "string"
+                      ? rawCommand
+                      : undefined;
+                  const projectApproval = yield* ProviderHost.projectCommandApproval(
+                    host.settings.get,
+                    active.input.appThread.projectId,
+                    command,
+                    flavor.approvalOptions?.(resolved),
+                  );
+                  if (projectApproval.approved && allowOnce !== undefined) {
+                    return {
+                      _tag: "Immediate" as const,
+                      response: { outcome: { outcome: "selected", optionId: allowOnce } } as const,
+                    };
+                  }
                   return {
                     _tag: "Pending" as const,
                     pending: yield* beginApprovalRequest(
-                      yield* activeContext,
+                      active,
                       params,
                       handlerGeneration,
                       transportRequestId,
+                      projectApproval.fields,
                     ),
                   };
                 }),
@@ -7981,8 +8034,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 offeredOptions !== undefined &&
                 !offeredOptions.some((option) => option.decision === "acceptForSession")
                   ? "accept"
-                  : answered;
-              if (decision === "accept" || decision === "acceptForSession") {
+                  : answered === "acceptForProject"
+                    ? "accept"
+                    : answered;
+              if (
+                answered !== "acceptForProject" &&
+                (decision === "accept" || decision === "acceptForSession")
+              ) {
                 clientPolicyGrants.recordApproval({
                   toolKind: parsedPermission.kind,
                   scope: decision === "acceptForSession" ? "session" : "turn",
@@ -11313,7 +11371,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                             driver,
                             detail: `ACP approval request ${requestInput.requestId} requires a decision`,
                           })
-                        : yield* Deferred.succeed(pending.decision, requestInput.decision);
+                        : yield* Deferred.succeed(
+                            pending.decision,
+                            requestInput.projectApproval
+                              ? "acceptForProject"
+                              : requestInput.decision,
+                          );
                   if (!settled) {
                     return yield* new ProviderAdapter.ProviderAdapterProtocolError({
                       driver,

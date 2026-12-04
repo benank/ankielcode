@@ -411,6 +411,7 @@ export function applyServerSettingsPatch(
     migrateModelPreferences,
     setModelFavorites,
     setModelsHidden,
+    setProjectCommandApproval,
     setProviderModelOrder,
     providerModelPreferences,
     automaticGitFetchInterval,
@@ -430,6 +431,15 @@ export function applyServerSettingsPatch(
     projectScriptOverrides: _legacyScripts,
     ...patchForMerge
   } = patch;
+  const projectCommandApprovals = { ...current.projectCommandApprovals };
+  if (setProjectCommandApproval !== undefined) {
+    const { projectId, command, approved } = setProjectCommandApproval;
+    const commands = new Set(projectCommandApprovals[projectId]);
+    if (approved) commands.add(command);
+    else commands.delete(command);
+    if (commands.size > 0) projectCommandApprovals[projectId] = [...commands];
+    else delete projectCommandApprovals[projectId];
+  }
   const currentBackgroundActivity = normalizeServerBackgroundActivitySettings(current);
   const backgroundActivityPatch =
     backgroundActivityProfile !== undefined
@@ -604,6 +614,7 @@ export function applyServerSettingsPatch(
           },
         }
       : {}),
+    projectCommandApprovals,
     ...(projectSettingsOverridesPatch !== undefined
       ? {
           projectSettingsOverrides: Object.fromEntries(

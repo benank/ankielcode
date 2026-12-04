@@ -14,6 +14,7 @@ import {
   ServerSettings,
   type SimlockDeviceHostConfig,
 } from "@ankielcode/contracts";
+import { projectCommandApproval } from "@ankielcode/provider-core/server/ProviderHost";
 import { createModelSelection } from "@ankielcode/shared/model";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -246,6 +247,44 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       );
       assert.equal(persisted.responseStreamingMode, "turn");
       assert.deepEqual(persisted.projectSettingsOverrides, settings.projectSettingsOverrides);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect("persists exact project command approvals and revokes only the chosen command", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const settings = yield* ServerSettingsModule.ServerSettingsService;
+      const projectId = ProjectId.make("command-approval-project");
+      const command = "git status --short";
+      const anotherCommand = "git status --porcelain";
+      const save = (command: string, approved: boolean) =>
+        settings.updateSettings({
+          setProjectCommandApproval: { projectId, command, approved },
+        });
+
+      yield* save(command, true);
+      yield* save(anotherCommand, true);
+      const snapshot = yield* decodeServerSettingsJson(
+        yield* fs.readFileString(config.settingsPath),
+      );
+      const reloaded = Effect.succeed(snapshot);
+      assert.isTrue((yield* projectCommandApproval(reloaded, projectId, command)).approved);
+      assert.isFalse(
+        (yield* projectCommandApproval(reloaded, ProjectId.make("other-project"), command))
+          .approved,
+      );
+      assert.isFalse(
+        (yield* projectCommandApproval(reloaded, projectId, command + " --branch")).approved,
+      );
+
+      yield* save(command, false);
+      assert.isFalse(
+        (yield* projectCommandApproval(settings.getSettings, projectId, command)).approved,
+      );
+      assert.isTrue(
+        (yield* projectCommandApproval(settings.getSettings, projectId, anotherCommand)).approved,
+      );
     }).pipe(Effect.provide(layerServerSettings())),
   );
 

@@ -1413,6 +1413,9 @@ export const ServerSettings = Schema.Struct({
     ProjectId,
     keepUnknownOverrideKeys(ProjectSettingsOverrides),
   ).pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+  projectCommandApprovals: Schema.Record(ProjectId, Schema.Array(Schema.String)).pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
+  ),
   /** Fold once so restarts cannot undo later UI resets. */
   projectSettingsFolded: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
 
@@ -1731,6 +1734,9 @@ export const ServerSettingsPatch = Schema.Struct({
   setModelFavorites: Schema.optionalKey(
     Schema.Array(Schema.Struct({ ...ModelFavorite.fields, favorite: Schema.Boolean })),
   ),
+  setProjectCommandApproval: Schema.optionalKey(
+    Schema.Struct({ projectId: ProjectId, command: Schema.String, approved: Schema.Boolean }),
+  ),
   setModelsHidden: Schema.optionalKey(
     Schema.Array(Schema.Struct({ ...ModelFavorite.fields, hidden: Schema.Boolean })),
   ),
@@ -1909,6 +1915,7 @@ export const ClientServerSettingsPatch = ServerSettingsPatch.mapFields(
  */
 function carriesProjectScripts(patch: ServerSettingsPatch): boolean {
   return (
+    patch.setProjectCommandApproval?.approved === true ||
     patch.defaultProjectScripts !== undefined ||
     Object.values(patch.projectScriptOverrides ?? {}).some((scripts) => scripts !== null) ||
     Object.values(patch.projectSettingsOverrides ?? {}).some(

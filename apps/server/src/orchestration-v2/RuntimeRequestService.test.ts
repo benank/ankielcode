@@ -1,6 +1,7 @@
 import { assert, it, vi } from "@effect/vitest";
 import {
   NodeId,
+  ProjectId,
   ProviderSessionId,
   RuntimeRequestId,
   ThreadId,
@@ -11,13 +12,20 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import type * as ProviderAdapter from "@ankielcode/provider-core/server/ProviderAdapter";
+import * as ServerSettings from "../serverSettings.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 
-it.effect.each(["expired", "resolved"] as const)(
+it.effect.each([
+  { status: "expired", remember: false },
+  { status: "resolved", remember: false },
+  { status: "resolved", remember: true },
+] as const)(
   "responds only to resolved requests and preserves feedback (%s)",
-  (status) => {
+  ({ status, remember }) => {
+    const projectId = ProjectId.make("approval-project");
+    const command = "git status --short";
     const threadId = ThreadId.make("thread-runtime-request-expired");
     const providerSessionId = ProviderSessionId.make("provider-session-runtime-request-expired");
     const requestId = RuntimeRequestId.make("request-expired");
@@ -61,6 +69,7 @@ it.effect.each(["expired", "resolved"] as const)(
           }),
         ),
       ),
+      Layer.provideMerge(ServerSettings.layerTest()),
     );
 
     return Effect.gen(function* () {
@@ -69,8 +78,9 @@ it.effect.each(["expired", "resolved"] as const)(
         threadId,
         providerSessionId,
         requestId,
-        decision: "decline",
-        feedback: "Use an explicit path.",
+        ...(remember
+          ? { decision: "accept" as const, projectApproval: { projectId, command } }
+          : { decision: "decline" as const, feedback: "Use an explicit path." }),
       });
       if (status === "resolved") {
         yield* response;
@@ -78,11 +88,17 @@ it.effect.each(["expired", "resolved"] as const)(
           [
             {
               requestId,
-              decision: "decline",
-              feedback: "Use an explicit path.",
+              ...(remember
+                ? { decision: "accept", projectApproval: true }
+                : { decision: "decline", feedback: "Use an explicit path." }),
             },
           ],
         ]);
+        const settings = yield* (yield* ServerSettings.ServerSettingsService).getSettings;
+        assert.deepEqual(
+          settings.projectCommandApprovals[projectId],
+          remember ? [command] : undefined,
+        );
         return;
       }
       const error = yield* response.pipe(Effect.flip);

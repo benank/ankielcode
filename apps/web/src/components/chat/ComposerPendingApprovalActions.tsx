@@ -36,7 +36,7 @@ const DEFAULT_APPROVAL_OPTIONS = [
 
 function optionVariant(decision: ProviderApprovalDecision) {
   if (decision === "accept") return "default" as const;
-  if (decision === "acceptForSession") return "outline" as const;
+  if (decision === "acceptForSession" || decision === "acceptForProject") return "outline" as const;
   return "ghost-muted" as const;
 }
 
@@ -52,32 +52,38 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
   // Provider options carry server-authored labels; only the built-in defaults are translated.
   const optionLabel = (label: string) => (options === DEFAULT_APPROVAL_OPTIONS ? m(label) : label);
 
-  return options.map((option) => {
-    const button = (
-      <Button
-        key={option.decision}
-        disabled={disabled || isResponding || !canRespond}
-        aria-description={option.warning}
-        size="sm"
-        variant={optionVariant(option.decision)}
-        onClick={() => {
-          if (!disabled && !isResponding && canRespond) {
-            void onRespondToApproval(requestId, option.decision);
-          }
-        }}
-      >
-        <span className="max-w-56 truncate">{optionLabel(option.label)}</span>
-      </Button>
-    );
-    return option.warning ? (
-      <Tooltip key={option.decision}>
-        <TooltipTrigger render={button} />
-        <TooltipPopup {...composerFloatingLayerProps} side="top">
-          {option.warning}
-        </TooltipPopup>
-      </Tooltip>
-    ) : (
-      button
-    );
-  });
+  return options
+    .filter((option) => option.decision !== "cancel")
+    .map((option) => {
+      const button = (
+        <Button
+          key={option.decision}
+          disabled={disabled || isResponding || !canRespond}
+          aria-description={option.warning}
+          size="sm"
+          variant={optionVariant(option.decision)}
+          onClick={() => {
+            if (!disabled && !isResponding && canRespond) {
+              void onRespondToApproval(requestId, option.decision);
+            }
+          }}
+        >
+          <span className="max-w-56 truncate">
+            {option.decision === "acceptForProject"
+              ? m(msg("Always approve in this project"))
+              : optionLabel(option.label)}
+          </span>
+        </Button>
+      );
+      return option.warning ? (
+        <Tooltip key={option.decision}>
+          <TooltipTrigger render={button} />
+          <TooltipPopup {...composerFloatingLayerProps} side="top">
+            {option.warning}
+          </TooltipPopup>
+        </Tooltip>
+      ) : (
+        button
+      );
+    });
 });

@@ -2,13 +2,14 @@ import type {
   BackgroundScope,
   ChatAttachment,
   ProjectId,
+  ProviderApprovalOption,
   ProviderInstanceId,
   ProviderProjectTrust,
   ServerSettings,
   ServerSettingsError,
 } from "@ankielcode/contracts";
 import * as Context from "effect/Context";
-import type * as Effect from "effect/Effect";
+import * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
@@ -77,3 +78,53 @@ export class ProviderHost extends Context.Service<
     };
   }
 >()("@ankielcode/provider-core/server/ProviderHost") {}
+
+const defaultCommandApprovalOptions = [
+  { decision: "accept", label: "Approve" },
+  { decision: "acceptForSession", label: "Always allow this session" },
+  { decision: "decline", label: "Decline" },
+  { decision: "cancel", label: "Cancel" },
+] satisfies ReadonlyArray<ProviderApprovalOption>;
+
+export const projectCommandApproval = Effect.fnUntraced(function* (
+  settings: ProviderHost["Service"]["settings"]["get"] | undefined,
+  projectId: ProjectId | null | undefined,
+  command: string | null | undefined,
+  options: ReadonlyArray<ProviderApprovalOption> = defaultCommandApprovalOptions,
+) {
+  if (
+    !settings ||
+    projectId == null ||
+    !command?.trim() ||
+    !options.some((option) => option.decision === "accept")
+  ) {
+    return { approved: false } as const;
+  }
+  const approved = yield* settings.pipe(
+    Effect.map(
+      (settings) => settings.projectCommandApprovals[projectId]?.includes(command) === true,
+    ),
+    Effect.orElseSucceed(() => false),
+  );
+  const afterApprovals =
+    options.findLastIndex((option) => option.decision.startsWith("accept")) + 1;
+  const fields = {
+    projectApprovalCommand: command,
+    options: options.toSpliced(afterApprovals, 0, {
+      decision: "acceptForProject",
+      label: "Always approve in this project",
+    }),
+  };
+  return { approved, fields };
+});
+
+export function shellLauncherScript(command: string, args: ReadonlyArray<string>) {
+  if (
+    /^(?:\/(?:usr\/)?bin\/)?(?:bash|zsh|sh)$/.test(command) &&
+    args.length === 2 &&
+    (args[0] === "-lc" || args[0] === "-c")
+  ) {
+    return args[1];
+  }
+  return undefined;
+}

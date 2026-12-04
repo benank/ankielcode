@@ -22,6 +22,16 @@ Approve or reject requests in the conversation to let the agent continue. Permis
 not prevent the agent from asking questions about the task. Subagent approval requests appear in
 the parent conversation with the subagent's name, so you can respond without switching threads.
 
+## Approve a command for the project
+
+Choose **Always approve in this project** on a shell approval to run it and remember the exact
+command. The approval applies to future requests for that command in the same project, including
+requests from other providers. Commands with different arguments require their own approval.
+
+Use **Approved commands** in desktop project settings, or select the project under **Settings →
+Threads** on mobile, to revoke an approval. The option appears when the provider supplies the full
+command and supports approving it once.
+
 ## Provider differences
 
 Providers enforce permissions differently. Some read-only actions can proceed in **Supervised**.

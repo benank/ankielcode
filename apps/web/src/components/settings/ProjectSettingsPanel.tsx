@@ -2,7 +2,7 @@ import { thrownErrorMessage } from "@ankielcode/client-runtime/errors";
 import { useComposerMenuState } from "../chat/useComposerMenuState";
 import { m as resolveMessage } from "../../i18n/messages";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
-import { AuthOrchestrationOperateScope } from "@ankielcode/contracts";
+import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@ankielcode/contracts";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { mapAtomCommandResult, settlePromise } from "@ankielcode/client-runtime/state/runtime";
 import { scopeProjectRef, scopeThreadRef } from "@ankielcode/client-runtime/environment";
@@ -33,6 +33,8 @@ import {
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
 import { useThreadShells, waitForProjectRemoval } from "../../state/entities";
 import { refreshProjectFaviconUrl } from "../../state/assets";
+import { serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { projectEnvironment } from "../../state/projects";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { Alert, AlertDescription } from "../ui/alert";
@@ -277,6 +279,16 @@ function ProjectDetail({
     environments.map((environment) => [environment.environmentId, environment]),
   );
   const editableIds = useEnvironmentsWithScope(allMembers, AuthOrchestrationOperateScope);
+  const settingsWriters = useEnvironmentsWithScope(group.memberProjects, AuthSettingsWriteScope);
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
+    label: "revoke project command approval",
+    reportFailure: true,
+  });
+  const commandApprovals = group.memberProjects.flatMap((member) => {
+    const environment = environmentById.get(member.environmentId);
+    const commands = environment?.serverConfig?.settings.projectCommandApprovals[member.id] ?? [];
+    return commands.map((command) => ({ member, environment, command }));
+  });
   const canEditGroup = group.memberProjects.every((member) =>
     editableIds.has(member.environmentId),
   );
@@ -696,6 +708,40 @@ function ProjectDetail({
         </SettingsSection>
         <ProjectDefaultsSettings category="project" />
         <ProjectActionsSettings />
+        {commandApprovals.length > 0 ? (
+          <SettingsSection title={gt("Approved commands")}>
+            {commandApprovals.map(({ member, environment, command }) => (
+              <SettingsRow
+                key={JSON.stringify([member.environmentId, member.id, command])}
+                title={<code className="whitespace-pre-wrap wrap-anywhere">{command}</code>}
+                description={group.memberProjects.length > 1 ? environment?.label : undefined}
+                control={
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={!settingsWriters.has(member.environmentId)}
+                    onClick={() =>
+                      void updateSettings({
+                        environmentId: member.environmentId,
+                        input: {
+                          patch: {
+                            setProjectCommandApproval: {
+                              projectId: member.id,
+                              command,
+                              approved: false,
+                            },
+                          },
+                        },
+                      })
+                    }
+                  >
+                    {gt("Revoke approval")}
+                  </Button>
+                }
+              />
+            ))}
+          </SettingsSection>
+        ) : null}
         <ProjectRepositoriesSettings members={group.memberProjects} />
         {checkoutChoices}
         <SettingsSection title={gt("Danger")}>
