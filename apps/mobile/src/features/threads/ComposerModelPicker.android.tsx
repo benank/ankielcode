@@ -72,13 +72,18 @@ function ModelPickerCatalogScan(props: {
   return null;
 }
 
-function ComposerModelIcon(props: { option: ModelOption | null; surfaceColor: string }) {
+function ComposerModelIcon(props: {
+  option: ModelOption | null;
+  surfaceColor: string;
+  modelSlug?: string;
+}) {
   const { option } = props;
   const badge = option?.providerBadge;
   return badge?.showBadge ? (
     <ProviderInstanceIcon
       iconUrl={option?.providerIconUrl}
       provider={option?.providerDriver}
+      modelSlug={props.modelSlug}
       displayName={badge.displayName}
       accentColor={badge.accentColor}
       showBadge
@@ -86,7 +91,12 @@ function ComposerModelIcon(props: { option: ModelOption | null; surfaceColor: st
       size={17}
     />
   ) : (
-    <ProviderIcon iconUrl={option?.providerIconUrl} provider={option?.providerDriver} size={17} />
+    <ProviderIcon
+      iconUrl={option?.providerIconUrl}
+      provider={option?.providerDriver}
+      modelSlug={props.modelSlug}
+      size={17}
+    />
   );
 }
 
@@ -206,7 +216,11 @@ function ComposerModelPickerPanel(props: PickerProps & { maxHeight: number }) {
             className="min-h-11 max-w-full flex-row items-center justify-center gap-2 rounded-xl px-2 py-1 active:bg-subtle"
             onPress={() => props.onPageChange(modelsPage ? "thinking" : "models")}
           >
-            <ComposerModelIcon option={props.currentOption} surfaceColor={props.surfaceColor} />
+            <ComposerModelIcon
+              option={props.currentOption}
+              modelSlug={props.selection.model}
+              surfaceColor={props.surfaceColor}
+            />
             <View className="min-w-0 shrink flex-row items-baseline gap-1">
               <Text
                 className="shrink text-sm font-ankiel-semibold text-foreground"
@@ -341,7 +355,11 @@ function ComposerModelPickerPanel(props: PickerProps & { maxHeight: number }) {
                       disabled && "opacity-50",
                     )}
                   >
-                    <ComposerModelIcon option={item} surfaceColor={props.surfaceColor} />
+                    <ComposerModelIcon
+                      option={item}
+                      modelSlug={item.selection.model}
+                      surfaceColor={props.surfaceColor}
+                    />
                     <Text className="min-w-0 flex-1 text-sm text-foreground">{item.label}</Text>
                     {item.loadState ? (
                       <Text className="shrink-0 text-xs text-foreground-muted">

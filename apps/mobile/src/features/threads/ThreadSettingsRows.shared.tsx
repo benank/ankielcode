@@ -1,4 +1,5 @@
 import { modelLoadStateLabel } from "@ankielcode/client-runtime/contract-labels";
+import { getModelFamilyIcon } from "@ankielcode/client-runtime/provider-clients";
 import { useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
 import { Pressable, View } from "react-native";
@@ -51,6 +52,8 @@ export function ModelRowContent(
   const gt = useGT();
   const m = useMessages();
   const badge = props.option.providerBadge;
+  const modelSlug = props.option.selection.model;
+  const showIcon = props.showProvider || getModelFamilyIcon(props.option.providerDriver, modelSlug);
   const instanceName =
     props.showProvider && badge
       ? providerInstanceNameLabel({
@@ -97,11 +100,12 @@ export function ModelRowContent(
         onPress={props.onPress}
       >
         {props.leadingSelection}
-        {props.showProvider ? (
-          badge?.showBadge ? (
+        {showIcon ? (
+          props.showProvider && badge?.showBadge ? (
             <ProviderInstanceIcon
               iconUrl={props.option.providerIconUrl}
               provider={props.option.providerDriver}
+              modelSlug={modelSlug}
               displayName={badge.displayName}
               accentColor={badge.accentColor}
               showBadge
@@ -112,6 +116,7 @@ export function ModelRowContent(
             <ProviderIcon
               iconUrl={props.option.providerIconUrl}
               provider={props.option.providerDriver}
+              modelSlug={modelSlug}
               size={16}
             />
           )

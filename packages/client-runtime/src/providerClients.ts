@@ -16,6 +16,8 @@ import { museClient } from "@ankielcode/provider-muse/client";
 import { openCodeClient } from "@ankielcode/provider-opencode/client";
 import { piClient } from "@ankielcode/provider-pi/client";
 
+export { getModelFamilyIcon } from "./modelFamilyIcons.ts";
+
 // OpenRouter's Ink and Cloud glyphs from https://openrouter.ai/brand.
 export const openRouterIcon: ProviderIcon = {
   viewBox: "0 0 1024 730",
