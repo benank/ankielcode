@@ -323,6 +323,7 @@ describe("thread outbox", () => {
         model: "gpt-5.4",
         options: [{ id: "reasoningEffort", value: "xhigh" }],
       },
+      routingMode: "auto",
       runtimeMode: "approval-required",
       interactionMode: "plan",
       dispatchMode: "queue",
@@ -332,6 +333,17 @@ describe("thread outbox", () => {
     expect(decodeQueuedThreadMessage(encodeQueuedThreadMessage(selectedMessage))).toEqual(
       selectedMessage,
     );
+    const threadInAuto = {
+      modelSelection: selectedMessage.modelSelection,
+      routingMode: "auto" as const,
+      runtimeMode: selectedMessage.runtimeMode,
+      interactionMode: selectedMessage.interactionMode,
+    };
+    expect(resolveQueuedThreadSettings(legacyMessage, threadInAuto).routingMode).toBe("auto");
+    expect(
+      resolveQueuedThreadSettings({ ...selectedMessage, routingMode: "manual" }, threadInAuto)
+        .routingMode,
+    ).toBe("manual");
     expect(
       resolveQueuedThreadSettings(legacyMessage, {
         modelSelection: selectedMessage.modelSelection,

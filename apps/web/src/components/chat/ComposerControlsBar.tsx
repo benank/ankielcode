@@ -86,6 +86,8 @@ export function ComposerControlsBar(props: {
   modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<AppModelOption>>;
   terminalOpen: boolean;
   modelPickerOpen: boolean;
+  autoModelSelected: boolean;
+  onAutoModelSelect: ((fallbackSelection: ModelSelection) => void) | undefined;
   onModelPickerOpenChange: (open: boolean) => void;
   modelPickerIconClassName: string | undefined;
   getModelDisabledReason: ChatComposerProps["getModelDisabledReason"];
@@ -188,6 +190,10 @@ export function ComposerControlsBar(props: {
   // Its own element, so typing (which rebuilds the controls around it) leaves it cached.
   const composerModelPicker = (
     <ComposerModelPicker
+      autoModelSelected={props.autoModelSelected}
+      {...(props.onAutoModelSelect
+        ? { onAutoModelSelect: () => props.onAutoModelSelect?.(selectedModelSelection) }
+        : {})}
       environmentId={environmentId}
       workspaceCwd={props.workspaceCwd}
       compact={false}

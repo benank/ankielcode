@@ -144,6 +144,8 @@ type NewTaskFlowContextValue = {
   readonly selectedEnvironmentId: EnvironmentId | null;
   readonly selectedProjectKey: string | null;
   readonly selectedModelKey: string | null;
+  readonly routingMode: import("@ankielcode/contracts").ThreadRoutingMode;
+  readonly selectAutoModel: () => void;
   readonly workspaceMode: WorkspaceMode;
   readonly isGitRepo: boolean;
   readonly isGitRepoKnown: boolean;
@@ -486,6 +488,14 @@ export function NewTaskFlowProvider(
     projectId: selectedProject?.id ?? null,
     now: modelSelectionNow,
   }).selection;
+  const defaultRoutingMode = selectedEnvironmentServerConfig?.settings.autoModelRouting
+    ? "auto"
+    : "manual";
+  const routingMode = selectedProjectDraft.routingMode ?? defaultRoutingMode;
+  const selectAutoModel = () => {
+    if (selectedProjectDraftKey)
+      updateComposerDraftSettings(selectedProjectDraftKey, { routingMode: "auto" });
+  };
   const selectedModelKey = selectedModel
     ? `${selectedModel.instanceId}:${selectedModel.model}`
     : null;
@@ -515,7 +525,10 @@ export function NewTaskFlowProvider(
     const selection = withRememberedModelOptions(
       options ? { ...option.selection, options } : option.selection,
     );
-    updateComposerDraftSettings(selectedProjectDraftKey, { modelSelection: selection });
+    updateComposerDraftSettings(selectedProjectDraftKey, {
+      modelSelection: selection,
+      routingMode: "manual",
+    });
     setStickyComposerModelSelection(selection);
   };
   const setSelectedModelOptions = (options: ReadonlyArray<ProviderOptionSelection> | undefined) => {
@@ -802,6 +815,7 @@ export function NewTaskFlowProvider(
       attachments: draft.attachments,
       context: draft.context,
       modelSelection: draftModelSelection,
+      routingMode: draft.routingMode ?? defaultRoutingMode,
       runtimeMode: draft.runtimeMode ?? defaultRuntimeMode,
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       creation: {
@@ -892,6 +906,8 @@ export function NewTaskFlowProvider(
     selectedEnvironmentId,
     selectedProjectKey,
     selectedModelKey,
+    routingMode,
+    selectAutoModel,
     workspaceMode,
     isGitRepo,
     isGitRepoKnown: knownIsGitRepo !== null,

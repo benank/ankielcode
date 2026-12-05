@@ -26,6 +26,9 @@ export type ComposerModelPickerProps = {
   readonly size: "regular" | "large";
   readonly iconOnly: boolean;
   readonly disabled: boolean;
+  readonly autoModelSelected?: boolean;
+  readonly showResolvedModel?: boolean;
+  readonly onSelectAutoModel?: (() => void) | undefined;
   readonly onSelectModel: (option: ModelOption) => void;
   readonly onChangeOptions: (
     options: ReadonlyArray<ProviderOptionSelection>,

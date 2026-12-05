@@ -420,6 +420,7 @@ export const recoverEditedCreationAfterDelivery = Effect.fn("ThreadOutbox.recove
         { restore: true },
       );
       updateComposerDraftSettings(draftKey, {
+        ...(kept.routingMode ? { routingMode: kept.routingMode } : {}),
         ...(kept.modelSelection !== undefined ? { modelSelection: kept.modelSelection } : {}),
         ...(kept.runtimeMode !== undefined ? { runtimeMode: kept.runtimeMode } : {}),
         ...(kept.interactionMode !== undefined ? { interactionMode: kept.interactionMode } : {}),
@@ -529,6 +530,7 @@ export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejec
       );
       if (editing()) return yield* withdraw(getComposerDraftSnapshot(draftKey));
       updateComposerDraftSettings(draftKey, {
+        ...(queuedMessage.routingMode ? { routingMode: queuedMessage.routingMode } : {}),
         ...(queuedMessage.modelSelection ? { modelSelection: queuedMessage.modelSelection } : {}),
         ...(queuedMessage.runtimeMode ? { runtimeMode: queuedMessage.runtimeMode } : {}),
         ...(queuedMessage.interactionMode
@@ -1009,6 +1011,7 @@ function createThreadOutboxDelivery(): {
           attachments: prepared.attachments,
         },
         modelSelection: sendSettings.modelSelection,
+        ...(sendSettings.routingMode ? { routingMode: sendSettings.routingMode } : {}),
         titleSeed: deriveThreadTitleSeed(
           { text: queuedMessage.text, attachments: queuedMessage.attachments },
           m,
@@ -1142,6 +1145,7 @@ function createThreadOutboxDelivery(): {
         ),
         uploadedAttachments: prepared.attachments,
         modelSelection: sendSettings.modelSelection,
+        ...(sendSettings.routingMode ? { routingMode: sendSettings.routingMode } : {}),
         runtimeMode: sendSettings.runtimeMode,
         interactionMode: sendSettings.interactionMode,
         workspaceMode: workspace.workspaceMode,

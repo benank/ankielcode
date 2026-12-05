@@ -97,6 +97,13 @@ export function useComposerSelection(input: ComposerSelectionInput) {
   const setComposerDraftRuntimeMode = useComposerDraftStore((store) => store.setRuntimeMode);
   const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
   const applyThreadModelPick = useApplyThreadModelPick();
+  const draftRoutingMode = useComposerDraftStore(
+    (store) => store.getComposerDraft(composerDraftTarget)?.routingMode,
+  );
+  const routingMode =
+    draftRoutingMode ??
+    activeThread?.routingMode ??
+    (isLocalDraftThread && settings.autoModelRouting ? "auto" : "manual");
   const registry = useContext(RegistryContext);
   const saveSettings = useAtomCommand(serverEnvironment.updateSettings);
 
@@ -139,6 +146,22 @@ export function useComposerSelection(input: ComposerSelectionInput) {
     messages,
   );
 
+  const onAutoModelSelect = (fallbackSelection: ModelSelection) => {
+    if (!activeThread) return;
+    cancelHeldComposerSend(composerTargetKey(composerDraftTarget));
+    setComposerDraftModelSelection(
+      composerDraftTarget,
+      isLocalDraftThread ? fallbackSelection : activeThread.modelSelection,
+      {
+        explicit: true,
+        replaceOptions: true,
+        routingMode: "auto",
+      },
+    );
+    if (!isLocalDraftThread) void applyThreadModelPick(composerDraftTarget);
+    scheduleComposerFocus();
+  };
+  const onAutoModelSelectStable = useStableCallback(onAutoModelSelect);
   const onProviderModelSelect = (
     instanceId: ProviderInstanceId,
     model: string,
@@ -194,7 +217,8 @@ export function useComposerSelection(input: ComposerSelectionInput) {
       draft?.modelSelectionByProvider[shownInstanceId] ?? activeThread.modelSelection;
     if (
       !resolvedModel ||
-      (instanceId === shownInstanceId &&
+      (routingMode !== "auto" &&
+        instanceId === shownInstanceId &&
         shownSelection.instanceId === instanceId &&
         shownSelection.model === resolvedModel)
     ) {
@@ -242,6 +266,7 @@ export function useComposerSelection(input: ComposerSelectionInput) {
     setComposerDraftModelSelection(composerDraftTarget, nextModelSelection, {
       explicit: true,
       replaceOptions: true,
+      routingMode: "manual",
     });
     setStickyComposerModelSelection(nextModelSelection);
     if (!isLocalDraftThread) applyThreadModelPick(composerDraftTarget);
@@ -294,6 +319,8 @@ export function useComposerSelection(input: ComposerSelectionInput) {
     handleRuntimeModeChangeStable,
     onEnvModeChangeStable,
     onProviderModelSelectStable,
+    onAutoModelSelectStable,
+    routingMode,
     onStartFromOriginChange,
     openProviderSetupStable,
   };

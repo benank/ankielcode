@@ -27,6 +27,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -1334,6 +1335,174 @@ describe("OrchestratorMcpService provider resolution", () => {
         }).pipe(Effect.provide(layerTest));
       }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
+
+  describe("Auto-routed subagents", () => {
+    const claudeInstanceId = ProviderInstanceId.make("claude");
+    const opus = { instanceId: claudeInstanceId, model: "claude-opus-5-5" };
+
+    const delegateWith = (input: {
+      readonly target?: { readonly model?: string };
+      readonly parentRoutingMode?: "auto";
+      readonly autoModelRouting?: boolean;
+      readonly routes: boolean;
+      readonly inheritedModel?: string;
+    }) =>
+      Effect.gen(function* () {
+        const dispatched = yield* Ref.make<ReadonlyArray<{ modelSelection?: unknown }>>([]);
+        const routed = yield* Ref.make<
+          ReadonlyArray<{ isSubagent: boolean; turnOrdinal: number; prompt: string }>
+        >([]);
+        const parent = parentProjection([]);
+        const router = Layer.succeed(
+          ModelRouterService.ModelRouterService,
+          ModelRouterService.ModelRouterService.of({
+            route: Effect.fn("test.route")((request) =>
+              Ref.update(routed, (calls) => [
+                ...calls,
+                {
+                  isSubagent: request.isSubagent,
+                  turnOrdinal: request.turnOrdinal,
+                  prompt: request.prompt,
+                },
+              ]).pipe(
+                Effect.as(
+                  input.routes
+                    ? Option.some({
+                        decision: {
+                          selectedModel: opus.model,
+                          confidence: 0.7,
+                          abstain: false,
+                          fallback: false,
+                          blocked: [],
+                          reason: "",
+                          ranked: [],
+                        },
+                        selection: opus,
+                        candidates: new Map(),
+                        taskProbs: {},
+                        tokenCount: 1,
+                        latencyMs: 1,
+                      })
+                    : Option.none(),
+                ),
+              ),
+            ),
+            recordShadowDecision: Effect.fn("test.recordShadowDecision")(() => Effect.void),
+            recordAdaptation: Effect.fn("test.recordAdaptation")(() => Effect.void),
+            getStatus: Effect.die("unused getStatus"),
+            resetAdaptation: Effect.die("unused resetAdaptation"),
+          }),
+        );
+        const layerDependencies = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            hasReceipt: () => Effect.succeed(false),
+            getThreadRecords: (threadId) =>
+              Effect.succeed(
+                threadId === parentThreadId
+                  ? ({
+                      ...parent,
+                      thread: {
+                        ...parent.thread,
+                        ...(input.parentRoutingMode === undefined
+                          ? {}
+                          : { routingMode: input.parentRoutingMode }),
+                      },
+                    } as OrchestrationV2ThreadProjection)
+                  : childProjection,
+              ),
+            isProviderInstanceEnabledForProject: () => Effect.succeed(true),
+            assertProviderInstanceEnabled: () => Effect.void,
+            dispatch: (command) =>
+              Ref.update(dispatched, (commands) => [...commands, command]).pipe(
+                Effect.as({ sequence: 1, storedEvents: [] } as never),
+              ),
+          }),
+          ServerSettings.layerTest({ autoModelRouting: input.autoModelRouting ?? false }),
+          providerRegistryLayer([
+            providerSnapshot({
+              instanceId: codexInstanceId,
+              driver: ProviderDriverKind.make("codex"),
+              model: input.inheritedModel ?? "gpt-5.4",
+            }),
+            providerSnapshot({
+              instanceId: claudeInstanceId,
+              driver: ProviderDriverKind.make("claudeAgent"),
+              model: opus.model,
+            }),
+          ]),
+          adapterRegistryLayer([codexInstanceId, claudeInstanceId]),
+          Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        );
+        const layerService = OrchestratorMcpService.layer.pipe(
+          Layer.provide(router),
+          Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
+          Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
+        );
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          yield* service
+            .delegateTask(scope, {
+              task: "Review the reconnect logic.",
+              ...(input.target === undefined ? {} : { target: input.target }),
+              mode: "async",
+              clientRequestId: `auto-${Math.random()}`,
+            })
+            .pipe(Effect.ignore);
+        }).pipe(Effect.provide(layerService.pipe(Layer.provide(layerDependencies))));
+        const commands = yield* Ref.get(dispatched);
+        return {
+          selection: commands.find((command) => command.modelSelection !== undefined)
+            ?.modelSelection,
+          routed: yield* Ref.get(routed),
+        };
+      });
+
+    it.effect("routes `model: auto` through the router as a subagent", () =>
+      Effect.gen(function* () {
+        const result = yield* delegateWith({ target: { model: "auto" }, routes: true });
+        assert.deepEqual(result.selection, opus);
+        assert.equal(result.routed.length, 1);
+        assert.isTrue(result.routed[0]!.isSubagent);
+        assert.equal(result.routed[0]!.turnOrdinal, 0);
+        assert.include(result.routed[0]!.prompt, "Review the reconnect logic.");
+      }),
+    );
+
+    it.effect("routes an unnamed target under an Auto parent or the Auto setting", () =>
+      Effect.gen(function* () {
+        const underParent = yield* delegateWith({ parentRoutingMode: "auto", routes: true });
+        assert.deepEqual(underParent.selection, opus);
+        const bySetting = yield* delegateWith({ autoModelRouting: true, routes: true });
+        assert.deepEqual(bySetting.selection, opus);
+      }),
+    );
+
+    it.effect("inherits when the router cannot pick, and never routes a manual parent", () =>
+      Effect.gen(function* () {
+        const inherited = { instanceId: codexInstanceId, model: "gpt-5.4" };
+        const noBundle = yield* delegateWith({ target: { model: "auto" }, routes: false });
+        assert.equal(noBundle.routed.length, 1);
+        assert.deepInclude(noBundle.selection as object, inherited);
+        const manual = yield* delegateWith({ routes: true });
+        assert.deepEqual(manual.routed, []);
+        assert.deepInclude(manual.selection as object, inherited);
+        // A provider's own `auto` model survives when the router cannot pick.
+        const literal = yield* delegateWith({
+          target: { model: "auto" },
+          routes: false,
+          inheritedModel: "auto",
+        });
+        assert.deepInclude(literal.selection as object, {
+          instanceId: codexInstanceId,
+          model: "auto",
+        });
+      }),
+    );
+  });
 
   describe("scheduled tasks at modes above the caller's", () => {
     const projectId = ProjectId.make("project:scheduled");

@@ -7,6 +7,7 @@ import {
 import type { ModelOption } from "../lib/modelOptions";
 import { resolveProviderOptionDescriptors } from "../lib/providerOptions";
 import { AppText as Text } from "./ui/AppText";
+import { BrandMark } from "./BrandMark";
 import { ComposerInlineControl } from "./ComposerToolbar";
 import { ProviderIcon, ProviderInstanceIcon, providerInstanceNameLabel } from "./ProviderIcon";
 
@@ -16,6 +17,8 @@ type ComposerModelControlState = {
   readonly provider: ProviderDriverKind | undefined;
   readonly reportedSelection?: ModelSelection | null | undefined;
   readonly prompt: string;
+  readonly autoModelSelected?: boolean | undefined;
+  readonly showResolvedModel?: boolean | undefined;
 };
 
 function useComposerModelControlLabels(props: ComposerModelControlState) {
@@ -38,8 +41,11 @@ function useComposerModelControlLabels(props: ComposerModelControlState) {
         m,
       ).label
     : "";
-  const badge = props.modelOption?.providerBadge;
+  const badge = props.autoModelSelected ? undefined : props.modelOption?.providerBadge;
   const label = props.modelOption?.label ?? props.selection?.model ?? gt("Choose model");
+  const autoLabel = props.autoModelSelected
+    ? gt("Auto", { $context: "automatic model selection" })
+    : null;
   const providerNameLabel = badge
     ? providerInstanceNameLabel({
         provider: props.modelOption?.providerDriver,
@@ -50,13 +56,14 @@ function useComposerModelControlLabels(props: ComposerModelControlState) {
     : null;
   const accessibilityLabel = [
     gt("Model and reasoning settings"),
-    label,
+    autoLabel,
+    !autoLabel || props.showResolvedModel ? label : null,
     badge?.showBadge ? badge.displayName : null,
-    summary,
+    autoLabel ? null : summary,
   ]
     .filter(Boolean)
     .join(", ");
-  return { summary, badge, label, providerNameLabel, accessibilityLabel };
+  return { summary, badge, label, autoLabel, providerNameLabel, accessibilityLabel };
 }
 
 /** The control's spoken label, for a native menu that wraps it and takes its touches. */
@@ -74,7 +81,7 @@ export function ComposerModelControl(
     readonly onPress?: () => void;
   },
 ) {
-  const { summary, badge, label, providerNameLabel, accessibilityLabel } =
+  const { summary, badge, label, autoLabel, providerNameLabel, accessibilityLabel } =
     useComposerModelControlLabels(props);
   const shortLabel = props.modelOption?.shortName ?? label;
   return (
@@ -84,7 +91,9 @@ export function ComposerModelControl(
       disabled={props.disabled}
       emphasized
       renderIcon={(size) =>
-        badge?.showBadge ? (
+        autoLabel ? (
+          <BrandMark iconSize={size} />
+        ) : badge?.showBadge ? (
           <ProviderInstanceIcon
             iconUrl={props.modelOption?.providerIconUrl}
             provider={props.modelOption?.providerDriver}
@@ -104,12 +113,23 @@ export function ComposerModelControl(
           />
         )
       }
-      label={providerNameLabel ?? shortLabel}
+      label={autoLabel ?? providerNameLabel ?? shortLabel}
       labelEllipsizeMode={providerNameLabel ? "middle" : undefined}
       iconOnly={props.iconOnly}
-      suffixWidth={providerNameLabel ? 96 : undefined}
+      suffixWidth={providerNameLabel || (autoLabel && props.showResolvedModel) ? 96 : undefined}
       suffix={
-        providerNameLabel ? (
+        autoLabel ? (
+          props.showResolvedModel ? (
+            <Text
+              chrome
+              textRole="caption"
+              className="text-xs text-foreground-muted"
+              numberOfLines={1}
+            >
+              {shortLabel}
+            </Text>
+          ) : undefined
+        ) : providerNameLabel ? (
           <Text
             className={
               props.size === "large"

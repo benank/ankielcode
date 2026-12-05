@@ -492,6 +492,8 @@ export interface ChatComposerProps {
     cursorAdjacentToMention: boolean,
   ) => void;
 
+  onAutoModelSelect: (fallbackSelection: ModelSelection) => void;
+  autoModelSelected: boolean;
   onProviderModelSelect: (
     instanceId: ProviderInstanceId,
     model: string,
@@ -2632,6 +2634,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       onMultipleModelSelectionsChange={handleMultipleModelSelectionsChangeStable}
       selectedModelSelection={selectedModelSelection}
       onProviderModelSelect={onProviderModelSelect}
+      onAutoModelSelect={
+        canOperateThread && !isEditingQueuedMessage ? props.onAutoModelSelect : undefined
+      }
+      autoModelSelected={props.autoModelSelected && !isEditingQueuedMessage}
       activeThreadModelSelection={activeThreadModelSelection}
       selectedModelForPickerWithCustomFallback={selectedModelForPickerWithCustomFallback}
       lockedProvider={lockedProvider}

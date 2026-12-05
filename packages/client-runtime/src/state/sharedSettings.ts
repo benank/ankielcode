@@ -8,6 +8,8 @@ const SHARED_SERVER_SETTING_KEYS = [
   "continueThreadsAfterServerUpdate",
   "sidebarAutoSettleAfterDays",
   "autoResumeLimitedThreads",
+  "autoModelRouting",
+  "autoFailoverLimitedThreads",
   "snoozeLimitedThreads",
   "snoozePresets",
   "newWorktreesStartFromOrigin",

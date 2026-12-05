@@ -529,6 +529,7 @@ function ThreadRouteContent(
     ? {
         ...selectedThread,
         modelSelection: composer.modelSelection ?? selectedThread.modelSelection,
+        routingMode: composer.routingMode,
         runtimeMode: composer.runtimeMode ?? selectedThread.runtimeMode,
         interactionMode: composer.interactionMode ?? selectedThread.interactionMode,
       }
@@ -915,6 +916,7 @@ function ThreadRouteContent(
         ...(setupMessage.context ? { context: setupMessage.context } : {}),
         uploadedAttachments: setupMessage.attachments,
         modelSelection: selectedThread.modelSelection,
+        ...(selectedThread.routingMode ? { routingMode: selectedThread.routingMode } : {}),
         runtimeMode: selectedThread.runtimeMode,
         interactionMode: selectedThread.interactionMode,
         workspaceMode: "local",

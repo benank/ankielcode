@@ -1,9 +1,22 @@
-import { CommandId, MessageId, type OrchestrationV2Command } from "@ankielcode/contracts";
+import {
+  CommandId,
+  MessageId,
+  type ModelSelection,
+  type OrchestrationV2Command,
+  type OrchestrationV2Run,
+  ProviderInstanceId,
+  resolveProjectProviderInstanceEnabled,
+  type ServerSettings as ServerSettingsValue,
+  type ThreadId,
+} from "@ankielcode/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import type { OrchestrationV2DomainEvent } from "@ankielcode/contracts";
+import * as ModelRouterService from "../router/ModelRouterService.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -13,6 +26,11 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 
 export const MAX_OVERDUE_ARM_MS = 24 * 60 * 60 * 1000;
+/** Only a fresh failure fails over, so turning failover on never restarts old threads. */
+const FAILOVER_WINDOW_MS = 60 * 60 * 1000;
+const CONTINUE_TEXT = "Continue where you left off.";
+// Recent runs searched for the user's own prompt; later ones may be canned continuations.
+const PROMPT_SEARCH_RUNS = 8;
 
 export function limitRecoveryCommand(
   thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
@@ -70,7 +88,30 @@ export function limitRecoveryCommand(
     ...(recovery.requestId === undefined
       ? {}
       : { usageLimitRecoveryRequestId: recovery.requestId }),
-    text: "Continue where you left off.",
+    text: CONTINUE_TEXT,
+    attachments: [],
+    dispatchMode: { type: "start_immediately" },
+    createdBy: "agent",
+    creationSource: "server",
+  };
+}
+
+/** Continues a limited run on another model. The command id caps it at one per failed run. */
+function limitFailoverCommand(input: {
+  readonly threadId: ThreadId;
+  readonly run: Pick<OrchestrationV2Run, "id">;
+  readonly modelSelection: ModelSelection;
+}): OrchestrationV2Command {
+  const identity = `${input.threadId}:${input.run.id}`;
+  return {
+    type: "message.dispatch",
+    commandId: CommandId.make(`limit-failover:${identity}`),
+    messageId: MessageId.make(`limit-failover:${identity}`),
+    threadId: input.threadId,
+    usageLimitContinuationOfRunId: input.run.id,
+    routedBy: "failover",
+    modelSelection: input.modelSelection,
+    text: CONTINUE_TEXT,
     attachments: [],
     dispatchMode: { type: "start_immediately" },
     createdBy: "agent",
@@ -92,7 +133,66 @@ const makeSweep = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const settings = yield* ServerSettings.ServerSettingsService;
+  const modelRouter = yield* ModelRouterService.ModelRouterService;
+  // Routing runs the encoder, so a failed run is routed once even when nothing qualifies.
+  const attemptedFailovers = yield* Ref.make<ReadonlySet<string>>(new Set());
   const due = DueHint.make();
+
+  // The latest prompt the user wrote; a resumed run's own message is the canned continuation.
+  const failoverPrompt = Effect.fn("UsageLimitRecoveryWorker.failoverPrompt")(function* (
+    threadId: ThreadId,
+    failed: Pick<OrchestrationV2Run, "ordinal" | "userMessageId">,
+  ) {
+    const { runs } = yield* threads.getThreadRecords(threadId, ["runs"]);
+    const recent = runs
+      .filter((run) => run.ordinal <= failed.ordinal)
+      .toSorted((left, right) => right.ordinal - left.ordinal)
+      .slice(0, PROMPT_SEARCH_RUNS);
+    const messages = yield* threads.getMessagesById(
+      threadId,
+      recent.map((run) => run.userMessageId),
+    );
+    for (const run of recent) {
+      const message = messages.get(run.userMessageId);
+      if (message?.createdBy === "user" && message.text.trim().length > 0) return message.text;
+    }
+    return messages.get(failed.userMessageId)?.text ?? null;
+  });
+
+  const failover = Effect.fn("UsageLimitRecoveryWorker.failover")(function* (
+    candidate: Effect.Success<
+      ReturnType<ProjectionStore.ProjectionStoreV2["Service"]["getLimitFailoverCandidates"]>
+    >[number],
+    preferences: ServerSettingsValue,
+  ) {
+    const { thread, run } = candidate;
+    const prompt = yield* failoverPrompt(thread.id, run);
+    if (prompt === null) return false;
+    const isSubagent = thread.lineage.relationshipToParent === "subagent";
+    const routed = yield* modelRouter.route({
+      prompt,
+      isSubagent,
+      turnOrdinal: isSubagent ? 0 : run.ordinal,
+      excludeProviderInstanceIds: [run.providerInstanceId],
+      excludeModels: [run.modelSelection.model],
+      allowInstance: (instanceId) =>
+        resolveProjectProviderInstanceEnabled(preferences, thread.projectId, instanceId),
+    });
+    if (Option.isNone(routed) || routed.value.decision.abstain) return false;
+    const selection = routed.value.selection;
+    if (selection === null) return false;
+    yield* threads.dispatch(
+      limitFailoverCommand({
+        threadId: thread.id,
+        run,
+        modelSelection: {
+          instanceId: ProviderInstanceId.make(selection.instanceId),
+          model: selection.model,
+        },
+      }),
+    );
+    return true;
+  });
   yield* forkParked(
     Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
       affectsLimitRecovery(event) ? due.invalidate : Effect.void,
@@ -105,13 +205,43 @@ const makeSweep = Effect.gen(function* () {
     if (yield* due.isIdle(nowMs)) return;
     const readVersion = yield* due.version;
     const preferences = yield* settings.getSettings;
+    let acted = false;
+    const failoverCandidates = yield* projections.getLimitFailoverCandidates({
+      failedAfter: DateTime.makeUnsafe(nowMs - FAILOVER_WINDOW_MS),
+      all: preferences.autoFailoverLimitedThreads,
+    });
+    const attempted = yield* Ref.get(attemptedFailovers);
+    const keyOf = (candidate: (typeof failoverCandidates)[number]) =>
+      `${candidate.thread.id}:${candidate.run.id}`;
+    yield* Ref.set(
+      attemptedFailovers,
+      new Set(failoverCandidates.map(keyOf).filter((key) => attempted.has(key))),
+    );
+    const failedOver = new Set<ThreadId>();
+    for (const candidate of failoverCandidates) {
+      const key = keyOf(candidate);
+      if (attempted.has(key)) continue;
+      yield* Ref.update(attemptedFailovers, (current) => new Set([...current, key]));
+      const moved = yield* failover(candidate, preferences).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("orchestration-v2.limit-failover.failed", {
+            threadId: candidate.thread.id,
+            cause,
+          }).pipe(Effect.as(false)),
+        ),
+      );
+      if (moved) {
+        failedOver.add(candidate.thread.id);
+        acted = true;
+      }
+    }
     const candidates = yield* projections.getLimitRecoveryCandidates({
       now,
       autoResume: preferences.autoResumeLimitedThreads,
       snooze: preferences.snoozeLimitedThreads,
     });
-    let acted = false;
     for (const thread of candidates) {
+      if (failedOver.has(thread.id)) continue;
       const command = limitRecoveryCommand(
         thread,
         preferences.autoResumeLimitedThreads,

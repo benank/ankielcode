@@ -230,6 +230,7 @@ function summarizeThreadRun(
   return {
     runId: run.id,
     status: run.status,
+    ...(run.routedBy === undefined ? {} : { routedBy: run.routedBy }),
     requestedAt: DateTime.formatIso(run.requestedAt),
     startedAt: run.startedAt === null ? null : DateTime.formatIso(run.startedAt),
     completedAt: run.completedAt === null ? null : DateTime.formatIso(run.completedAt),

@@ -1,3 +1,7 @@
+import { AnkielAppIcon } from "./AnkielAppIcon";
+import { useComposerDraftStore } from "../composerDraftStore";
+import { useApplyThreadModelPick } from "./chat/useApplyThreadModelPick";
+import { cancelHeldComposerSend } from "./chat/preparingComposerImages";
 import { thrownErrorMessage } from "@ankielcode/client-runtime/errors";
 import { decodeMsg, msg, T, useGT, useMessages, Var } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
@@ -479,6 +483,16 @@ function OpenCommandPaletteDialog(props: {
   const availableSettingsSearchItems = useAvailableSettingsSearchItems();
   const { activeDraftThread, activeThread, defaultProjectRef, handleNewThread } =
     useHandleNewThread();
+  const canToggleAuto = useAtomValue(
+    threadEnvironment.setRoutingMode.permissionAtom(activeThread?.environmentId ?? null),
+  );
+  const autoRoutingPick = useComposerDraftStore((store) =>
+    activeThread
+      ? store.getComposerDraft(scopeThreadRef(activeThread.environmentId, activeThread.id))
+          ?.routingMode
+      : undefined,
+  );
+  const applyThreadModelPick = useApplyThreadModelPick();
   const projects = useProjects();
   const referenceThreadRef = activeThread
     ? scopeThreadRef(activeThread.environmentId, activeThread.id)
@@ -1413,6 +1427,26 @@ function OpenCommandPaletteDialog(props: {
 
   if (activeThread !== null) {
     const thread = activeThread;
+    if (canToggleAuto) {
+      const isAuto = (autoRoutingPick ?? thread.routingMode) === "auto";
+      actionItems.push({
+        kind: "action",
+        value: "action:toggle-auto-model",
+        searchTerms: [gt("auto automatic manual model routing")],
+        title: isAuto ? gt("Switch to manual model selection") : gt("Switch to Auto model routing"),
+        icon: <AnkielAppIcon className={ITEM_ICON_CLASS} />,
+        run: async () => {
+          const threadRef = scopeThreadRef(thread.environmentId, thread.id);
+          cancelHeldComposerSend(scopedThreadKey(threadRef));
+          useComposerDraftStore.getState().setModelSelection(threadRef, thread.modelSelection, {
+            explicit: true,
+            replaceOptions: true,
+            routingMode: isAuto ? "manual" : "auto",
+          });
+          await applyThreadModelPick(threadRef);
+        },
+      });
+    }
     actionItems.push({
       kind: "action",
       value: "action:restart-agent-session",

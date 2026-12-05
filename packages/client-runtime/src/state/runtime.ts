@@ -5,6 +5,7 @@ import { followStreamInEnvironment } from "./environmentStreams.ts";
 import { reuseUnchanged } from "./serverConfigProjection.ts";
 export { runStreamInEnvironment, followStreamInEnvironment } from "./environmentStreams.ts";
 import {
+  type AuthEnvironmentScope,
   type ClientGuardedRpcTag,
   EnvironmentId,
   type EnvironmentId as EnvironmentIdType,
@@ -1070,6 +1071,7 @@ export function createEnvironmentRpcCommand<
   options: {
     readonly label: string;
     readonly tag: TTag;
+    readonly additionalScopes?: readonly AuthEnvironmentScope[];
     /** Runs once authorized, as the request starts; what it returns reaches `onSuccess`. */
     readonly onStart?: (
       target: {
@@ -1111,7 +1113,7 @@ export function createEnvironmentRpcCommand<
     ) => Effect.Effect<void, never, R>;
   },
 ) {
-  const permissions = createCommandPermissions(runtime, options.tag);
+  const permissions = createCommandPermissions(runtime, options.tag, options.additionalScopes);
   const command = createEnvironmentCommand(runtime, {
     label: options.label,
     ...(options.scheduler === undefined ? {} : { scheduler: options.scheduler }),

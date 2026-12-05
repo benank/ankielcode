@@ -320,7 +320,7 @@ const config: ExpoConfig = {
     blockedPermissions: ["android.permission.ACTIVITY_RECOGNITION"],
   },
   plugins: [
-    "expo-asset",
+    ["expo-asset", { assets: ["./assets/ankiel_menu_icon.png"] }],
     [
       "expo-font",
       {

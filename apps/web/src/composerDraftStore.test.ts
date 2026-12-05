@@ -425,6 +425,28 @@ describe("composerDraftStore context persistence", () => {
 
   beforeEach(resetComposerDraftStore);
 
+  it("keeps the explicit routing choice through reloads and drops it after the pick is accepted", () => {
+    const selection = createModelSelection(CODEX_INSTANCE, "gpt-5.4");
+    const store = useComposerDraftStore.getState();
+    const merge = useComposerDraftStore.persist.getOptions().merge!;
+    for (const routingMode of ["auto", "manual"] as const) {
+      store.setModelSelection(threadRef, selection, { explicit: true, routingMode });
+      const stored = useComposerDraftStore.getState();
+      const hydrated = merge(
+        JSON.parse(JSON.stringify(partializeComposerDraftStoreState(stored))),
+        useComposerDraftStore.getInitialState(),
+      );
+      expect(hydrated.draftsByThreadKey[scopedThreadKey(threadRef)]?.routingMode).toBe(routingMode);
+    }
+    const pick = useComposerDraftStore.getState().getComposerDraft(threadRef)
+      ?.modelSelectionByProvider[CODEX_INSTANCE];
+    expect(pick).toBeDefined();
+    store.releaseModelSelection(threadRef, pick!);
+    expect(
+      useComposerDraftStore.getState().getComposerDraft(threadRef)?.routingMode,
+    ).toBeUndefined();
+  });
+
   it("preserves snapshots and inline positions through repeated persistence and hydration", () => {
     const terminal = {
       ...makeTerminalContext({ id: "checkout-console" }),

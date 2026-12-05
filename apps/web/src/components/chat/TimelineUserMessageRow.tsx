@@ -1,3 +1,4 @@
+import { RunRoutingReceipt } from "./RunRoutingReceipt";
 import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { filePreviewKind } from "@ankielcode/shared/filePreview";
@@ -452,8 +453,12 @@ export function FoldedMessageHeader(props: {
 // A steer still waiting when the run stopped never reached the agent; say so quietly, like a receipt.
 function UserMessageProjectedStatus({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const gt = useGT();
+  const ctx = use(TimelineRowCtx);
   const status = row.projectedItem?.item.status;
-  if (status !== "failed" && status !== "cancelled" && status !== "interrupted") return null;
+  const undelivered = status === "failed" || status === "cancelled" || status === "interrupted";
+  const routedBy = ctx.routedByMessageId.get(row.message.id);
+  if (!undelivered && routedBy === undefined) return null;
+  if (!undelivered) return <RunRoutingReceipt routedBy={routedBy} />;
   return (
     <div className="me-1 flex items-center gap-1 text-2xs text-muted-foreground">
       <CircleSlashIcon aria-hidden="true" className="size-3" />

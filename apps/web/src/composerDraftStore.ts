@@ -29,6 +29,7 @@ import {
   type ScopedProjectRef,
   type ScopedThreadRef,
   ThreadId,
+  ThreadRoutingMode,
   SnapShotSource,
 } from "@ankielcode/contracts";
 import {
@@ -349,6 +350,7 @@ const PersistedComposerThreadDraftState = Schema.Struct({
   modelSelectionByProvider: Schema.optionalKey(Schema.Record(ProviderInstanceId, ModelSelection)),
   activeProvider: Schema.optionalKey(Schema.NullOr(ProviderInstanceId)),
   modelSelectionExplicit: Schema.optionalKey(Schema.Boolean),
+  routingMode: Schema.optionalKey(ThreadRoutingMode),
   runtimeMode: Schema.optionalKey(RuntimeMode),
   interactionMode: Schema.optionalKey(ProviderInteractionMode),
 });
@@ -476,6 +478,7 @@ export interface ComposerThreadDraftState {
   modelSelectionByProvider: Partial<Record<ProviderInstanceId, ModelSelection>>;
   activeProvider: ProviderInstanceId | null;
   modelSelectionExplicit?: boolean;
+  routingMode?: ThreadRoutingMode;
   runtimeMode: RuntimeMode | null;
   interactionMode: ProviderInteractionMode | null;
 }
@@ -623,6 +626,7 @@ interface ComposerDraftStoreState {
     modelSelection: ModelSelection | null | undefined,
     opts?: {
       explicit?: boolean;
+      routingMode?: ThreadRoutingMode;
       /** Replace existing options even when the incoming selection has none. */
       replaceOptions?: boolean;
     },
@@ -909,6 +913,7 @@ function composerDraftContent({
   modelSelectionByProvider: _modelSelectionByProvider,
   activeProvider: _activeProvider,
   modelSelectionExplicit: _modelSelectionExplicit,
+  routingMode: _routingMode,
   runtimeMode: _runtimeMode,
   interactionMode: _interactionMode,
   ...content
@@ -1011,6 +1016,7 @@ function shouldRemoveDraft(draft: ComposerThreadDraftState): boolean {
     draft.threadContexts.length === 0 &&
     draft.environmentContexts.length === 0 &&
     draft.replyTo === null &&
+    draft.routingMode === undefined &&
     Object.keys(draft.modelSelectionByProvider).length === 0 &&
     draft.activeProvider === null &&
     draft.runtimeMode === null &&
@@ -2230,6 +2236,7 @@ function normalizePersistedDraftsByThreadId(
       environmentContexts.length === 0 &&
       replyTo === null &&
       !hasModelData &&
+      draftCandidate.routingMode === undefined &&
       !runtimeMode &&
       !interactionMode
     ) {
@@ -2264,6 +2271,7 @@ function normalizePersistedDraftsByThreadId(
             ...(modelSelectionExplicit ? { modelSelectionExplicit: true } : {}),
           }
         : {}),
+      ...(draftCandidate.routingMode ? { routingMode: draftCandidate.routingMode } : {}),
       ...(runtimeMode ? { runtimeMode } : {}),
       ...(interactionMode ? { interactionMode } : {}),
     };
@@ -2295,6 +2303,7 @@ function stripLegacyModelSeedsFromEmptyDraftSessions(
       if (
         draftThreadsByThreadKey[threadKey] === undefined ||
         draft.modelSelectionExplicit === true ||
+        draft.routingMode !== undefined ||
         persistedComposerDraftHasUserContent(draft)
       ) {
         return [[threadKey, draft]];
@@ -2364,6 +2373,7 @@ export function partializeComposerDraftStoreState(
       draft.environmentContexts.length === 0 &&
       draft.replyTo === null &&
       !hasModelData &&
+      draft.routingMode === undefined &&
       draft.runtimeMode === null &&
       draft.interactionMode === null
     ) {
@@ -2433,6 +2443,7 @@ export function partializeComposerDraftStoreState(
             ...(draft.modelSelectionExplicit ? { modelSelectionExplicit: true } : {}),
           }
         : {}),
+      ...(draft.routingMode ? { routingMode: draft.routingMode } : {}),
       ...(draft.runtimeMode ? { runtimeMode: draft.runtimeMode } : {}),
       ...(draft.interactionMode ? { interactionMode: draft.interactionMode } : {}),
     };
@@ -2710,6 +2721,7 @@ function toHydratedThreadDraft(
     replyTo: persistedDraft.replyTo ?? null,
     modelSelectionByProvider,
     activeProvider,
+    ...(persistedDraft.routingMode ? { routingMode: persistedDraft.routingMode } : {}),
     ...(persistedDraft.modelSelectionExplicit ? { modelSelectionExplicit: true } : {}),
     runtimeMode: persistedDraft.runtimeMode ?? null,
     interactionMode: persistedDraft.interactionMode ?? null,
@@ -3316,6 +3328,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             const nextActiveProvider = normalized?.instanceId ?? base.activeProvider;
             if (
               opts?.explicit !== true &&
+              opts?.routingMode === undefined &&
               Equal.equals(base.modelSelectionByProvider, nextMap) &&
               base.activeProvider === nextActiveProvider &&
               !base.modelSelectionExplicit
@@ -3327,6 +3340,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               ...restBase,
               modelSelectionByProvider: nextMap,
               activeProvider: nextActiveProvider,
+              ...(opts?.routingMode === undefined ? {} : { routingMode: opts.routingMode }),
               ...(opts?.explicit === true ? { modelSelectionExplicit: true as const } : {}),
             };
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
@@ -3349,7 +3363,11 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             ) {
               return state;
             }
-            const { modelSelectionExplicit: _explicit, ...retained } = draft;
+            const {
+              modelSelectionExplicit: _explicit,
+              routingMode: _routingMode,
+              ...retained
+            } = draft;
             const next = { ...retained, activeProvider: null, modelSelectionByProvider: {} };
             const draftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(next)) delete draftsByThreadKey[threadKey];
@@ -4540,6 +4558,8 @@ export function subscribeComposerDraftModelReconciliation(input: {
       );
       if (
         authoritativeThread &&
+        (draft.routingMode === undefined ||
+          draft.routingMode === (authoritativeThread.routingMode ?? "manual")) &&
         draftModelPickMatchesThread(pick, authoritativeThread.modelSelection)
       ) {
         matches.push([key, draft]);
@@ -4555,7 +4575,11 @@ export function subscribeComposerDraftModelReconciliation(input: {
         const drafts = { ...state.draftsByThreadKey };
         for (const [key, matchedDraft] of matches) {
           if (drafts[key] !== matchedDraft) continue;
-          const { modelSelectionExplicit: _explicit, ...retained } = matchedDraft;
+          const {
+            modelSelectionExplicit: _explicit,
+            routingMode: _routingMode,
+            ...retained
+          } = matchedDraft;
           const draft = { ...retained, activeProvider: null, modelSelectionByProvider: {} };
           if (shouldRemoveDraft(draft)) delete drafts[key];
           else drafts[key] = draft;

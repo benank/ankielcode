@@ -45,6 +45,8 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
     reportFailure: false,
   });
   const accessibilityLabel = useComposerModelControlAccessibilityLabel({
+    autoModelSelected: props.autoModelSelected,
+    showResolvedModel: props.showResolvedModel,
     modelOption: props.currentOption,
     selection: props.selection,
     provider: props.provider,
@@ -66,6 +68,15 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
     favoriteKeys: favorites.loaded ? favorites.favoriteKeys : null,
     disabled: props.disabled,
     permissionsLabel: props.permissionsLabel,
+    ...(props.onSelectAutoModel
+      ? {
+          auto: {
+            title: gt("Auto", { $context: "automatic model selection" }),
+            subtitle: gt("Choose the best model for each prompt"),
+            selected: props.autoModelSelected === true,
+          },
+        }
+      : {}),
     labels: {
       on: gt("On", { $context: "option state" }),
       off: gt("Off", { $context: "option state" }),
@@ -86,6 +97,11 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
   const pressAction = (id: string) => {
     const intent = menu.intents.get(id);
     if (!intent) return;
+    if (intent.kind === "auto") {
+      void Haptics.selectionAsync();
+      props.onSelectAutoModel?.();
+      return;
+    }
     if (intent.kind === "settings") {
       props.onOpenSettings();
       return;
@@ -97,6 +113,7 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
     if (intent.kind === "model") {
       const { selection } = intent.option;
       if (
+        !props.autoModelSelected &&
         selection.instanceId === props.selection.instanceId &&
         selection.model === props.selection.model
       )
@@ -163,6 +180,8 @@ export function ComposerModelPicker(props: ComposerModelPickerProps) {
         onPressAction={({ nativeEvent }) => pressAction(nativeEvent.event)}
       >
         <ComposerModelControl
+          autoModelSelected={props.autoModelSelected}
+          showResolvedModel={props.showResolvedModel}
           size={props.size}
           modelOption={props.currentOption}
           selection={props.selection}

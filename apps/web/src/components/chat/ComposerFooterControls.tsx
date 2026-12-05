@@ -271,6 +271,8 @@ export function ComposerModelPicker({
   onMultipleModelSelectionsChange,
   selectedModelSelection,
   onProviderModelSelect,
+  onAutoModelSelect,
+  autoModelSelected,
   ...pickerProps
 }: Omit<
   ComponentProps<typeof ProviderModelPicker>,
@@ -318,6 +320,15 @@ export function ComposerModelPicker({
   return (
     <ProviderModelPicker
       {...pickerProps}
+      autoModelSelected={autoModelSelected === true && multipleModelSelections === null}
+      {...(onAutoModelSelect
+        ? {
+            onAutoModelSelect: () => {
+              onMultipleModelSelectionsChange(null);
+              onAutoModelSelect();
+            },
+          }
+        : {})}
       {...(multipleModelsEnabled
         ? {
             ...(multipleModelSelections !== null

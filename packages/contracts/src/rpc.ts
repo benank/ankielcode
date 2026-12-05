@@ -311,6 +311,8 @@ import {
   ServerSignalProcessResult,
   ServerUpsertKeybindingInput,
   ServerUpsertKeybindingResult,
+  ModelRouterAdaptationResetError,
+  ServerModelRouterStatus,
 } from "./server.ts";
 import {
   HostResourcesSnapshot,
@@ -538,6 +540,8 @@ export const WS_METHODS = {
   serverReportClientActivity: "server.reportClientActivity",
   serverGetUsageSummary: "server.getUsageSummary",
   serverRefreshUsageRates: "server.refreshUsageRates",
+  serverGetModelRouterStatus: "server.getModelRouterStatus",
+  serverResetModelRouterAdaptation: "server.resetModelRouterAdaptation",
 
   workflowsSubscribe: "workflows.subscribe",
   workflowsCounts: "workflows.counts",
@@ -1007,6 +1011,21 @@ const WsServerRefreshUsageRatesRpc = Rpc.make(WS_METHODS.serverRefreshUsageRates
   success: UsagePricing,
   error: EnvironmentAuthorizationError,
 });
+
+const WsServerGetModelRouterStatusRpc = Rpc.make(WS_METHODS.serverGetModelRouterStatus, {
+  payload: Schema.Struct({}),
+  success: ServerModelRouterStatus,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsServerResetModelRouterAdaptationRpc = Rpc.make(
+  WS_METHODS.serverResetModelRouterAdaptation,
+  {
+    payload: Schema.Struct({}),
+    success: ServerModelRouterStatus,
+    error: Schema.Union([ModelRouterAdaptationResetError, EnvironmentAuthorizationError]),
+  },
+);
 
 const WsServerSignalProcessRpc = Rpc.make(WS_METHODS.serverSignalProcess, {
   payload: ServerSignalProcessInput,
@@ -2066,6 +2085,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerPrepareTriageRpc,
   WsServerGetUsageSummaryRpc,
   WsServerRefreshUsageRatesRpc,
+  WsServerGetModelRouterStatusRpc,
+  WsServerResetModelRouterAdaptationRpc,
   WsServerSignalProcessRpc,
   WsWorkflowsSubscribeRpc,
   WsWorkflowsCountsRpc,

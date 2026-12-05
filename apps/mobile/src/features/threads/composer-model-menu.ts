@@ -18,6 +18,7 @@ import { findReasoningDescriptor } from "./thread-settings-sheet-state";
 const COMPOSER_MENU_MODELS_PER_PROVIDER = 12;
 
 export type ComposerModelMenuIntent =
+  | { readonly kind: "auto" }
   | { readonly kind: "model"; readonly option: ModelOption }
   | {
       readonly kind: "option";
@@ -61,6 +62,7 @@ export function buildComposerModelMenu(input: {
   readonly disabled: boolean;
   readonly permissionsLabel: string | undefined;
   readonly labels: ComposerModelMenuLabels;
+  readonly auto?: { readonly title: string; readonly subtitle: string; readonly selected: boolean };
 }): ComposerModelMenu {
   const { labels } = input;
   const intents = new Map<string, ComposerModelMenuIntent>();
@@ -77,6 +79,7 @@ export function buildComposerModelMenu(input: {
     subactions.length > 0 ? [{ id, title, displayInline: true, subactions }] : [];
   const optionsDisabled = input.disabled || input.currentOption?.isUnavailable === true;
   const isCurrent = (option: ModelOption) =>
+    !input.auto?.selected &&
     option.selection.instanceId === input.selection.instanceId &&
     option.selection.model === input.selection.model;
 
@@ -236,6 +239,21 @@ export function buildComposerModelMenu(input: {
 
   return {
     actions: [
+      ...(input.auto
+        ? [
+            action(
+              "auto-model",
+              { kind: "auto" },
+              {
+                title: input.auto.title,
+                subtitle: input.auto.subtitle,
+                image: "ankiel_menu_icon",
+                state: input.auto.selected ? "on" : "off",
+                attributes: { disabled: input.disabled },
+              },
+            ),
+          ]
+        : []),
       ...section("reasoning", reasoning?.label ?? "", reasoningActions),
       ...section("fast-mode", "", fastActions),
       ...section("favorites", labels.favorites, favoriteActions),

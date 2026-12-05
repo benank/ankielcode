@@ -18,6 +18,7 @@ import {
   type RunId,
   type RuntimeMode,
   type ScheduledTaskId,
+  type ThreadRoutingMode,
   type GitCommandError,
   type GitManagerServiceError,
   TaskFolderError,
@@ -105,6 +106,8 @@ export interface ThreadLaunchInput {
   /** The caller chose `title`, so a first message keeps it. */
   readonly titleRenamed?: boolean;
   readonly modelSelection: ModelSelection;
+  /** With `auto`, `modelSelection` is the fallback when the router abstains. */
+  readonly routingMode?: ThreadRoutingMode;
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
   readonly workspaceStrategy: ThreadLaunchWorkspaceStrategy;
@@ -1475,6 +1478,7 @@ const make = Effect.gen(function* () {
                 commandId: input.commandId,
                 threadId: candidateThreadId,
                 expectedEmpty: true,
+                ...(input.routingMode === undefined ? {} : { routingMode: input.routingMode }),
               })
             : threads.dispatch({
                 type: "thread.create",
@@ -1484,6 +1488,7 @@ const make = Effect.gen(function* () {
                 title: input.title,
                 ...(input.titleRenamed === true ? { titleRenamed: true } : {}),
                 modelSelection: input.modelSelection,
+                ...(input.routingMode === undefined ? {} : { routingMode: input.routingMode }),
                 runtimeMode: input.runtimeMode,
                 interactionMode: input.interactionMode,
                 branch: initialBranch,
@@ -1534,6 +1539,7 @@ const make = Effect.gen(function* () {
                 commandId: messageCommandId,
                 threadId,
                 modelSelection: input.modelSelection,
+                ...(input.routingMode === undefined ? {} : { routingMode: input.routingMode }),
                 dispatchMode: { type: "defer_start", workspaceStrategy },
                 createdBy: input.createdBy,
                 creationSource: input.creationSource,

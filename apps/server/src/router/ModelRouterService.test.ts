@@ -94,6 +94,7 @@ const shadowInput = {
 /** Builds the router over a fresh state dir, runs `use`, then closes it so queued records drain. */
 const withRouter = <A, E>(input: {
   readonly bundle: boolean;
+  readonly adaptation?: unknown;
   readonly openEncoder: ModelRouterService.OpenRouterEncoder;
   readonly use: (router: ModelRouterService.ModelRouterService["Service"]) => Effect.Effect<A, E>;
 }) =>
@@ -111,6 +112,11 @@ const withRouter = <A, E>(input: {
       for (const [file, content] of Object.entries(bundleFiles)) {
         yield* fileSystem.writeFileString(path.join(bundleDir, file), JSON.stringify(content));
       }
+    }
+    const adaptationPath = path.join(config.stateDir, "router-adaptation.json");
+    if (input.adaptation !== undefined) {
+      yield* fileSystem.makeDirectory(config.stateDir, { recursive: true });
+      yield* fileSystem.writeFileString(adaptationPath, JSON.stringify(input.adaptation));
     }
     const result = yield* Effect.scoped(
       Layer.build(
@@ -130,7 +136,10 @@ const withRouter = <A, E>(input: {
     const lines = (yield* fileSystem.exists(shadowPath))
       ? (yield* fileSystem.readFileString(shadowPath)).trim().split("\n")
       : [];
-    return { result, lines };
+    const adaptation = (yield* fileSystem.exists(adaptationPath))
+      ? JSON.parse(yield* fileSystem.readFileString(adaptationPath))
+      : null;
+    return { result, lines, adaptation };
   });
 
 const fixedEncoder = (logits: ReadonlyArray<number>): ModelRouterService.OpenRouterEncoder =>
@@ -244,6 +253,84 @@ it.layer(NodeServices.layer)("ModelRouterService", (it) => {
       });
       assert.deepEqual(result, [undefined, undefined]);
       assert.deepEqual(lines, []);
+    }),
+  );
+
+  const logits = Array.from({ length: logitCount }, (_, i) => (i % 5) / 2);
+  const learnedSonnet = {
+    prompt,
+    isSubagent: false,
+    turnOrdinal: 1,
+    signals: [{ signal: "switch_to", model: "claude-sonnet-5-5" }],
+  } as const;
+
+  it.effect("learns from a recorded choice and saves it for the next start", () =>
+    Effect.gen(function* () {
+      const { adaptation } = yield* withRouter({
+        bundle: true,
+        openEncoder: fixedEncoder(logits),
+        use: (router) => router.recordAdaptation(learnedSonnet),
+      });
+      assert.equal(adaptation.updates, 1);
+      assert.deepEqual(Object.keys(adaptation.slots), ["claude:sonnet"]);
+      assert.deepEqual(adaptation.task_features, parity.policy.task_features);
+    }),
+  );
+
+  it.effect("reports and resets learned preferences", () =>
+    Effect.gen(function* () {
+      const seeded = yield* withRouter({
+        bundle: true,
+        openEncoder: fixedEncoder(logits),
+        use: (router) => router.recordAdaptation(learnedSonnet),
+      });
+      const { result, adaptation } = yield* withRouter({
+        bundle: true,
+        adaptation: seeded.adaptation,
+        openEncoder: fixedEncoder(logits),
+        use: (router) => Effect.all([router.getStatus, router.resetAdaptation]),
+      });
+      const [before, after] = result;
+      assert.deepInclude(before, {
+        bundleAvailable: true,
+        adaptationUpdates: 1,
+        adaptedSlots: ["claude:sonnet"],
+      });
+      assert.isString(before.lastUpdatedAt);
+      assert.deepEqual(after, {
+        bundleAvailable: true,
+        adaptationUpdates: 0,
+        adaptedSlots: [],
+        lastUpdatedAt: null,
+      });
+      assert.isNull(adaptation);
+    }),
+  );
+
+  it.effect("learns nothing and reports no bundle when none is installed", () =>
+    Effect.gen(function* () {
+      const { result, adaptation } = yield* withRouter({
+        bundle: false,
+        openEncoder: fixedEncoder(logits),
+        use: (router) =>
+          router.recordAdaptation(learnedSonnet).pipe(Effect.andThen(router.getStatus)),
+      });
+      assert.isFalse(result.bundleAvailable);
+      assert.isNull(adaptation);
+    }),
+  );
+
+  it.effect("never picks an instance the project disables", () =>
+    Effect.gen(function* () {
+      const { result } = yield* withRouter({
+        bundle: true,
+        openEncoder: fixedEncoder(logits),
+        use: (router) =>
+          router.route({ prompt, isSubagent: false, turnOrdinal: 1, allowInstance: () => false }),
+      });
+      const routed = Option.getOrThrow(result);
+      assert.isNull(routed.selection);
+      assert.isTrue(routed.decision.abstain);
     }),
   );
 });

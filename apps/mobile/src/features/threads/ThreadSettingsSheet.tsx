@@ -1,3 +1,5 @@
+import { ComposerAutoModelRow } from "./ComposerAutoModelRow";
+import { threadEnvironment } from "../../state/threads";
 import {
   getPromptControlledTraits,
   getTraitSelectChange,
@@ -293,6 +295,8 @@ type ThreadSettingsSessionProps = {
   readonly lockedProviderInstanceId?: ProviderInstanceId;
   readonly providerGroups: ReadonlyArray<ProviderGroup>;
   readonly selectedModel: ModelSelection | null;
+  readonly autoModelSelected?: boolean;
+  readonly onSelectAutoModel?: () => void;
   readonly prompt: string;
   readonly onPromptChange: (prompt: string) => void;
   readonly reportedModelSelection?: ModelSelection | null;
@@ -334,6 +338,10 @@ type ThreadSettingsSessionValue = {
   readonly providerExpansionOverrides: ReadonlySet<string>;
   readonly hasLegacyModels: boolean;
   readonly pendingModel: ModelOption | null;
+  readonly showAutoModel: boolean;
+  readonly autoModelSelected: boolean;
+  readonly pendingAutoSelection: boolean;
+  readonly pressAutoModel: () => void;
   readonly favoritesOnly: boolean;
   readonly providerFilter: string | null;
   readonly searchQuery: string;
@@ -511,14 +519,16 @@ function ThreadSettingsSessionProvider(
     () => new Set(),
   );
   const [pendingModel, setPendingModel] = useState<ModelOption | null>(null);
+  const [pendingAutoSelection, setPendingAutoSelection] = useState(false);
   const [pendingPrompt, setPendingPrompt] = useState<string | null>(null);
   const displayedPrompt = pendingModel ? (pendingPrompt ?? props.prompt) : props.prompt;
 
-  const isApplied = (option: ModelOption) =>
+  const matchesSelection = (option: ModelOption) =>
     option.selection.instanceId === props.selectedModel?.instanceId &&
     option.selection.model === props.selectedModel.model;
+  const isApplied = (option: ModelOption) => !props.autoModelSelected && matchesSelection(option);
   const isDisplayed = (option: ModelOption) =>
-    pendingModel ? option.key === pendingModel.key : isApplied(option);
+    !pendingAutoSelection && (pendingModel ? option.key === pendingModel.key : isApplied(option));
 
   const displayedDescriptors = pendingModel
     ? resolveProviderOptionDescriptors({
@@ -530,7 +540,7 @@ function ThreadSettingsSessionProvider(
   const promptTraits = getPromptControlledTraits(displayedDescriptors, displayedPrompt);
   const displayedModel =
     pendingModel ??
-    props.providerGroups.flatMap((group) => group.models).find((option) => isApplied(option)) ??
+    props.providerGroups.flatMap((group) => group.models).find(matchesSelection) ??
     null;
   const runtimeModeChoices = runtimeModeChoicesForSupportedModes(
     displayedModel?.supportedRuntimeModes,
@@ -544,7 +554,9 @@ function ThreadSettingsSessionProvider(
     group.models.some((model) => model.isLegacy),
   );
   const commitPendingModel = () => {
-    if (pendingModel) {
+    if (pendingAutoSelection) {
+      props.onSelectAutoModel?.();
+    } else if (pendingModel) {
       if (!canCommitPendingModel(pendingModel, props.providerGroups)) {
         Dialog.alert(
           gt("Model unavailable"),
@@ -610,6 +622,7 @@ function ThreadSettingsSessionProvider(
   };
 
   const pressModel = (option: ModelOption) => {
+    setPendingAutoSelection(false);
     void Haptics.selectionAsync();
     if (isApplied(option) || option.key !== pendingModel?.key) {
       setPendingPrompt(null);
@@ -664,6 +677,16 @@ function ThreadSettingsSessionProvider(
     providerExpansionOverrides,
     hasLegacyModels,
     pendingModel,
+    showAutoModel: props.onSelectAutoModel !== undefined,
+    autoModelSelected:
+      pendingAutoSelection || (props.autoModelSelected === true && pendingModel === null),
+    pendingAutoSelection,
+    pressAutoModel: () => {
+      setPendingAutoSelection(!props.autoModelSelected);
+      setPendingModel(null);
+      setPendingPrompt(null);
+      void Haptics.selectionAsync();
+    },
     favoritesOnly,
     providerFilter,
     searchQuery,
@@ -727,6 +750,7 @@ type ThreadSettingsProviderCatalog = {
 };
 
 type ThreadSettingsCatalogItem =
+  | { readonly kind: "auto-model"; readonly key: "auto-model" }
   | {
       readonly kind: "reasoning";
       readonly key: "reasoning";
@@ -1331,7 +1355,12 @@ function ThreadSettingsMainContent(props: {
     session.favoritesOnly ||
     session.providerFilter !== null ||
     session.searchQuery.trim().length > 0;
+  const autoLabel = gt("Auto", { $context: "automatic model selection" });
+  const showAuto =
+    session.showAutoModel &&
+    autoLabel.toLocaleLowerCase().includes(session.searchQuery.trim().toLocaleLowerCase());
   const listItems = [
+    ...(showAuto ? ([{ kind: "auto-model", key: "auto-model" }] as const) : []),
     ...(session.reasoningDescriptor
       ? ([
           {
@@ -1341,14 +1370,25 @@ function ThreadSettingsMainContent(props: {
           },
         ] as const)
       : []),
-    ...(catalogItems.length === 0 ? ([{ kind: "empty", key: "empty" }] as const) : catalogItems),
+    ...(catalogItems.length === 0 && !showAuto
+      ? ([{ kind: "empty", key: "empty" }] as const)
+      : catalogItems),
     { kind: "options", key: "options" },
   ] satisfies ReadonlyArray<ThreadSettingsCatalogItem>;
   const renderCatalogItem = (itemProps: LegendListRenderItemProps<ThreadSettingsCatalogItem>) => {
     const item = itemProps.item;
     let content: ReactNode;
 
-    if (item.kind === "reasoning") {
+    if (item.kind === "auto-model") {
+      content = (
+        <View className="mx-4 mb-2 rounded-xl bg-grouped-card">
+          <ComposerAutoModelRow
+            selected={session.autoModelSelected}
+            onPress={session.pressAutoModel}
+          />
+        </View>
+      );
+    } else if (item.kind === "reasoning") {
       content = <ThreadSettingsReasoningRow descriptor={item.descriptor} />;
     } else if (item.kind === "favorites") {
       content = (
@@ -1647,9 +1687,10 @@ function ThreadSettingsModelsScreen() {
           session.hasLegacyModels,
         ]}
         confirm={{
-          label: session.pendingModel
-            ? gt("Save", { $context: "verb, button" })
-            : gt("Done", { $context: "button that closes the sheet" }),
+          label:
+            session.pendingModel || session.pendingAutoSelection
+              ? gt("Save", { $context: "verb, button" })
+              : gt("Done", { $context: "button that closes the sheet" }),
           onPress: commitAndClose,
         }}
         hideBottomBorder
@@ -1751,6 +1792,9 @@ export function ExistingThreadSettingsRouteScreen({
   const draftKey = activeComposerDraftKey(threadKey, route.params.draftKey, queuedRunEdit);
   const draftSettings = useComposerDraftSettings(draftKey);
   const threadDraftSettings = useComposerDraftSettings(threadKey);
+  const canSelectAuto =
+    useAtomValue(threadEnvironment.setRoutingMode.permissionAtom(route.params.environmentId)) &&
+    queuedRunEdit === null;
   const prompt = useComposerDraft(draftKey).text;
 
   if (!selectedThread) {
@@ -1792,6 +1836,15 @@ export function ExistingThreadSettingsRouteScreen({
       {...(lockedProviderInstanceId ? { lockedProviderInstanceId } : {})}
       providerGroups={groupByProvider(modelOptions)}
       selectedModel={modelSelection}
+      autoModelSelected={
+        canSelectAuto && (draftSettings.routingMode ?? selectedThread.routingMode) === "auto"
+      }
+      {...(canSelectAuto
+        ? {
+            onSelectAutoModel: () =>
+              selectThreadModel(route.params, selectedThread.modelSelection, "auto"),
+          }
+        : {})}
       {...(route.params.initialPage ? { initialPage: route.params.initialPage } : {})}
       prompt={prompt}
       onPromptChange={(text) => setComposerDraftText(draftKey, text)}
@@ -1818,6 +1871,9 @@ export function NewTaskThreadSettingsRouteScreen({
   route,
 }: StaticScreenProps<{ readonly initialPage?: "runtime" } | undefined>) {
   const flow = useNewTaskFlow();
+  const canSelectAuto = useAtomValue(
+    threadEnvironment.setRoutingMode.permissionAtom(flow.selectedEnvironmentId),
+  );
   const navigation = useNavigation<NativeStackNavigationProp<Record<string, object | undefined>>>();
   const optionDescriptors = resolveProviderOptionDescriptors({
     capabilities: flow.selectedModelOption?.capabilities,
@@ -1832,6 +1888,8 @@ export function NewTaskThreadSettingsRouteScreen({
       {...(flow.selectedModel ? { providerInstanceId: flow.selectedModel.instanceId } : {})}
       providerGroups={flow.providerGroups}
       selectedModel={flow.selectedModel}
+      autoModelSelected={flow.routingMode === "auto"}
+      {...(canSelectAuto ? { onSelectAutoModel: flow.selectAutoModel } : {})}
       {...(route.params?.initialPage ? { initialPage: route.params.initialPage } : {})}
       prompt={flow.prompt}
       onPromptChange={flow.setPrompt}

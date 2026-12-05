@@ -1,3 +1,5 @@
+import { randomUUID } from "~/lib/utils";
+import { CommandId } from "@ankielcode/contracts";
 import { msg } from "gt-react";
 import { thrownErrorMessage } from "@ankielcode/client-runtime/errors";
 import { m } from "~/i18n/messages";
@@ -20,6 +22,9 @@ export function useApplyThreadModelPick() {
   const setModelSelection = useOrchestrationCommand(threadEnvironment.setModelSelection, {
     label: "change model",
   });
+  const setRoutingMode = useOrchestrationCommand(threadEnvironment.setRoutingMode, {
+    label: "change model routing",
+  });
   return async (target: ComposerThreadTarget) => {
     if (typeof target === "string") return;
     const store = useComposerDraftStore.getState();
@@ -28,13 +33,29 @@ export function useApplyThreadModelPick() {
     const pick = draft.modelSelectionByProvider[draft.activeProvider];
     const thread = registry.get(environmentThreadShells.threadShellAtom(target));
     if (!pick || !thread || store.draftThreadsByThreadKey[scopedThreadKey(target)]) return;
+    if (!registry.get(threadEnvironment.setRoutingMode.permissionAtom(target.environmentId)))
+      return;
+    // Leave Auto on the server until the override arrives with the prompt it applies to.
+    if (draft.routingMode === "manual" && thread.routingMode === "auto") return;
     // Another instance replaces the live session, which may hold an open question; that pick
     // still waits for a sent message.
-    if (pick.instanceId !== thread.modelSelection.instanceId) return;
-    const result = await setModelSelection({
-      environmentId: target.environmentId,
-      input: { threadId: target.threadId, modelSelection: pick },
-    });
+    if (draft.routingMode !== "auto" && pick.instanceId !== thread.modelSelection.instanceId)
+      return;
+    const result =
+      draft.routingMode === "auto"
+        ? await setRoutingMode({
+            environmentId: target.environmentId,
+            input: {
+              type: "thread.metadata.update",
+              commandId: CommandId.make(randomUUID()),
+              threadId: target.threadId,
+              routingMode: "auto",
+            },
+          })
+        : await setModelSelection({
+            environmentId: target.environmentId,
+            input: { threadId: target.threadId, modelSelection: pick },
+          });
     if (result._tag === "Success") {
       useComposerDraftStore.getState().releaseModelSelection(target, pick);
     } else if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {

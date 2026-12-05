@@ -1,3 +1,4 @@
+import { AnkielAppIcon } from "../AnkielAppIcon";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
   type ProviderInstanceId,
@@ -94,6 +95,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   workspaceCwd?: string | null;
   activeInstanceId: ProviderInstanceId;
   model: string;
+  autoModelSelected?: boolean;
+  onAutoModelSelect?: () => void;
   selectedModels?: ReadonlyArray<{ instanceId: ProviderInstanceId; model: string }>;
   onToggleModel?: (instanceId: ProviderInstanceId, model: string) => void;
   lockedProvider: ProviderDriverKind | null;
@@ -263,8 +266,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     selectedEntries === undefined && selectedModel?.loadState
       ? modelLoadStateLabel(selectedModel.loadState, m)
       : null;
+  const autoLabel = gt("Auto", { $context: "automatic model selection" });
   const triggerTooltipContent = [
-    props.triggerLabel ?? allModelNames ?? triggerLabel,
+    props.autoModelSelected ? autoLabel : (props.triggerLabel ?? allModelNames ?? triggerLabel),
     props.triggerDetail,
     loadStateLabel,
     shortcutLabel,
@@ -272,7 +276,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     .filter(Boolean)
     .join(" · ");
 
-  const triggerText = props.triggerLabel ?? multipleLabel ?? triggerTitle;
+  const triggerText = props.autoModelSelected
+    ? autoLabel
+    : (props.triggerLabel ?? multipleLabel ?? triggerTitle);
   const triggerTextProps = {
     className: cn(
       "min-w-0 flex-1 overflow-hidden truncate",
@@ -289,6 +295,16 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       workspaceCwd={props.workspaceCwd ?? null}
       activeInstanceId={activeInstanceId}
       model={props.model}
+      autoModelSelected={props.autoModelSelected === true}
+      {...(props.onAutoModelSelect
+        ? {
+            onAutoModelSelect: () => {
+              if (props.disabled) return;
+              props.onAutoModelSelect?.();
+              setIsMenuOpen(false);
+            },
+          }
+        : {})}
       {...(props.selectedModels !== undefined ? { selectedModels: props.selectedModels } : {})}
       {...(props.onToggleModel
         ? {
@@ -337,7 +353,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
           return;
         }
         if (open && hasEffortControls) {
-          setCompactMenu(triggerRef.current?.dataset.openToPermissions !== "true");
+          setCompactMenu(
+            !props.autoModelSelected && triggerRef.current?.dataset.openToPermissions !== "true",
+          );
         }
         setIsMenuOpen(open);
       }}
@@ -358,7 +376,10 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
           <ComposerControl
             ref={triggerRef}
             aria-label={[
-              props.triggerAriaLabel ?? props.triggerLabel ?? allModelNames ?? triggerLabel,
+              props.triggerAriaLabel ??
+                (props.autoModelSelected
+                  ? autoLabel
+                  : (props.triggerLabel ?? allModelNames ?? triggerLabel)),
               props.triggerDetail,
               loadStateLabel,
             ]
@@ -402,7 +423,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         <span
           className={cn("flex min-w-0 flex-1 items-center", size === "xs" ? "gap-1" : "gap-1.5")}
         >
-          {selectedEntries && props.triggerLabel === undefined ? (
+          {props.autoModelSelected ? (
+            <AnkielAppIcon className="size-4 shrink-0 rounded-sm" />
+          ) : selectedEntries && props.triggerLabel === undefined ? (
             <span
               data-chat-provider-model-picker-icon
               className="flex shrink-0 items-center -space-x-1"
@@ -460,8 +483,11 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
               <TooltipPopup side="top">{triggerTooltipContent}</TooltipPopup>
             </Tooltip>
           )}
-          {props.triggerSuffix}
-          {selectedModel?.isUnavailable && !selectedEntries && props.triggerLabel === undefined ? (
+          {props.autoModelSelected ? null : props.triggerSuffix}
+          {!props.autoModelSelected &&
+          selectedModel?.isUnavailable &&
+          !selectedEntries &&
+          props.triggerLabel === undefined ? (
             <Badge variant="outline" size="sm">
               <T context="badge on a model that cannot be selected">Unavailable</T>
             </Badge>
@@ -519,6 +545,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
                 aria-expanded={!compactMenu}
                 className="flex min-w-0 max-w-full items-center justify-center gap-2 justify-self-center rounded-xl px-2 py-2 text-sm font-medium hover:bg-foreground/8 focus-visible:bg-foreground/8 focus-visible:outline-none"
                 onClick={() => {
+                  if (props.autoModelSelected) return;
                   setCompactMenu(!compactMenu);
                   if (!isCoarsePointer) {
                     window.requestAnimationFrame(() => {
@@ -529,7 +556,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
                   }
                 }}
               >
-                {activeEntry ? (
+                {props.autoModelSelected ? (
+                  <AnkielAppIcon className="size-4 shrink-0 rounded-sm" />
+                ) : activeEntry ? (
                   <ProviderInstanceIcon
                     driverKind={activeEntry.driverKind}
                     displayName={activeEntry.displayName}
@@ -556,33 +585,35 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
               <div className="justify-self-end">{compactMenu ? null : props.trailingControl}</div>
             </div>
             {!compactMenu ? picker : null}
-            <div
-              data-model-picker-effort
-              className={cn(
-                "min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain [scrollbar-width:thin]",
-                !compactMenu &&
-                  "max-h-[min(12rem,35dvh)] shrink-0 border-t border-border/70 empty:hidden",
-              )}
-              onKeyDown={(event) => {
-                if (
-                  compactMenu ||
-                  event.key !== "ArrowLeft" ||
-                  event.altKey ||
-                  event.ctrlKey ||
-                  event.metaKey ||
-                  (event.target as HTMLElement).matches("[data-effort-slider]")
-                )
-                  return;
-                event.preventDefault();
-                event.stopPropagation();
-                modelListFocusRef.current?.focus({ preventScroll: true });
-              }}
-            >
-              <ComposerPickerCompactContext value={compactMenu}>
-                {props.effortControls}
-              </ComposerPickerCompactContext>
-            </div>
-            {!compactMenu ? props.footer : null}
+            {!props.autoModelSelected ? (
+              <div
+                data-model-picker-effort
+                className={cn(
+                  "min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain [scrollbar-width:thin]",
+                  !compactMenu &&
+                    "max-h-[min(12rem,35dvh)] shrink-0 border-t border-border/70 empty:hidden",
+                )}
+                onKeyDown={(event) => {
+                  if (
+                    compactMenu ||
+                    event.key !== "ArrowLeft" ||
+                    event.altKey ||
+                    event.ctrlKey ||
+                    event.metaKey ||
+                    (event.target as HTMLElement).matches("[data-effort-slider]")
+                  )
+                    return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  modelListFocusRef.current?.focus({ preventScroll: true });
+                }}
+              >
+                <ComposerPickerCompactContext value={compactMenu}>
+                  {props.effortControls}
+                </ComposerPickerCompactContext>
+              </div>
+            ) : null}
+            {!compactMenu && !props.autoModelSelected ? props.footer : null}
           </div>
         ) : (
           picker

@@ -477,6 +477,18 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("usage quota rate limit reset wake recover continue")],
   },
   {
+    id: "auto-model-routing",
+    title: msg("Auto model routing"),
+    to: "/settings/threads",
+    environmentOnly: true,
+  },
+  {
+    id: "auto-failover-limited-threads",
+    title: msg("Auto-switch limited threads"),
+    to: "/settings/threads",
+    environmentOnly: true,
+  },
+  {
     id: "auto-resume-limited-threads",
     title: msg("Resume after usage limits"),
     to: "/settings/threads",

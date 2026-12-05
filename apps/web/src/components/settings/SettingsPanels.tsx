@@ -1,3 +1,4 @@
+import { ModelRouterStatusRow } from "./ModelRouterStatusRow";
 import { thrownErrorMessage } from "@ankielcode/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
@@ -484,6 +485,12 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.sidebarAutoSettleAfterDays !== DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays
       ? [gt("Auto-settle inactive threads")]
       : []),
+    ...(settings.autoModelRouting !== DEFAULT_UNIFIED_SETTINGS.autoModelRouting
+      ? [gt("Auto model routing")]
+      : []),
+    ...(settings.autoFailoverLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.autoFailoverLimitedThreads
+      ? [gt("Auto-switch limited threads")]
+      : []),
     ...(settings.autoResumeLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads
       ? [gt("Resume after usage limits")]
       : []),
@@ -670,6 +677,8 @@ export function useSettingsRestore(onRestored?: () => void) {
       sidebarProjectSortOrder: DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder,
       sidebarAutoSettleAfterDays: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays,
       autoResumeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads,
+      autoModelRouting: DEFAULT_UNIFIED_SETTINGS.autoModelRouting,
+      autoFailoverLimitedThreads: DEFAULT_UNIFIED_SETTINGS.autoFailoverLimitedThreads,
       snoozeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads,
       snoozePresets: DEFAULT_UNIFIED_SETTINGS.snoozePresets,
       responseStreamingMode: DEFAULT_UNIFIED_SETTINGS.responseStreamingMode,
@@ -1950,6 +1959,49 @@ export function ThreadsSettingsPanel() {
       ) : null}
 
       <SettingsSection id="usage-limits" title={gt("Usage limits")}>
+        {!isProjectScope ? (
+          <>
+            <SettingsRow
+              serverScoped
+              {...setting("auto-model-routing")}
+              description={gt("Use Auto by default in new threads.")}
+              settingKeys={["autoModelRouting"]}
+              control={
+                <ScopedSwitch
+                  settingKeys={["autoModelRouting"]}
+                  checked={settings.autoModelRouting}
+                  onCheckedChange={(checked) =>
+                    updateSettings({ autoModelRouting: Boolean(checked) })
+                  }
+                  aria-label={gt("Auto model routing")}
+                />
+              }
+            />
+            <SettingsRow
+              serverScoped
+              {...setting("auto-failover-limited-threads")}
+              description={gt("Switch models when a thread reaches a usage limit.")}
+              settingKeys={["autoFailoverLimitedThreads"]}
+              control={
+                <ScopedSwitch
+                  settingKeys={["autoFailoverLimitedThreads"]}
+                  checked={settings.autoFailoverLimitedThreads}
+                  onCheckedChange={(checked) =>
+                    updateSettings({ autoFailoverLimitedThreads: Boolean(checked) })
+                  }
+                  aria-label={gt("Auto-switch limited threads")}
+                />
+              }
+            />
+            {connectedEnvironments.map((target) => (
+              <ModelRouterStatusRow
+                key={target.environmentId}
+                environmentId={target.environmentId}
+                label={connectedEnvironments.length > 1 ? target.label : undefined}
+              />
+            ))}
+          </>
+        ) : null}
         <SettingsRow
           serverScoped
           {...setting("auto-resume-limited-threads")}

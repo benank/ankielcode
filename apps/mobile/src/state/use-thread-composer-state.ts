@@ -406,6 +406,7 @@ export function useThreadComposerState(input: {
   const selectedThreadQueueCount = selectedThreadQueuedMessages.length;
   const selectedThread = selectedThreadShell;
   const modelSelection = selectedDraft.modelSelection ?? selectedThread?.modelSelection ?? null;
+  const routingMode = selectedDraft.routingMode ?? selectedThread?.routingMode ?? "manual";
   const serverConfig = selectedEnvironmentRuntime?.serverConfig;
   const pendingHandoff = resolvePendingHandoff(
     selectedThreadProjection?.projection,
@@ -750,6 +751,7 @@ export function useThreadComposerState(input: {
           attachments: payload.attachments,
         },
         modelSelection: draft.modelSelection ?? thread.modelSelection,
+        routingMode: draft.routingMode ?? thread.routingMode ?? "manual",
         runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
         interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       },
@@ -1159,6 +1161,7 @@ export function useThreadComposerState(input: {
         current.text !== draft.text ||
         JSON.stringify(current.context) !== JSON.stringify(draft.context) ||
         JSON.stringify(current.modelSelection) !== JSON.stringify(draft.modelSelection) ||
+        current.routingMode !== draft.routingMode ||
         current.runtimeMode !== draft.runtimeMode ||
         current.interactionMode !== draft.interactionMode ||
         current.attachments.length !== attachments.length ||
@@ -1211,6 +1214,7 @@ export function useThreadComposerState(input: {
       attachments,
       context: draft.context,
       modelSelection,
+      routingMode: draft.routingMode ?? thread.routingMode ?? "manual",
       runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       ...(compactBeforeSend
@@ -1315,6 +1319,7 @@ export function useThreadComposerState(input: {
       restoreToDraft: false,
       attachments: [],
       modelSelection,
+      ...(thread.routingMode ? { routingMode: thread.routingMode } : {}),
       runtimeMode: thread.runtimeMode,
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       createdAt: metadata.createdAt,
@@ -1384,6 +1389,7 @@ export function useThreadComposerState(input: {
     cancelQueuedRunEdit,
     onRemoveQueuedEditAttachment,
     modelSelection,
+    routingMode,
     pendingHandoff,
     canSwitchThreadProvider,
     runtimeMode,

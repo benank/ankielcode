@@ -238,6 +238,7 @@ export interface ThreadDetailScreenProps {
     readonly sendBlockedReason: string | null;
     readonly interactionLocked: boolean;
     readonly onSelectModel: NonNullable<ThreadComposerProps["onSelectDraftModel"]>;
+    readonly onSelectAutoModel: () => void;
     readonly onChangeModelOptions: NonNullable<ThreadComposerProps["onChangeDraftModelOptions"]>;
   };
   readonly worktreeSetup?: WorktreeSetupCardProps | null;
@@ -1915,6 +1916,7 @@ function ThreadDetailBody(
                         {...(props.draftMode
                           ? {
                               onSelectDraftModel: props.draftMode.onSelectModel,
+                              onSelectDraftAutoModel: props.draftMode.onSelectAutoModel,
                               onChangeDraftModelOptions: props.draftMode.onChangeModelOptions,
                             }
                           : {})}

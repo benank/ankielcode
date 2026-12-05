@@ -139,6 +139,7 @@ export const THREAD_COMPOSER_BOTTOM_GUTTER = COMPOSER_BOTTOM_GUTTER;
 export interface ThreadComposerProps {
   readonly isDraft?: boolean;
   readonly onSelectDraftModel?: (option: ModelOption) => void;
+  readonly onSelectDraftAutoModel?: () => void;
   readonly onChangeDraftModelOptions?: (options: ReadonlyArray<ProviderOptionSelection>) => void;
   readonly canOperateThread: boolean;
   readonly placeholder: string;
@@ -713,6 +714,25 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         surfaceColor={composerPanel}
         iconOnly={!compactEditor.isExpanded}
         disabled={!props.canOperateThread || isSubmissionLocked}
+        autoModelSelected={queuedEdit === null && props.selectedThread.routingMode === "auto"}
+        showResolvedModel={props.selectedThread.latestRun !== null}
+        onSelectAutoModel={
+          queuedEdit !== null
+            ? undefined
+            : () => {
+                if (props.onSelectDraftAutoModel) props.onSelectDraftAutoModel();
+                else
+                  selectThreadModel(
+                    {
+                      environmentId: props.environmentId,
+                      threadId: props.selectedThread.id,
+                      draftKey: composerDraftKey,
+                    },
+                    currentModelSelection,
+                    "auto",
+                  );
+              }
+        }
         onSelectModel={(option) => {
           if (props.onSelectDraftModel) props.onSelectDraftModel(option);
           else

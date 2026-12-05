@@ -309,7 +309,7 @@ describe("liveCandidates", () => {
     });
     expect(picks).toEqual([
       ["sub_ml", "gemini-4-neon", "gemini-4-neon"],
-      ["sub_code", "gemini-4-neon", "gpt-6.2-sol"],
+      ["sub_code", "gpt-6.2-sol", "gpt-6.2-sol"],
       ["sub_readonly", "inkling-2-mini", "inkling-2-mini"],
     ]);
   });

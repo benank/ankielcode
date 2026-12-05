@@ -1,4 +1,11 @@
-import { CommandId, type ModelSelection, type ThreadId } from "@ankielcode/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  CommandId,
+  ORCHESTRATION_V2_WS_METHODS,
+  type ModelSelection,
+  type ThreadId,
+  type ThreadRoutingMode,
+} from "@ankielcode/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -181,6 +188,23 @@ export function createThreadEnvironmentAtoms<R, E>(
     input: { readonly threadId: ThreadId; readonly server: string; readonly noticeAt: number },
   ) =>
     mcpNoticeSignedInFamily(JSON.stringify([mcpSignInKey(environmentId, input), input.noticeAt]));
+  const setRoutingMode = createEnvironmentRpcCommand<
+    EnvironmentRegistry | SecureRandom.SecureRandom | R,
+    E,
+    typeof ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+    {
+      readonly type: "thread.metadata.update";
+      readonly commandId: CommandId;
+      readonly threadId: ThreadId;
+      readonly routingMode: ThreadRoutingMode;
+    }
+  >(runtime, {
+    label: "environment-data:commands:thread:set-routing-mode",
+    tag: ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+    additionalScopes: [AuthOrchestrationOperateScope],
+    scheduler,
+    concurrency,
+  });
   const sent = {
     armTitleRegeneration: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:regenerate-title",
@@ -584,6 +608,13 @@ export function createThreadEnvironmentAtoms<R, E>(
       ...thread,
       activeOrderKey: input.orderKey,
     })),
+    setRoutingMode: {
+      ...setRoutingMode,
+      ...optimistic.wrap(setRoutingMode, (thread, input) => ({
+        ...thread,
+        routingMode: input.routingMode,
+      })),
+    },
     // Shown at once, so a composer that releases its accepted pick keeps showing it.
     setModelSelection: optimistic.wrap(commands.setModelSelection, (thread, input) => ({
       ...thread,

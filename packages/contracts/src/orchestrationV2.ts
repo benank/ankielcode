@@ -384,6 +384,14 @@ export const OrchestrationV2ProviderCapabilities = Schema.Struct({
 });
 export type OrchestrationV2ProviderCapabilities = typeof OrchestrationV2ProviderCapabilities.Type;
 
+/** `auto` lets the local model router pick each new user turn's model; absent reads `manual`. */
+export const ThreadRoutingMode = Schema.Literals(["manual", "auto"]);
+export type ThreadRoutingMode = typeof ThreadRoutingMode.Type;
+
+/** Why the server chose a run's model: Auto routing, or a switch away from a usage limit. */
+export const OrchestrationV2RunRoutedBy = Schema.Literals(["auto", "failover"]);
+export type OrchestrationV2RunRoutedBy = typeof OrchestrationV2RunRoutedBy.Type;
+
 export const OrchestrationV2LimitRecovery = Schema.Struct({
   requestId: Schema.optional(CommandId),
   runId: RunId,
@@ -498,6 +506,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   lastTitleRegeneration: Schema.optional(Schema.NullOr(OrchestrationV2LastTitleRegeneration)),
   /** Set by a rename or a naming launch until a generated title replaces it; absent reads false. */
   titleRenamed: Schema.optional(Schema.Boolean),
+  routingMode: Schema.optional(ThreadRoutingMode),
   rollbackRequestId: Schema.optional(CommandId),
   rollbackFailure: Schema.optional(
     Schema.NullOr(
@@ -764,6 +773,7 @@ export const OrchestrationV2Run = Schema.Struct({
   restartContinuationOfRunId: Schema.optional(RunId),
   manualContinuationOfRunId: Schema.optional(RunId),
   usageLimitContinuationOfRunId: Schema.optional(RunId),
+  routedBy: Schema.optional(OrchestrationV2RunRoutedBy),
   delegatedTaskId: Schema.optional(NodeId),
   workStartedAt: Schema.optional(Schema.DateTimeUtc),
   restartCancelledBackgroundWork: Schema.optional(
@@ -2292,6 +2302,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   title: Schema.String,
   providerInstanceId: ProviderInstanceId,
   modelSelection: ModelSelection,
+  routingMode: Schema.optional(ThreadRoutingMode),
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   branch: Schema.NullOr(GitRefName),
@@ -3193,7 +3204,9 @@ export const OrchestrationV2Command = Schema.Union([
     projectId: ProjectId,
     title: TrimmedNonEmptyString,
     titleRenamed: Schema.optional(Schema.Boolean),
+    /** With `auto`, `modelSelection` is the fallback when the router abstains. */
     modelSelection: ModelSelection,
+    routingMode: Schema.optional(ThreadRoutingMode),
     runtimeMode: RuntimeMode,
     interactionMode: ProviderInteractionMode,
     branch: Schema.NullOr(GitRefName),
@@ -3225,6 +3238,7 @@ export const OrchestrationV2Command = Schema.Union([
         senderThreadId: Schema.optional(ThreadId),
         outputSchema: Schema.optional(Schema.Record(Schema.String, Schema.Json)),
         workspaceStrategy: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
+        routedBy: Schema.optional(OrchestrationV2RunRoutedBy),
       }),
     ),
   }),
@@ -3346,6 +3360,7 @@ export const OrchestrationV2Command = Schema.Union([
     /** Reject unless no message or run has landed on this thread. */
     expectedEmpty: Schema.optional(Schema.Boolean),
     limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecoveryUpdate)),
+    routingMode: Schema.optional(ThreadRoutingMode),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.issue.link"),
@@ -3416,6 +3431,13 @@ export const OrchestrationV2Command = Schema.Union([
     attachments: Schema.Array(ChatAttachment),
     titleSeed: Schema.optional(TrimmedNonEmptyString),
     modelSelection: Schema.optional(ModelSelection),
+    /**
+     * The composer's mode, saved to the thread. `auto` routes this turn and ignores
+     * `modelSelection`; `manual` on an Auto thread is the user overriding Auto.
+     */
+    routingMode: Schema.optional(ThreadRoutingMode),
+    /** Only the server sets this, when it picked `modelSelection`. */
+    routedBy: Schema.optional(OrchestrationV2RunRoutedBy),
     sourcePlanRef: Schema.optional(Schema.Struct({ threadId: ThreadId, planId: PlanId })),
     restartContinuationOfRunId: Schema.optional(RunId),
     usageLimitContinuationOfRunId: Schema.optional(RunId),
@@ -3808,6 +3830,7 @@ export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
   title: TrimmedNonEmptyString,
   generateTitle: Schema.optional(Schema.Boolean),
   modelSelection: ModelSelection,
+  routingMode: Schema.optional(ThreadRoutingMode),
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy,

@@ -1,3 +1,4 @@
+import { ComposerAutoModelRow } from "./ComposerAutoModelRow";
 import {
   getPromptControlledTraits,
   getTraitSelectChange,
@@ -334,9 +335,20 @@ function ComposerModelPickerPanel(props: PickerProps & { maxHeight: number }) {
             contentContainerClassName="gap-0.5 py-1.5"
             keyboardShouldPersistTaps="always"
           >
+            {props.onSelectAutoModel ? (
+              <ComposerAutoModelRow
+                selected={props.autoModelSelected === true}
+                disabled={props.disabled}
+                onPress={() => {
+                  props.onSelectAutoModel?.();
+                  props.onPageChange(null);
+                }}
+              />
+            ) : null}
             {group?.models.length ? (
               group.models.map((item) => {
                 const selected =
+                  !props.autoModelSelected &&
                   item.selection.instanceId === props.selection.instanceId &&
                   item.selection.model === props.selection.model;
                 const disabled = props.disabled || item.isUnavailable === true;
@@ -491,6 +503,8 @@ export function ComposerModelPicker(props: PickerProps) {
     <>
       <View ref={triggerRef} collapsable={false}>
         <ComposerModelControl
+          autoModelSelected={props.autoModelSelected}
+          showResolvedModel={props.showResolvedModel}
           size={props.size}
           modelOption={props.currentOption}
           selection={props.selection}

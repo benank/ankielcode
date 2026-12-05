@@ -138,6 +138,8 @@ const STREAMING_CHOICES: ReadonlyArray<{
 const AUTO_SETTLE_SETTING_KEYS: ReadonlySet<string> = new Set([
   "sidebarAutoSettleAfterDays",
   "autoResumeLimitedThreads",
+  "autoModelRouting",
+  "autoFailoverLimitedThreads",
   "snoozeLimitedThreads",
 ]);
 

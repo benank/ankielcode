@@ -14,10 +14,10 @@ import { createEnvironmentSessionAtoms } from "./session.ts";
 
 function makeCommandPermissions<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
-  method: string,
+  scopes: readonly AuthEnvironmentScope[],
 ) {
   const sessions = createEnvironmentSessionAtoms(runtime);
-  const requiredScopes = () => clientRpcRequiredScopes(method);
+  const requiredScopes = () => scopes;
   const atomsByEnvironment = Atom.family((environmentId: EnvironmentId | null) =>
     Atom.family((scopeKey: string) =>
       Atom.make((get) => {
@@ -68,15 +68,18 @@ const permissionsByRuntime = new WeakMap<
 export function createCommandPermissions<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
   method: string,
+  additionalScopes: readonly AuthEnvironmentScope[] = [],
 ) {
   let permissions = permissionsByRuntime.get(runtime);
   if (permissions === undefined) {
     permissions = new Map();
     permissionsByRuntime.set(runtime, permissions);
   }
-  const existing = permissions.get(method);
+  const scopes = [...new Set([...clientRpcRequiredScopes(method), ...additionalScopes])];
+  const key = scopes.join(",");
+  const existing = permissions.get(key);
   if (existing !== undefined) return existing;
-  const created = makeCommandPermissions(runtime, method);
-  permissions.set(method, created);
+  const created = makeCommandPermissions(runtime, scopes);
+  permissions.set(key, created);
   return created;
 }

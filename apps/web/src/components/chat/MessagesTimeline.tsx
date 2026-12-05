@@ -754,6 +754,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const rows = useStableRows(rawRows, listIdentityKey);
   // Run status/timestamps change per stream event; keep them out of shared row context.
   const runs = useStableHandoffRuns(runsProp);
+  const routedByMessageId = new Map(
+    runs.flatMap((run) =>
+      run.routedBy && run.userMessageId ? [[run.userMessageId, run.routedBy] as const] : [],
+    ),
+  );
   const minimapItems = deriveTimelineMinimapItems(rows);
   const minimapRowIndices = minimapItems.map((item) => item.rowIndex);
   const restoreRowIndex =
@@ -1087,6 +1092,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     workspaceRoot,
     skills,
     runs,
+    routedByMessageId,
     activeThreadEnvironmentId,
     onRevertToTurnCount,
     onRunShellCommand,

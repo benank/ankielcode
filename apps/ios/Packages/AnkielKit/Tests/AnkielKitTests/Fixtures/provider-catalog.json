@@ -261,6 +261,7 @@
     "fallbackModelSelection": null,
     "defaultRuntimeMode": "auto",
     "projectSettingsOverrides": {},
+    "projectCommandApprovals": {},
     "projectSettingsFolded": false,
     "enableAgentDeviceAccess": false,
     "enableDeviceSupport": false,
@@ -273,6 +274,8 @@
     "compactIdleThreads": false,
     "snoozeLimitedThreads": false,
     "autoResumeLimitedThreads": false,
+    "autoModelRouting": false,
+    "autoFailoverLimitedThreads": false,
     "snoozePresets": [
       {
         "kind": "after",

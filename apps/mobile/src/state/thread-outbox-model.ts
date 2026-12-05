@@ -19,6 +19,7 @@ import {
   ProviderInteractionMode,
   RuntimeMode,
   ThreadId,
+  ThreadRoutingMode,
   type ModelSelection as ModelSelectionType,
   type ProjectId as ProjectIdType,
   type ProviderInteractionMode as ProviderInteractionModeType,
@@ -61,6 +62,7 @@ export const QueuedThreadMessageSchema = Schema.Struct({
   context: Schema.optional(OrchestrationMessageContext),
   attachments: Schema.Array(DraftComposerAttachmentSchema),
   modelSelection: Schema.optional(ModelSelection),
+  routingMode: Schema.optional(ThreadRoutingMode),
   dispatchMode: Schema.optional(Schema.Literals(["auto", "queue", "steer", "restart"])),
   compactBeforeSend: Schema.optional(Schema.Boolean),
   freshContext: Schema.optional(Schema.Boolean),
@@ -97,6 +99,7 @@ export interface QueuedThreadMessage {
   readonly context?: OrchestrationMessageContext;
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
   readonly modelSelection?: ModelSelectionType;
+  readonly routingMode?: ThreadRoutingMode;
   readonly runtimeMode?: RuntimeModeType;
   readonly interactionMode?: ProviderInteractionModeType;
   /** Captured at enqueue because draining may occur long after the tap. */
@@ -111,6 +114,7 @@ export interface QueuedThreadMessage {
 
 export interface ThreadSettingsSnapshot {
   readonly modelSelection: ModelSelectionType;
+  readonly routingMode?: ThreadRoutingMode;
   readonly runtimeMode: RuntimeModeType;
   readonly interactionMode: ProviderInteractionModeType;
 }
@@ -141,8 +145,10 @@ export function resolveQueuedThreadSettings(
   const provider = providers.find(
     (candidate) => candidate.instanceId === modelSelection.instanceId,
   );
+  const routingMode = message.routingMode ?? thread.routingMode;
   return {
     modelSelection,
+    ...(routingMode === undefined ? {} : { routingMode }),
     runtimeMode: message.runtimeMode ?? thread.runtimeMode,
     interactionMode: resolveProviderInteractionMode(
       provider,

@@ -1,6 +1,17 @@
-import { isProviderAvailable, type ServerProvider } from "@ankielcode/contracts";
+import {
+  isProviderAvailable,
+  type ProviderInstanceId,
+  type ServerProvider,
+} from "@ankielcode/contracts";
 import { exhaustedUsageWindow, usageWindowsForModel } from "@ankielcode/shared/usageLimits";
 import * as Schema from "effect/Schema";
+
+import {
+  type AdaptationScorer,
+  type OnlineAdaptation,
+  slotOf,
+  softmaxEligible,
+} from "./adaptation.ts";
 
 /** Layer 2 of `factorized.PreferencePolicy`: weights, candidate profiles, and live-state terms. */
 export const PolicyJson = Schema.Struct({
@@ -19,6 +30,8 @@ export const PolicyJson = Schema.Struct({
       quota_pool: Schema.String,
       provider: Schema.String,
       daily_driver: Schema.Boolean,
+      /** Model-family slot that learned preferences attach to; inferred from the id when absent. */
+      slot: Schema.optional(Schema.String),
     }),
   ),
 });
@@ -98,14 +111,18 @@ const candidateIdOf = (slug: string) => {
   return MODEL_ALIASES[name] ?? name;
 };
 
-export class RouterPolicy {
+export class RouterPolicy implements AdaptationScorer {
   readonly json: PolicyJson;
   readonly modelIds: ReadonlyArray<string>;
+  readonly slots: ReadonlyArray<string>;
+  readonly temperature: number;
   private readonly taskFeature: ReadonlyArray<(probs: TaskProbs, isSubagent: boolean) => number>;
 
   constructor(json: PolicyJson) {
     this.json = json;
     this.modelIds = Object.keys(json.candidates);
+    this.slots = this.modelIds.map((modelId) => json.candidates[modelId]!.slot ?? slotOf(modelId));
+    this.temperature = json.temperature;
     this.taskFeature = json.task_features.map(taskFeature);
     const rows = json.weights.length;
     const columns = json.candidate_features.length;
@@ -117,25 +134,41 @@ export class RouterPolicy {
     }
   }
 
-  decide(input: {
-    readonly taskProbs: TaskProbs;
-    readonly isSubagent: boolean;
-    readonly states: ReadonlyMap<string, CandidateState>;
-  }): RoutingDecision {
+  /** The adaptation slot a provider model slug belongs to. */
+  slotOfModel(slug: string): string {
+    const modelId = candidateIdOf(slug);
+    const candidate = this.json.candidates[modelId];
+    return candidate === undefined ? slotOf(modelId) : (candidate.slot ?? slotOf(modelId));
+  }
+
+  taskVector = (probs: TaskProbs, isSubagent: boolean): ReadonlyArray<number> =>
+    this.taskFeature.map((feature) => feature(probs, isSubagent));
+
+  /** Candidate states in `modelIds` order; a model without live state is neutral and eligible. */
+  candidateStates(states: ReadonlyMap<string, CandidateState>): ReadonlyArray<CandidateState> {
+    return this.modelIds.map(
+      (modelId) =>
+        states.get(modelId) ?? {
+          blocked: false,
+          usedFraction: 0,
+          planWeight: NEUTRAL_PLAN_WEIGHT,
+        },
+    );
+  }
+
+  baseScores = (
+    t: ReadonlyArray<number>,
+    states: ReadonlyArray<CandidateState>,
+  ): ReadonlyArray<number> => {
     const { json } = this;
-    const t = this.taskFeature.map((feature) => feature(input.taskProbs, input.isSubagent));
     const tw = json.candidate_features.map((_, j) =>
       t.reduce((sum, value, i) => sum + value * json.weights[i]![j]!, 0),
     );
     const at = (name: string) => t[json.task_features.indexOf(name)] ?? 0;
     const gate = ((1 - at("domain=ml_ai")) * (1 - at("read_only")) * (1 - at("sub_x_clear"))) ** 2;
-    const rows = this.modelIds.map((modelId) => {
+    return this.modelIds.map((modelId, index) => {
       const candidate = json.candidates[modelId]!;
-      const state = input.states.get(modelId) ?? {
-        blocked: false,
-        usedFraction: 0,
-        planWeight: NEUTRAL_PLAN_WEIGHT,
-      };
+      const state = states[index]!;
       let score = candidate.vector.reduce((sum, value, j) => sum + value * tw[j]!, 0);
       if (candidate.daily_driver) {
         score += json.subscription_beta * (state.planWeight - NEUTRAL_PLAN_WEIGHT) * gate;
@@ -147,11 +180,29 @@ export class RouterPolicy {
         );
         score -= json.usage_beta * pressure ** 2;
       }
-      return { modelId, score, blocked: state.blocked };
+      return score;
     });
+  };
+
+  decide(input: {
+    readonly taskProbs: TaskProbs;
+    readonly isSubagent: boolean;
+    readonly states: ReadonlyMap<string, CandidateState>;
+    readonly adaptation?: { readonly state: OnlineAdaptation; readonly nowMs: number };
+  }): RoutingDecision {
+    const t = this.taskVector(input.taskProbs, input.isSubagent);
+    const states = this.candidateStates(input.states);
+    const scores =
+      input.adaptation === undefined
+        ? this.baseScores(t, states)
+        : input.adaptation.state.scores(this, t, states, input.adaptation.nowMs);
+    const rows = this.modelIds.map((modelId, i) => ({
+      modelId,
+      score: scores[i]!,
+      blocked: states[i]!.blocked,
+    }));
     const blocked = rows.filter((row) => row.blocked).map((row) => row.modelId);
-    const eligible = rows.filter((row) => !row.blocked);
-    if (eligible.length === 0) {
+    if (blocked.length === rows.length) {
       return {
         selectedModel: null,
         confidence: 0,
@@ -163,14 +214,20 @@ export class RouterPolicy {
       };
     }
     const best = rows.reduce((top, row) => (row.score > top.score ? row : top));
-    const max = Math.max(...eligible.map((row) => row.score / json.temperature));
-    const exp = eligible.map((row) => Math.exp(row.score / json.temperature - max));
-    const total = exp.reduce((sum, value) => sum + value, 0);
-    const ranked = eligible
-      .map((row, i) => ({ modelId: row.modelId, probability: exp[i]! / total, score: row.score }))
+    const probabilities = softmaxEligible(
+      scores,
+      rows.map((row) => row.blocked),
+      this.temperature,
+    );
+    const ranked = rows
+      .flatMap((row, i) =>
+        row.blocked
+          ? []
+          : [{ modelId: row.modelId, probability: probabilities[i]!, score: row.score }],
+      )
       .toSorted((a, b) => b.probability - a.probability);
     const top = ranked[0]!;
-    const abstain = top.probability < json.abstain_threshold;
+    const abstain = top.probability < this.json.abstain_threshold;
     return {
       selectedModel: top.modelId,
       confidence: top.probability,
@@ -220,6 +277,8 @@ function taskFeature(name: string): (probs: TaskProbs, isSubagent: boolean) => n
 export interface RouteExclusions {
   readonly excludeProviderInstanceIds?: ReadonlyArray<string> | undefined;
   readonly excludeModels?: ReadonlyArray<string> | undefined;
+  /** The project's enablement filter: Auto never picks an instance it rejects. */
+  readonly allowInstance?: ((instanceId: ProviderInstanceId) => boolean) | undefined;
 }
 
 export interface LiveCandidates {
@@ -265,6 +324,7 @@ export const liveCandidates = (input: {
             provider.auth.status !== "unauthenticated" &&
             isProviderAvailable(provider) &&
             !excludedInstances.has(provider.instanceId) &&
+            (input.exclusions?.allowInstance?.(provider.instanceId) ?? true) &&
             !excludedModels.has(slug) &&
             !zeroSpendCapBlocks(provider) &&
             exhaustedUsageWindow(provider, input.now, slug) === undefined,

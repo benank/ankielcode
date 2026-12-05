@@ -628,6 +628,13 @@ const FORCE_STOP_REASON = "Force stopped by user";
 const FORCE_STOP_RELEASE_WAIT = "10 seconds";
 const isForceStopThreadError = Schema.is(OrchestrationV2ForceStopThreadError);
 
+const LIVE_RUN_STATUSES: ReadonlyArray<OrchestrationV2Run["status"]> = [
+  "preparing",
+  "starting",
+  "running",
+  "waiting",
+];
+
 const make = Effect.gen(function* () {
   const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -859,8 +866,12 @@ const make = Effect.gen(function* () {
     command: OrchestrationV2ServerCommand,
     result: Orchestrator.OrchestratorV2DispatchResult,
   ) => {
+    // A routed turn ran the router's own pick, which would teach the shadow log nothing.
+    const routed =
+      (command.type === "message.dispatch" && command.routedBy !== undefined) ||
+      (command.type === "thread.create" && command.initialMessage?.routedBy !== undefined);
     const turn =
-      "createdBy" in command && command.createdBy === "user" && !result.replayed
+      "createdBy" in command && command.createdBy === "user" && !result.replayed && !routed
         ? userTurn(command)
         : undefined;
     const created =
@@ -883,11 +894,157 @@ const make = Effect.gen(function* () {
       : Effect.void;
   };
 
-  const dispatch: ThreadManagementServiceShape["dispatch"] = (command) =>
-    ensureCommandTranscripts(command).pipe(
-      Effect.andThen(assertDispatchTargetEnabled(command)),
-      Effect.andThen(orchestrator.dispatch(command)),
-      Effect.tap((result) => shadowRouteUserTurn(command, result)),
+  const routedSelection = Effect.fn("ThreadManagementService.routedSelection")(function* (input: {
+    readonly projectId: ProjectId;
+    readonly prompt: string;
+    readonly turnOrdinal: number;
+  }) {
+    const settings = yield* serverSettings.getSettings;
+    const routed = yield* modelRouter.route({
+      prompt: input.prompt,
+      isSubagent: false,
+      turnOrdinal: input.turnOrdinal,
+      allowInstance: (instanceId) =>
+        resolveProjectProviderInstanceEnabled(settings, input.projectId, instanceId),
+    });
+    if (Option.isNone(routed) || routed.value.decision.abstain) return undefined;
+    const selection = routed.value.selection;
+    return selection === null
+      ? undefined
+      : ({
+          instanceId: ProviderInstanceId.make(selection.instanceId),
+          model: selection.model,
+        } satisfies ModelSelection);
+  });
+
+  // Auto picks the model of each new turn on an Auto thread, and learns from the user's own picks.
+  // A router miss, abstention or failure keeps the command's own selection.
+  const applyModelRouting = Effect.fn("ThreadManagementService.applyModelRouting")(function* (
+    command: OrchestrationV2ServerCommand,
+  ): Effect.fn.Return<OrchestrationV2ServerCommand> {
+    if (command.type !== "thread.create" && command.type !== "message.dispatch") return command;
+    const byUser = command.createdBy === "user";
+    const turn = userTurn(command);
+    if (command.type === "thread.create") {
+      const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
+      const routingMode =
+        command.routingMode ?? (byUser && settings.autoModelRouting ? "auto" : undefined);
+      if (routingMode !== "auto" && !(byUser && turn !== undefined)) return command;
+      if (yield* hasReceipt(command.commandId)) return command;
+      if (routingMode !== "auto") {
+        if (turn !== undefined) {
+          yield* modelRouter.recordAdaptation({
+            prompt: turn.prompt,
+            isSubagent: false,
+            turnOrdinal: 1,
+            signals: [{ signal: "explicit_start", model: command.modelSelection.model }],
+          });
+        }
+        return command;
+      }
+      const routed =
+        turn === undefined || command.initialMessage === undefined
+          ? undefined
+          : yield* routedSelection({
+              projectId: command.projectId,
+              prompt: turn.prompt,
+              turnOrdinal: 1,
+            });
+      return routed === undefined || command.initialMessage === undefined
+        ? { ...command, routingMode }
+        : {
+            ...command,
+            routingMode,
+            modelSelection: routed,
+            initialMessage: { ...command.initialMessage, routedBy: "auto" },
+          };
+    }
+    if (turn === undefined || command.routedBy !== undefined) return command;
+    // Only a user's pick teaches Auto, and only a turn without its own pick can route.
+    if (!byUser && command.routingMode !== "auto" && command.modelSelection !== undefined) {
+      return command;
+    }
+    if (yield* hasReceipt(command.commandId)) return command;
+    const { thread } = yield* orchestrator.getThreadRecords(command.threadId, []);
+    const threadMode = thread.routingMode ?? "manual";
+    const mode = command.routingMode ?? threadMode;
+    const routes =
+      mode === "auto" && (command.routingMode === "auto" || command.modelSelection === undefined);
+    const picked = command.modelSelection;
+    if (!routes && !(byUser && picked !== undefined)) return command;
+    const { runs } = yield* orchestrator.getThreadRecords(command.threadId, ["runs"], {
+      runStatuses: LIVE_RUN_STATUSES,
+      includeLatestRun: true,
+    });
+    const latest = runs.reduce<OrchestrationV2Run | undefined>(
+      (top, run) => (top === undefined || run.ordinal > top.ordinal ? run : top),
+      undefined,
+    );
+    const turnOrdinal = (latest?.ordinal ?? 0) + 1;
+    if (!routes && picked !== undefined) {
+      // Compared with the run before, so a reused draft's first message is a start, and a
+      // model the server picked (Auto or failover) was never the user's to switch away from.
+      const signals =
+        threadMode === "auto" && command.routingMode === "manual"
+          ? [{ signal: "override_auto" as const, model: picked.model }]
+          : latest === undefined
+            ? [{ signal: "explicit_start" as const, model: picked.model }]
+            : latest.routedBy === undefined &&
+                (picked.instanceId !== latest.modelSelection.instanceId ||
+                  picked.model !== latest.modelSelection.model)
+              ? [
+                  { signal: "switch_away" as const, model: latest.modelSelection.model },
+                  { signal: "switch_to" as const, model: picked.model },
+                ]
+              : [];
+      if (signals.length > 0) {
+        yield* modelRouter.recordAdaptation({
+          prompt: turn.prompt,
+          isSubagent: false,
+          turnOrdinal,
+          signals,
+        });
+      }
+      return command;
+    }
+    // A steer joins the running turn on its model; only a new run can move to another one.
+    const startsRun =
+      command.dispatchMode.type === "queue_after_active" ||
+      command.dispatchMode.type === "defer_start" ||
+      (command.dispatchMode.type === "start_immediately" &&
+        command.deliveryIntent !== "steer" &&
+        command.deliveryIntent !== "restart" &&
+        !runs.some((run) => LIVE_RUN_STATUSES.includes(run.status)));
+    if (!startsRun) return command;
+    const routed = yield* routedSelection({
+      projectId: thread.projectId,
+      prompt: turn.prompt,
+      turnOrdinal,
+    });
+    return routed === undefined
+      ? command
+      : { ...command, modelSelection: routed, routedBy: "auto" };
+  });
+
+  const routeCommand = (command: OrchestrationV2ServerCommand) =>
+    applyModelRouting(command).pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Model routing failed; dispatching the command's own selection.", {
+          commandId: command.commandId,
+          cause,
+        }).pipe(Effect.as(command)),
+      ),
+    );
+
+  const dispatch: ThreadManagementServiceShape["dispatch"] = (input) =>
+    routeCommand(input).pipe(
+      Effect.flatMap((command) =>
+        ensureCommandTranscripts(command).pipe(
+          Effect.andThen(assertDispatchTargetEnabled(command)),
+          Effect.andThen(orchestrator.dispatch(command)),
+          Effect.tap((result) => shadowRouteUserTurn(command, result)),
+        ),
+      ),
     );
 
   const getProjectThreadRecords: ThreadManagementServiceShape["getProjectThreadRecords"] = (

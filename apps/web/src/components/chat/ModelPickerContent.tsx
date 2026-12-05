@@ -1,3 +1,4 @@
+import { AnkielAppIcon } from "../AnkielAppIcon";
 import { useShortcutModifierState } from "../../shortcutModifierState";
 import { T, useGT, useLocale, useMessages } from "gt-react";
 import { useLegendListRef } from "~/hooks/useLegendListRef";
@@ -374,12 +375,16 @@ function WindowKeyDownListener({ onKeyDown }: { onKeyDown: (event: KeyboardEvent
   return null;
 }
 
+const AUTO_MODEL_KEY = "auto-routing";
+
 export const ModelPickerContent = memo(function ModelPickerContent(props: {
   environmentId: EnvironmentId | null;
   /** Keeps the open provider tab's catalog fresh for this directory. */
   workspaceCwd?: string | null;
   activeInstanceId: ProviderInstanceId;
   model: string;
+  autoModelSelected?: boolean;
+  onAutoModelSelect?: () => void;
   selectedModels?: ReadonlyArray<{ instanceId: ProviderInstanceId; model: string }>;
   onToggleModel?: (instanceId: ProviderInstanceId, model: string) => void;
   lockedProvider: ProviderDriverKind | null;
@@ -446,7 +451,9 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     return modelPickerModelKey(selection.instanceId, model?.slug ?? selection.model);
   });
   const selectedModelKeySet = new Set(
-    selectedModelKeys ?? (activeModelKey ? [activeModelKey] : []),
+    props.autoModelSelected
+      ? [AUTO_MODEL_KEY]
+      : (selectedModelKeys ?? (activeModelKey ? [activeModelKey] : [])),
   );
   const activeInstanceHasSelectableUnavailableModel =
     activeEntry !== undefined &&
@@ -893,7 +900,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       ),
     ),
   ])();
-  const filteredItemKeys = ((): string[] => {
+  const providerItemKeys = ((): string[] => {
     const keyOf = (model: ModelPickerItem) => modelPickerModelKey(model.instanceId, model.slug);
     if (subProviderSections) {
       return [
@@ -908,6 +915,12 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     // The toggle trails the list, so expanding it reveals older models above it.
     return legacySection ? [...modelKeys, legacySection.key] : modelKeys;
   })();
+  const autoModelLabel = gt("Auto", { $context: "automatic model selection" });
+  const showAuto =
+    props.onAutoModelSelect !== undefined &&
+    (!isSearching ||
+      autoModelLabel.toLocaleLowerCase().includes(searchQuery.trim().toLocaleLowerCase()));
+  const filteredItemKeys = showAuto ? [AUTO_MODEL_KEY, ...providerItemKeys] : providerItemKeys;
   const filteredModelByKey = ((): ReadonlyMap<string, ModelPickerItem> =>
     new Map(
       visibleModels.map(
@@ -928,6 +941,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     favoritesSet,
     modelJumpLabelByKey,
     activeModelKey,
+    autoModelSelected: props.autoModelSelected,
     selectedModelKeySet,
   };
 
@@ -1033,14 +1047,22 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
 
         <Combobox<string, boolean>
           inline
-          items={allItemKeys}
+          items={props.onAutoModelSelect ? [AUTO_MODEL_KEY, ...allItemKeys] : allItemKeys}
           filteredItems={filteredItemKeys}
           filter={null}
           autoHighlight
           open
           virtualized
           multiple={onToggleModel !== undefined}
-          value={onToggleModel ? [...selectedModelKeySet] : activeModelKey}
+          value={
+            onToggleModel
+              ? props.autoModelSelected
+                ? [AUTO_MODEL_KEY]
+                : [...selectedModelKeySet]
+              : props.autoModelSelected
+                ? AUTO_MODEL_KEY
+                : activeModelKey
+          }
           onItemHighlighted={(modelKey, eventDetails) => {
             highlightedModelKeyRef.current = typeof modelKey === "string" ? modelKey : null;
             if (eventDetails.reason === "keyboard" && eventDetails.index >= 0) {
@@ -1056,6 +1078,10 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                 [...selectedModelKeySet].find((key) => !value.includes(key)))
               : value;
             if (typeof modelKey !== "string") {
+              return;
+            }
+            if (modelKey === AUTO_MODEL_KEY) {
+              props.onAutoModelSelect?.();
               return;
             }
             const legacyInstanceId = parseModelPickerLegacySectionKey(modelKey);
@@ -1154,6 +1180,10 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                       toggleSubProviderSection(highlightedModelKeyRef.current);
                       return;
                     }
+                    if (highlightedModelKeyRef.current === AUTO_MODEL_KEY) {
+                      props.onAutoModelSelect?.();
+                      return;
+                    }
                     const model = parseModelPickerModelKey(highlightedModelKeyRef.current);
                     if (model) {
                       handleModelSelect(model.slug, model.instanceId, e.shiftKey);
@@ -1174,6 +1204,19 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               itemKeys={filteredItemKeys}
               extraData={modelListExtraData}
               renderItem={({ item: modelKey, index }) => {
+                if (modelKey === AUTO_MODEL_KEY) {
+                  return (
+                    <ComboboxItem index={index} value={AUTO_MODEL_KEY}>
+                      <AnkielAppIcon className="size-4 shrink-0 rounded-sm" />
+                      <div className="min-w-0">
+                        <div>{autoModelLabel}</div>
+                        <div className="truncate text-xs text-muted-foreground">
+                          <T>Choose the best model for each prompt</T>
+                        </div>
+                      </div>
+                    </ComboboxItem>
+                  );
+                }
                 if (legacySection?.key === modelKey) {
                   return (
                     <ComboboxItem
@@ -1254,9 +1297,10 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                     composerLayout={props.composerLayout ?? false}
                     isFavorite={favoritesSet.has(providerModelKey(model.instanceId, model.slug))}
                     isSelected={
-                      selectedModelKeys !== undefined
+                      !props.autoModelSelected &&
+                      (selectedModelKeys !== undefined
                         ? selectedModelKeySet.has(modelKey)
-                        : modelKey === activeModelKey
+                        : modelKey === activeModelKey)
                     }
                     favoriteStarOnHover={selectedInstanceId === "favorites" && !isSearching}
                     showInstanceBadge={badgedInstanceIds.has(model.instanceId)}

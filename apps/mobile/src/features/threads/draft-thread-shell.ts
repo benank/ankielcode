@@ -18,6 +18,7 @@ export function draftThreadShell(
     readonly threadId: ThreadId;
     readonly projectId: ProjectId;
     readonly modelSelection: ModelSelection;
+    readonly routingMode?: import("@ankielcode/contracts").ThreadRoutingMode;
     readonly runtimeMode: RuntimeMode;
     readonly interactionMode: ProviderInteractionMode;
     readonly branch: string | null;
@@ -33,6 +34,7 @@ export function draftThreadShell(
     title: resolve(msg("New thread")),
     providerInstanceId: input.modelSelection.instanceId,
     modelSelection: input.modelSelection,
+    ...(input.routingMode ? { routingMode: input.routingMode } : {}),
     runtimeMode: input.runtimeMode,
     interactionMode: input.interactionMode,
     branch: input.branch,

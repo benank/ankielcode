@@ -1049,6 +1049,7 @@ export function NewTaskDraftScreen(props: {
       projectId: selectedProject.id,
       threadId: ThreadId.make(creationMetadata.threadId),
       modelSelection: flow.selectedModel,
+      routingMode: flow.routingMode,
       runtimeMode: flow.runtimeMode,
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       branch: flow.selectedBranchName,
@@ -1071,6 +1072,7 @@ export function NewTaskDraftScreen(props: {
           sendBlockedReason: setupBlockReason,
           interactionLocked: isComposerInteractionLocked,
           onSelectModel: (option) => flow.setSelectedModelKey(option.key),
+          onSelectAutoModel: flow.selectAutoModel,
           onChangeModelOptions: flow.setSelectedModelOptions,
         }}
         canOperateThread={canOperate}

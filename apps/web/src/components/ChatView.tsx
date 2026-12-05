@@ -1,3 +1,4 @@
+import { RunRoutingReceipt } from "./chat/RunRoutingReceipt";
 import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@ankielcode/client-runtime/errors";
 import { useGT, useMessages } from "gt-react";
@@ -2947,6 +2948,8 @@ export default function ChatView(props: ChatViewProps) {
     handleRuntimeModeChangeStable,
     onEnvModeChangeStable,
     onProviderModelSelectStable,
+    onAutoModelSelectStable,
+    routingMode,
     onStartFromOriginChange,
     openProviderSetupStable,
   } = useComposerSelection({
@@ -3014,6 +3017,7 @@ export default function ChatView(props: ChatViewProps) {
     providerInstanceEntries,
     composerRef,
     composerDraftTarget,
+    routingMode,
     promptRef,
     composerImagesRef,
     composerFilesRef,
@@ -3184,9 +3188,15 @@ export default function ChatView(props: ChatViewProps) {
       .join(" · ") || null;
   // The end of the timeline holds the thread's present and next turns: what it is doing now,
   // its lifecycle status, then your queued messages.
+  const showFailoverStatus =
+    activeActivityRun?.routedBy === "failover" &&
+    !timelineMessages.some(
+      (message) => message.role === "user" && message.runId === activeActivityRun.runId,
+    );
   const timelineFooter =
     pendingHandoff === null &&
     !hasThreadNow &&
+    !showFailoverStatus &&
     threadStatusLine === null &&
     !hasQueuedTurns ? null : (
       <>
@@ -3207,6 +3217,11 @@ export default function ChatView(props: ChatViewProps) {
           syncPhase={shownThreadSyncPhase}
           goal={goalNow}
         />
+        {showFailoverStatus ? (
+          <div className="chat-content-lane">
+            <RunRoutingReceipt routedBy="failover" />
+          </div>
+        ) : null}
         {threadStatusLine}
         {hasQueuedTurns ? queuedRunsControl : null}
       </>
@@ -3793,6 +3808,8 @@ export default function ChatView(props: ChatViewProps) {
                                   onChangeActivePendingUserInputCustomAnswer
                                 }
                                 onProviderModelSelect={onProviderModelSelectStable}
+                                onAutoModelSelect={onAutoModelSelectStable}
+                                autoModelSelected={routingMode === "auto"}
                                 onOpenProviderSetup={openProviderSetupStable}
                                 getModelDisabledReason={getModelDisabledReason}
                                 handleRuntimeModeChange={handleRuntimeModeChangeStable}

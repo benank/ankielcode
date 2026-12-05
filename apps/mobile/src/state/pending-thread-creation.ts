@@ -176,6 +176,7 @@ export function pendingThreadCreationShell(
     title: deriveThreadTitleFromPrompt(message.text),
     providerInstanceId: message.modelSelection.instanceId,
     modelSelection: message.modelSelection,
+    ...(message.routingMode ? { routingMode: message.routingMode } : {}),
     runtimeMode: message.runtimeMode ?? DEFAULT_RUNTIME_MODE,
     interactionMode: message.interactionMode ?? DEFAULT_PROVIDER_INTERACTION_MODE,
     branch: creation.branch,

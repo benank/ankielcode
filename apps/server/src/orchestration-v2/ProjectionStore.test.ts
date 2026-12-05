@@ -4230,3 +4230,127 @@ const queryPlan = Effect.fn("queryPlan")(function* (statement: string | undefine
   const rows = yield* sql.unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${statement}`);
   return rows.map((row) => row.detail);
 });
+
+it.effect("lists fresh usage-limit failures that may fail over, once per failed run", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const now = yield* DateTime.now;
+    const addLimitedThread = Effect.fn("addLimitedThread")(function* (input: {
+      readonly suffix: string;
+      readonly routingMode?: "auto";
+      readonly routedBy?: "failover";
+    }) {
+      const threadId = ThreadId.make(`thread:failover:${input.suffix}`);
+      const runId = RunId.make(`run:failover:${input.suffix}`);
+      const rootNodeId = NodeId.make(`node:failover:${input.suffix}`);
+      yield* store.apply({
+        id: EventId.make(`event:failover:${input.suffix}:thread`),
+        type: "thread.created",
+        threadId,
+        occurredAt: now,
+        payload: {
+          createdBy: "user",
+          creationSource: "web",
+          id: threadId,
+          projectId: ProjectId.make("project:failover"),
+          title: "Limited",
+          providerInstanceId,
+          modelSelection,
+          ...(input.routingMode === undefined ? {} : { routingMode: input.routingMode }),
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          activeProviderThreadId: null,
+          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+          archivedAt: null,
+          settledOverride: null,
+          settledAt: null,
+          lastVisitedAt: null,
+          deletedAt: null,
+        },
+      });
+      yield* store.apply({
+        id: EventId.make(`event:failover:${input.suffix}:run`),
+        type: "run.created",
+        threadId,
+        runId,
+        nodeId: rootNodeId,
+        driver,
+        providerInstanceId,
+        occurredAt: now,
+        payload: {
+          id: runId,
+          threadId,
+          ordinal: 1,
+          providerInstanceId,
+          modelSelection,
+          providerThreadId: null,
+          userMessageId: MessageId.make(`message:failover:${input.suffix}`),
+          rootNodeId,
+          activeAttemptId: null,
+          status: "failed",
+          requestedAt: now,
+          startedAt: now,
+          completedAt: now,
+          checkpointId: null,
+          contextHandoffId: null,
+          ...(input.routedBy === undefined ? {} : { routedBy: input.routedBy }),
+        },
+      });
+      yield* store.apply({
+        id: EventId.make(`event:failover:${input.suffix}:error`),
+        type: "turn-item.updated",
+        threadId,
+        runId,
+        nodeId: rootNodeId,
+        driver,
+        occurredAt: now,
+        payload: {
+          id: TurnItemId.make(`item:failover:${input.suffix}`),
+          threadId,
+          runId,
+          nodeId: rootNodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "failed",
+          title: null,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          type: "error",
+          failure: {
+            class: "usage_limit",
+            message: "Plan limit reached.",
+            code: "usageLimitExceeded",
+            retryable: null,
+          },
+        },
+      });
+      return { threadId, runId };
+    });
+    const auto = yield* addLimitedThread({ suffix: "auto", routingMode: "auto" });
+    const manual = yield* addLimitedThread({ suffix: "manual" });
+    yield* addLimitedThread({ suffix: "failed-over", routingMode: "auto", routedBy: "failover" });
+    const ids = (options: { readonly failedAfter: DateTime.Utc; readonly all: boolean }) =>
+      store
+        .getLimitFailoverCandidates(options)
+        .pipe(Effect.map((rows) => rows.map((row) => [row.thread.id, row.run.id])));
+    const hourAgo = DateTime.subtract(now, { hours: 1 });
+
+    assert.deepEqual(yield* ids({ failedAfter: hourAgo, all: false }), [
+      [auto.threadId, auto.runId],
+    ]);
+    assert.deepEqual(yield* ids({ failedAfter: hourAgo, all: true }), [
+      [auto.threadId, auto.runId],
+      [manual.threadId, manual.runId],
+    ]);
+    assert.deepEqual(yield* ids({ failedAfter: DateTime.add(now, { minutes: 1 }), all: true }), []);
+  }).pipe(Effect.provide(layerTest)),
+);

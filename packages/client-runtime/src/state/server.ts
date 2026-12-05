@@ -1495,8 +1495,29 @@ export function createServerEnvironmentAtoms<R, E>(
     concurrency: configConcurrency,
   });
 
+  const getModelRouterStatus = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:server:get-model-router-status",
+    tag: WS_METHODS.serverGetModelRouterStatus,
+  });
+  const modelRouterStatusAtom = Atom.family((environmentId: EnvironmentId) =>
+    runtime.atom((get) => {
+      if (!get(getModelRouterStatus.permissionAtom(environmentId))) {
+        return Effect.succeed(null);
+      }
+      return getModelRouterStatus.run(get.registry, { environmentId, input: {} });
+    }),
+  );
   return {
     configValueAtom,
+    modelRouterStatusAtom,
+    getModelRouterStatus,
+    resetModelRouterAdaptation: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:reset-model-router-adaptation",
+      tag: WS_METHODS.serverResetModelRouterAdaptation,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+      onSuccess: ({ environmentId }, registry) =>
+        Effect.sync(() => registry.refresh(modelRouterStatusAtom(environmentId))),
+    }),
     runStorageCleanup: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:run-storage-cleanup",
       tag: WS_METHODS.serverRunStorageCleanup,

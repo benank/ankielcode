@@ -1,7 +1,13 @@
 // @effect-diagnostics nodeBuiltinImport:off - ONNX inference runs in a worker thread so it never blocks the server's event loop; prompts are logged only as a SHA-256.
 import * as NodeCrypto from "node:crypto";
 import * as NodeWorkerThreads from "node:worker_threads";
-import type { ModelSelection, ServerProvider } from "@ankielcode/contracts";
+import {
+  ModelRouterAdaptationResetError,
+  type ModelSelection,
+  type ServerModelRouterStatus,
+  type ServerProvider,
+} from "@ankielcode/contracts";
+import { writeFileStringAtomically } from "@ankielcode/shared/atomicWrite";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
@@ -18,9 +24,11 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../config.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { type AdaptationSignal, AdaptationStateJson, OnlineAdaptation } from "./adaptation.ts";
 import { makeBpeTokenizer, StudentTextConfig, studentText, TokenizerJson } from "./bpeTokenizer.ts";
 import {
   type CandidateState,
@@ -93,10 +101,18 @@ export interface ShadowDecisionInput {
   readonly actualSelection: ModelSelection;
 }
 
+/** A choice the user made that Auto should learn from; `switch_away` names the model left. */
+export interface AdaptationInput extends RouteExclusions {
+  readonly prompt: string;
+  readonly isSubagent: boolean;
+  readonly turnOrdinal: number;
+  readonly signals: ReadonlyArray<{ readonly signal: AdaptationSignal; readonly model: string }>;
+}
+
 export class ModelRouterService extends Context.Service<
   ModelRouterService,
   {
-    /** None when no router bundle is installed. */
+    /** None when no router bundle is installed. Learned preferences apply. */
     readonly route: (
       input: {
         readonly prompt: string;
@@ -109,11 +125,19 @@ export class ModelRouterService extends Context.Service<
     >;
     /** Queues a shadow evaluation and returns at once; it never fails or delays the caller. */
     readonly recordShadowDecision: (input: ShadowDecisionInput) => Effect.Effect<void>;
+    /** Queues a learning step and returns at once; it never fails or delays the caller. */
+    readonly recordAdaptation: (input: AdaptationInput) => Effect.Effect<void>;
+    readonly getStatus: Effect.Effect<ServerModelRouterStatus>;
+    readonly resetAdaptation: Effect.Effect<
+      ServerModelRouterStatus,
+      ModelRouterAdaptationResetError
+    >;
   }
 >()("@ankielcode/server/router/ModelRouterService") {}
 
 const MODEL_FILE = "model.int8.onnx";
 const SHADOW_FILE = "router-shadow.jsonl";
+const ADAPTATION_FILE = "router-adaptation.json";
 const SHADOW_BACKLOG = 32;
 
 const softmax = (logits: ReadonlyArray<number>, temperature: number) => {
@@ -127,6 +151,11 @@ const softmax = (logits: ReadonlyArray<number>, temperature: number) => {
 const sha256 = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
 
 const encodeJsonLine = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const AdaptationStateFile = Schema.fromJsonString(AdaptationStateJson);
+
+type Job =
+  | { readonly kind: "shadow"; readonly input: ShadowDecisionInput; readonly timestamp: string }
+  | { readonly kind: "adaptation"; readonly input: AdaptationInput; readonly nowMs: number };
 
 const makeWith = Effect.fn("ModelRouterService.make")(function* (openEncoder: OpenRouterEncoder) {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -138,7 +167,37 @@ const makeWith = Effect.fn("ModelRouterService.make")(function* (openEncoder: Op
     () => path.join(config.stateDir, "router"),
   );
   const shadowPath = path.join(config.stateDir, SHADOW_FILE);
+  const adaptationPath = path.join(config.stateDir, ADAPTATION_FILE);
   const encoderScope = yield* Scope.make();
+
+  // The saved learning state, read once; `null` is the baseline.
+  const savedAdaptation = yield* fileSystem.readFileString(adaptationPath).pipe(
+    Effect.flatMap(Schema.decodeUnknownEffect(AdaptationStateFile)),
+    Effect.map((state): AdaptationStateJson | null => state),
+    Effect.catchCause((cause) =>
+      fileSystem.exists(adaptationPath).pipe(
+        Effect.orElseSucceed(() => false),
+        Effect.flatMap((exists) =>
+          exists
+            ? Effect.logWarning("Model router adaptation state is unreadable; starting over.", {
+                cause,
+              })
+            : Effect.void,
+        ),
+        Effect.as(null),
+      ),
+    ),
+  );
+  const adaptationState = yield* Ref.make(savedAdaptation);
+  const adaptationLock = yield* Semaphore.make(1);
+  const adaptationFor = (policy: RouterPolicy) =>
+    Ref.get(adaptationState).pipe(
+      Effect.map((state) =>
+        state === null
+          ? OnlineAdaptation.empty(policy.json.task_features)
+          : OnlineAdaptation.fromJson(state, policy.json.task_features),
+      ),
+    );
 
   const readBundleFile = <S extends Schema.Top>(file: string, schema: S) =>
     fileSystem.readFileString(path.join(bundleDir, file)).pipe(
@@ -195,31 +254,41 @@ const makeWith = Effect.fn("ModelRouterService.make")(function* (openEncoder: Op
     return Effect.succeed(probs);
   };
 
+  const classify = Effect.fn("ModelRouterService.classify")(function* (
+    loaded: Option.Option.Value<Effect.Success<typeof bundle>>,
+    input: { readonly prompt: string; readonly isSubagent: boolean; readonly turnOrdinal: number },
+  ) {
+    const { student, tokenizer, encoder } = loaded;
+    const ids = tokenizer.encode(
+      studentText({
+        prompt: input.prompt,
+        isSubagent: input.isSubagent,
+        turnOrdinal: input.turnOrdinal,
+        config: student.text,
+      }),
+    );
+    return { ids, taskProbs: yield* headProbs(student, yield* encoder.logits(ids)) };
+  });
+
   const route: ModelRouterService["Service"]["route"] = Effect.fn("ModelRouterService.route")(
     function* (input) {
       const loaded = yield* bundle;
       if (Option.isNone(loaded)) return Option.none();
-      const { student, tokenizer, policy, encoder } = loaded.value;
+      const { policy } = loaded.value;
       const started = yield* Clock.currentTimeNanos;
-      const ids = tokenizer.encode(
-        studentText({
-          prompt: input.prompt,
-          isSubagent: input.isSubagent,
-          turnOrdinal: input.turnOrdinal,
-          config: student.text,
-        }),
-      );
-      const taskProbs = yield* headProbs(student, yield* encoder.logits(ids));
+      const { ids, taskProbs } = yield* classify(loaded.value, input);
+      const now = yield* Clock.currentTimeMillis;
       const live = liveCandidates({
         policy,
         providers: yield* providerRegistry.getProviders,
-        now: yield* Clock.currentTimeMillis,
+        now,
         exclusions: input,
       });
       const decision = policy.decide({
         taskProbs,
         isSubagent: input.isSubagent,
         states: live.states,
+        adaptation: { state: yield* adaptationFor(policy), nowMs: now },
       });
       const finished = yield* Clock.currentTimeNanos;
       return Option.some({
@@ -237,10 +306,7 @@ const makeWith = Effect.fn("ModelRouterService.make")(function* (openEncoder: Op
   );
 
   const disabled = yield* Ref.make(false);
-  const queue = yield* Queue.dropping<
-    { readonly input: ShadowDecisionInput; readonly timestamp: string },
-    Cause.Done
-  >(SHADOW_BACKLOG);
+  const queue = yield* Queue.dropping<Job, Cause.Done>(SHADOW_BACKLOG);
 
   const accountsSnapshot = (providers: ReadonlyArray<ServerProvider>) =>
     providers.map((provider) => ({
@@ -256,25 +322,75 @@ const makeWith = Effect.fn("ModelRouterService.make")(function* (openEncoder: Op
       })),
     }));
 
-  const recordShadow = Effect.fn("ModelRouterService.recordShadow")(function* (job: {
-    readonly input: ShadowDecisionInput;
-    readonly timestamp: string;
-  }) {
-    const { input } = job;
-    if (yield* Ref.get(disabled)) return;
+  const loadedOrDisable = Effect.gen(function* () {
+    if (yield* Ref.get(disabled)) return Option.none();
     const loaded = yield* bundle.pipe(
       Effect.catchTags({
         ModelRouterBundleError: (error) =>
-          Effect.logWarning("Model router bundle failed to load; shadow routing is off.", {
+          Effect.logWarning("Model router bundle failed to load; routing is off.", {
             bundleDir,
             file: error.file,
           }).pipe(Effect.as(Option.none())),
       }),
     );
-    if (Option.isNone(loaded)) {
-      yield* Ref.set(disabled, true);
-      return;
-    }
+    if (Option.isNone(loaded)) yield* Ref.set(disabled, true);
+    return loaded;
+  });
+
+  const saveAdaptation = (state: AdaptationStateJson | null) =>
+    (state === null
+      ? fileSystem.remove(adaptationPath, { force: true })
+      : writeFileStringAtomically({
+          filePath: adaptationPath,
+          contents: `${JSON.stringify(state)}\n`,
+        }).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+        )
+    ).pipe(Effect.andThen(Ref.set(adaptationState, state)));
+
+  const learn = Effect.fn("ModelRouterService.learn")(function* (
+    input: AdaptationInput,
+    nowMs: number,
+  ) {
+    const loaded = yield* loadedOrDisable;
+    if (Option.isNone(loaded)) return;
+    const { policy } = loaded.value;
+    const { taskProbs } = yield* classify(loaded.value, input);
+    const live = liveCandidates({
+      policy,
+      providers: yield* providerRegistry.getProviders,
+      now: nowMs,
+      exclusions: input,
+    });
+    const states = policy.candidateStates(live.states);
+    yield* adaptationLock.withPermits(1)(
+      Effect.gen(function* () {
+        const adaptation = yield* adaptationFor(policy);
+        const before = adaptation.updateCount;
+        for (const { signal, model } of input.signals) {
+          adaptation.update(policy, {
+            taskProbs,
+            isSubagent: input.isSubagent,
+            states,
+            slot: policy.slotOfModel(model),
+            signal,
+            nowMs,
+          });
+        }
+        // Decay and ledger pruning alone are not worth a write.
+        if (adaptation.updateCount !== before) yield* saveAdaptation(adaptation.toJson());
+      }),
+    );
+  });
+
+  const recordShadow = Effect.fn("ModelRouterService.recordShadow")(function* (job: {
+    readonly input: ShadowDecisionInput;
+    readonly timestamp: string;
+  }) {
+    const { input } = job;
+    const loaded = yield* loadedOrDisable;
+    if (Option.isNone(loaded)) return;
     const result = yield* route(input);
     if (Option.isNone(result)) return;
     const { decision, selection, candidates, taskProbs, latencyMs } = result.value;
@@ -316,9 +432,9 @@ const makeWith = Effect.fn("ModelRouterService.make")(function* (openEncoder: Op
 
   const consumer = yield* Queue.take(queue).pipe(
     Effect.flatMap((job) =>
-      recordShadow(job).pipe(
+      (job.kind === "shadow" ? recordShadow(job) : learn(job.input, job.nowMs)).pipe(
         Effect.catchCause((cause) =>
-          Effect.logDebug("Model router shadow decision failed.", { cause }),
+          Effect.logDebug("Model router background job failed.", { kind: job.kind, cause }),
         ),
       ),
     ),
@@ -334,12 +450,50 @@ const makeWith = Effect.fn("ModelRouterService.make")(function* (openEncoder: Op
     ),
   );
 
+  const getStatus = Effect.gen(function* () {
+    const bundleAvailable = yield* fileSystem
+      .exists(path.join(bundleDir, "student.json"))
+      .pipe(Effect.orElseSucceed(() => false));
+    const state = yield* Ref.get(adaptationState);
+    const adaptation =
+      state === null ? null : OnlineAdaptation.fromJson(state, state.task_features);
+    const lastUpdatedMs = adaptation?.lastUpdatedMs ?? null;
+    return {
+      bundleAvailable,
+      adaptationUpdates: adaptation?.updateCount ?? 0,
+      adaptedSlots: adaptation?.adaptedSlots ?? [],
+      lastUpdatedAt:
+        lastUpdatedMs === null ? null : DateTime.formatIso(DateTime.makeUnsafe(lastUpdatedMs)),
+    } satisfies ServerModelRouterStatus;
+  }).pipe(Effect.withSpan("ModelRouterService.getStatus"));
+
   return ModelRouterService.of({
     route,
     recordShadowDecision: Effect.fn("ModelRouterService.recordShadowDecision")(function* (input) {
       if (yield* Ref.get(disabled)) return;
-      yield* Queue.offer(queue, { input, timestamp: DateTime.formatIso(yield* DateTime.now) });
+      yield* Queue.offer(queue, {
+        kind: "shadow",
+        input,
+        timestamp: DateTime.formatIso(yield* DateTime.now),
+      });
     }),
+    recordAdaptation: Effect.fn("ModelRouterService.recordAdaptation")(function* (input) {
+      const signals = input.signals.filter(({ signal }) => signal !== "inherited");
+      if (signals.length === 0 || (yield* Ref.get(disabled))) return;
+      yield* Queue.offer(queue, {
+        kind: "adaptation",
+        input: { ...input, signals },
+        nowMs: yield* Clock.currentTimeMillis,
+      });
+    }),
+    getStatus,
+    resetAdaptation: adaptationLock
+      .withPermits(1)(saveAdaptation(null))
+      .pipe(
+        Effect.mapError((cause) => new ModelRouterAdaptationResetError({ cause })),
+        Effect.andThen(getStatus),
+        Effect.withSpan("ModelRouterService.resetAdaptation"),
+      ),
   });
 });
 
@@ -482,10 +636,20 @@ export const layerWithEncoder = (openEncoder: OpenRouterEncoder) =>
   Layer.effect(ModelRouterService, makeWith(openEncoder));
 
 /** For runtimes that never route, such as tests of the services that call the router. */
+const disabledStatus: ServerModelRouterStatus = {
+  bundleAvailable: false,
+  adaptationUpdates: 0,
+  adaptedSlots: [],
+  lastUpdatedAt: null,
+};
+
 export const layerDisabled = Layer.succeed(
   ModelRouterService,
   ModelRouterService.of({
     route: Effect.fn("ModelRouterService.route")(() => Effect.succeedNone),
     recordShadowDecision: Effect.fn("ModelRouterService.recordShadowDecision")(() => Effect.void),
+    recordAdaptation: Effect.fn("ModelRouterService.recordAdaptation")(() => Effect.void),
+    getStatus: Effect.succeed(disabledStatus),
+    resetAdaptation: Effect.succeed(disabledStatus),
   }),
 );

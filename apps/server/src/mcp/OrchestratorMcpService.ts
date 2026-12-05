@@ -37,6 +37,7 @@ import {
   type OrchestratorMcpUpdateScheduledTaskInput,
   type OrchestratorMcpListScheduledTasksInput,
   type ProjectId,
+  ProviderInstanceId,
   type OrchestratorMcpThreadDetail,
   type OrchestratorMcpThreadInterruptInput,
   type OrchestratorMcpThreadInterruptResult,
@@ -1784,6 +1785,81 @@ const make = Effect.gen(function* () {
     };
   });
 
+  const AUTO_MODEL = "auto";
+  /** `model: "auto"` with no provider asks the router; a provider's own `auto` slug is a model. */
+  const requestsAuto = (target: OrchestratorMcpTarget | undefined) =>
+    target?.model === AUTO_MODEL &&
+    target.providerInstanceId === undefined &&
+    target.driverKind === undefined;
+  /** The target to inherit by, unless the inherited instance serves a model named `auto`. */
+  const withoutAuto = (
+    target: OrchestratorMcpTarget | undefined,
+    parent: Pick<OrchestrationV2ThreadProjection, "thread">,
+    providers: ReadonlyArray<ServerProvider>,
+  ) => {
+    if (!requestsAuto(target)) return target;
+    const inherited = providers.find(
+      (provider) => provider.instanceId === parent.thread.modelSelection.instanceId,
+    );
+    if (inherited?.models.some((model) => model.slug === AUTO_MODEL)) return target;
+    const { model: _auto, ...rest } = target!;
+    return rest;
+  };
+
+  /**
+   * A subagent routes when it asks for `auto`, or names no target under an Auto parent or the
+   * Auto setting. Without a confident pick, it inherits as before.
+   */
+  const autoRoutedTarget = Effect.fn("OrchestratorMcpService.autoRoutedTarget")(function* (input: {
+    readonly parent: Pick<OrchestrationV2ThreadProjection, "thread">;
+    readonly target: OrchestratorMcpTarget | undefined;
+    readonly providers: ReadonlyArray<ServerProvider>;
+    readonly prompt: string;
+  }) {
+    const settings = yield* serverSettings.getSettings.pipe(Effect.option);
+    const namesNothing =
+      input.target?.model === undefined &&
+      input.target?.providerInstanceId === undefined &&
+      input.target?.driverKind === undefined;
+    const inherited =
+      namesNothing &&
+      (input.parent.thread.routingMode === "auto" ||
+        (Option.isSome(settings) && settings.value.autoModelRouting));
+    if (!requestsAuto(input.target) && !inherited) return undefined;
+    const capable = yield* loadOrchestrationCapableInstanceIds();
+    const routed = yield* modelRouter
+      .route({
+        prompt: input.prompt,
+        isSubagent: true,
+        turnOrdinal: 0,
+        excludeProviderInstanceIds: input.providers
+          .filter((provider) => !capable.has(provider.instanceId))
+          .map((provider) => provider.instanceId),
+        allowInstance: (instanceId) =>
+          Option.isSome(settings) &&
+          resolveProjectProviderInstanceEnabled(
+            settings.value,
+            input.parent.thread.projectId,
+            instanceId,
+          ),
+      })
+      .pipe(
+        Effect.catch((cause) =>
+          Effect.logDebug("Model router failed; the subagent inherits its target.", {
+            cause,
+          }).pipe(Effect.as(Option.none())),
+        ),
+      );
+    if (Option.isNone(routed) || routed.value.decision.abstain) return undefined;
+    const selection = routed.value.selection;
+    if (selection === null) return undefined;
+    return {
+      ...(input.target?.options === undefined ? {} : { options: input.target.options }),
+      providerInstanceId: ProviderInstanceId.make(selection.instanceId),
+      model: selection.model,
+    } satisfies OrchestratorMcpTarget;
+  });
+
   const requestKey = (clientRequestId: string | undefined): Effect.Effect<string> =>
     clientRequestId === undefined ? random.uuidV4() : Effect.succeed(clientRequestId);
 
@@ -2788,14 +2864,35 @@ const make = Effect.gen(function* () {
         operation: "delegate-task",
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
-      const target = yield* resolveTargetRechecking({
-        parent,
-        target: input.target,
-        providers,
-        cwd: yield* parentWorkspaceCwd(parent),
-        skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
-      });
-      if (!isRetryOfAcceptedDelegation) {
+      const cwd = yield* parentWorkspaceCwd(parent);
+      const autoTarget = isRetryOfAcceptedDelegation
+        ? undefined
+        : yield* autoRoutedTarget({
+            parent,
+            target: input.target,
+            providers,
+            prompt: taskPrompt(input),
+          });
+      // The router's pick still passes the normal checks; if it fails them, inherit instead.
+      const routedTarget =
+        autoTarget === undefined
+          ? undefined
+          : Option.getOrUndefined(
+              yield* resolveTargetRechecking({ parent, target: autoTarget, providers, cwd }).pipe(
+                Effect.option,
+              ),
+            );
+      const target =
+        routedTarget ??
+        (yield* resolveTargetRechecking({
+          parent,
+          target: withoutAuto(input.target, parent, providers),
+          providers,
+          cwd,
+          skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
+        }));
+      // A routed child ran the router's own pick, which would teach the shadow log nothing.
+      if (!isRetryOfAcceptedDelegation && routedTarget === undefined) {
         yield* modelRouter.recordShadowDecision({
           kind: "subagent",
           threadId: scope.thread.threadId,
@@ -3162,13 +3259,16 @@ const make = Effect.gen(function* () {
                     .getThreadShell(threadId)
                     .pipe(Effect.mapError(threadManagementFailure))
                 : null;
+              // An `auto` thread starts on the inherited target; its first message routes.
+              const fallbackTarget = withoutAuto(request.target, parent, providers);
+              const routesAuto = fallbackTarget !== request.target;
               const target = yield* resolveTargetRechecking({
                 parent,
                 target:
                   committedThread === null
-                    ? request.target
+                    ? fallbackTarget
                     : {
-                        ...request.target,
+                        ...fallbackTarget,
                         providerInstanceId: committedThread.modelSelection.instanceId,
                       },
                 providers,
@@ -3215,6 +3315,7 @@ const make = Effect.gen(function* () {
                   title,
                   ...(request.title?.trim() ? { titleRenamed: true } : {}),
                   modelSelection: target.modelSelection,
+                  ...(routesAuto ? { routingMode: "auto" as const } : {}),
                   runtimeMode,
                   interactionMode,
                   branch: parent.thread.branch,

@@ -1,6 +1,11 @@
+import { useState } from "react";
 import { T, useGT } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
-import { AuthSettingsWriteScope, type ServerSettingsPatch } from "@ankielcode/contracts";
+import {
+  AuthSettingsWriteScope,
+  type EnvironmentId,
+  type ServerSettingsPatch,
+} from "@ankielcode/contracts";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { AutoSettleDaysField } from "./components/AutoSettleDaysField";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
@@ -86,6 +91,8 @@ export function AutoSettleSettingsRows(props: {
   const writeToAll = (
     patch: Partial<AutoSettleSettings> & {
       autoResumeLimitedThreads?: boolean;
+      autoModelRouting?: boolean;
+      autoFailoverLimitedThreads?: boolean;
       snoozeLimitedThreads?: boolean;
     },
   ) => props.write(patch);
@@ -112,6 +119,20 @@ export function AutoSettleSettingsRows(props: {
       {!projectSelected ? (
         <SettingsSection title={gt("Usage limits")}>
           <SettingsSwitchRow
+            label={gt("Auto model routing")}
+            subtitle={gt("Use Auto by default in new threads.")}
+            value={uniformMobileSetting(displayTargets, "autoModelRouting")}
+            disabled={disabled}
+            onValueChange={(value) => writeToAll({ autoModelRouting: value })}
+          />
+          <SettingsSwitchRow
+            label={gt("Auto-switch limited threads")}
+            subtitle={gt("Switch models when a thread reaches a usage limit.")}
+            value={uniformMobileSetting(displayTargets, "autoFailoverLimitedThreads")}
+            disabled={disabled}
+            onValueChange={(value) => writeToAll({ autoFailoverLimitedThreads: value })}
+          />
+          <SettingsSwitchRow
             icon="clock"
             label={gt("Resume after usage limits")}
             subtitle={gt(
@@ -133,6 +154,15 @@ export function AutoSettleSettingsRows(props: {
           />
         </SettingsSection>
       ) : null}
+      {!projectSelected
+        ? displayTargets.map(({ environment }) => (
+            <ModelRouterStatusSection
+              key={environment.environmentId}
+              environmentId={environment.environmentId}
+              label={displayTargets.length > 1 ? environment.label : undefined}
+            />
+          ))
+        : null}
       <SettingsSection title={gt("Auto-settle")}>
         <SettingsSwitchRow
           icon="clock"
@@ -176,6 +206,66 @@ export function AutoSettleSettingsRows(props: {
         </SettingsSection>
       ) : null}
     </View>
+  );
+}
+
+function ModelRouterStatusSection(props: {
+  readonly environmentId: EnvironmentId;
+  readonly label?: string | undefined;
+}) {
+  const gt = useGT();
+  const { environmentId, label } = props;
+  const statusResult = useAtomValue(serverEnvironment.modelRouterStatusAtom(environmentId));
+  const status = AsyncResult.getOrElse(statusResult, () => null);
+  const canRead = useAtomValue(
+    serverEnvironment.getModelRouterStatus.permissionAtom(environmentId),
+  );
+  const canReset = useAtomValue(
+    serverEnvironment.resetModelRouterAdaptation.permissionAtom(environmentId),
+  );
+  const reset = useAtomCommand(serverEnvironment.resetModelRouterAdaptation, {
+    reportFailure: true,
+  });
+  const [resetting, setResetting] = useState(false);
+  if (!canRead) return null;
+  return (
+    <SettingsSection
+      title={
+        label
+          ? gt("Local model router · {environment}", { environment: label })
+          : gt("Local model router")
+      }
+    >
+      <View className="gap-2 p-4">
+        <Text className="text-sm text-foreground">
+          {status === null
+            ? gt("Router status unavailable")
+            : status.bundleAvailable
+              ? gt("Router bundle loaded")
+              : gt("Router bundle unavailable")}
+        </Text>
+        {status === null ? null : (
+          <Text className="text-sm text-foreground-muted">
+            {gt(
+              "{count, plural, one {{count} learned preference update} other {{count} learned preference updates}}",
+              {
+                count: status.adaptationUpdates,
+              },
+            )}
+          </Text>
+        )}
+        <Button
+          tone="secondary"
+          label={gt("Reset learned preferences")}
+          disabled={!canReset || resetting || statusResult.waiting || !status?.adaptationUpdates}
+          onPress={async () => {
+            setResetting(true);
+            await reset({ environmentId, input: {} });
+            setResetting(false);
+          }}
+        />
+      </View>
+    </SettingsSection>
   );
 }
 

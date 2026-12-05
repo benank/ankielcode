@@ -3085,4 +3085,122 @@ describe("orchestration v2 provider switching", () => {
       );
     }),
   );
+
+  it.live("fails a usage-limited run over to another provider once, with its context", () =>
+    Effect.gen(function* () {
+      const cwd = yield* checkpointWorkspace("limit-failover");
+      const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const usageLimit = makeProviderFailure({
+        message: "Usage limit reached",
+        class: "usage_limit",
+        code: "usage_limit",
+      });
+      const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
+        makeTestAdapter({
+          instanceId: CODEX_MODEL_SELECTION.instanceId,
+          driver: CODEX_DRIVER,
+          capabilities: CodexProviderCapabilitiesV2,
+          modelSelection: CODEX_MODEL_SELECTION,
+          responseByRunOrdinal: {},
+          capturedTurns,
+          failedRunOrdinals: new Set([1]),
+          failure: usageLimit,
+        }),
+        makeTestAdapter({
+          instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+          driver: CLAUDE_DRIVER,
+          capabilities: ClaudeProviderCapabilitiesV2,
+          modelSelection: CLAUDE_MODEL_SELECTION,
+          responseByRunOrdinal: {},
+          capturedTurns,
+          failedRunOrdinals: new Set([2]),
+          failure: usageLimit,
+        }),
+      ]);
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const settled = (runId: string) =>
+          orchestrator.streamStoredEvents.pipe(
+            Stream.filter(
+              ({ event }) =>
+                event.type === "run.updated" &&
+                event.runId === runId &&
+                (event.payload.status === "completed" || event.payload.status === "failed"),
+            ),
+            Stream.runHead,
+            Effect.andThen(worker.drain()),
+          );
+        const failover = (runId: Parameters<typeof settled>[0], modelSelection: ModelSelection) =>
+          orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`limit-failover:${runId}:${modelSelection.instanceId}`),
+            messageId: MessageId.make(`limit-failover:${runId}:${modelSelection.instanceId}`),
+            threadId,
+            usageLimitContinuationOfRunId: runId as never,
+            routedBy: "failover",
+            modelSelection,
+            text: "Continue where you left off.",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "agent",
+            creationSource: "server",
+          });
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("create"),
+          threadId,
+          projectId,
+          createdBy: "user",
+          creationSource: "web",
+          title: "Limit failover",
+          modelSelection: CODEX_MODEL_SELECTION,
+          routingMode: "auto",
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: cwd,
+          initialMessage: {
+            messageId: MessageId.make("original"),
+            text: "Original work",
+            attachments: [],
+          },
+        });
+        const limited = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+        yield* settled(limited.id);
+
+        // The same provider is no failover.
+        const sameProvider = yield* failover(limited.id, CODEX_MODEL_SELECTION).pipe(Effect.flip);
+        assert.equal(sameProvider._tag, "OrchestratorDispatchError");
+
+        yield* failover(limited.id, CLAUDE_MODEL_SELECTION);
+        const moved = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+          (run) => run.usageLimitContinuationOfRunId === limited.id,
+        )!;
+        yield* settled(moved.id);
+        const after = yield* orchestrator.getThreadProjection(threadId);
+        const continued = after.runs.find((run) => run.id === moved.id)!;
+        assert.equal(continued.routedBy, "failover");
+        assert.equal(continued.providerInstanceId, CLAUDE_MODEL_SELECTION.instanceId);
+        assert.deepEqual(after.thread.modelSelection, CLAUDE_MODEL_SELECTION);
+        assert.equal(after.thread.routingMode, "auto");
+        const turns = yield* Ref.get(capturedTurns);
+        assert.equal(turns.at(-1)!.driver, CLAUDE_DRIVER);
+        // The new provider receives the limited run's conversation, not just the nudge.
+        assert.include(turns.at(-1)!.text, "Original work");
+
+        // A failover that hit a limit too waits for the reset instead of hopping again.
+        assert.equal(continued.status, "failed");
+        const secondHop = yield* failover(continued.id, CODEX_MODEL_SELECTION).pipe(Effect.flip);
+        assert.equal(secondHop._tag, "OrchestratorDispatchError");
+      }).pipe(
+        Effect.provide(
+          ProviderReplayHarness.layerWithRegistry(
+            { name: "limit-failover", runtimePolicyOverride: { cwd } },
+            layerRegistry,
+          ),
+        ),
+      );
+    }),
+  );
 });

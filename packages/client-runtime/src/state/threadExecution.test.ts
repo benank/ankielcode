@@ -15,6 +15,9 @@ import {
 import { describe, expect, it } from "@effect/vitest";
 
 import { v2Now, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
+import { presentThreadShell } from "./models.ts";
+import { v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
+import { EnvironmentId } from "@ankielcode/contracts";
 import { deriveThreadActivityRun } from "./threadExecution.ts";
 
 const instanceId = ProviderInstanceId.make("pi_local_models");
@@ -54,6 +57,22 @@ function loadingProjection(startupPhase: string | null = "model-load") {
 }
 
 describe("deriveThreadActivityRun", () => {
+  it.each(["auto", "failover"] as const)("retains %s routing on the activity run", (routedBy) => {
+    const projection = loadingProjection();
+    expect(
+      deriveThreadActivityRun({
+        ...projection,
+        runs: [{ ...projection.runs[0]!, routedBy }],
+      })?.routedBy,
+    ).toBe(routedBy);
+    expect(
+      presentThreadShell(EnvironmentId.make("test"), {
+        ...v2ThreadShell,
+        routingMode: "auto",
+      }).routingMode,
+    ).toBe("auto");
+  });
+
   it.each([
     {
       case: "the catalog name",

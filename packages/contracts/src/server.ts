@@ -1041,3 +1041,23 @@ export class ServerSelfUpdateError extends Schema.TaggedError<ServerSelfUpdateEr
     return `Server update failed: ${this.reason}`;
   }
 }
+
+export const ServerModelRouterStatus = Schema.Struct({
+  /** A router bundle is installed, so Auto routing and failover can pick models. */
+  bundleAvailable: Schema.Boolean,
+  /** Learning steps applied since the last reset. */
+  adaptationUpdates: NonNegativeInt,
+  /** Model families (`claude:opus`, `codex:sol`, ...) with learned preferences. */
+  adaptedSlots: Schema.Array(Schema.String),
+  lastUpdatedAt: Schema.NullOr(IsoDateTime),
+});
+export type ServerModelRouterStatus = typeof ServerModelRouterStatus.Type;
+
+export class ModelRouterAdaptationResetError extends Schema.TaggedError<ModelRouterAdaptationResetError>()(
+  "ModelRouterAdaptationResetError",
+  { cause: Schema.optional(Schema.Defect()) },
+) {
+  override get message(): string {
+    return "Failed to reset the model router's learned preferences.";
+  }
+}

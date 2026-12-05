@@ -1,4 +1,4 @@
-import { expect, it } from "@effect/vitest";
+import { describe, expect, it } from "@effect/vitest";
 import {
   CommandId,
   EnvironmentId,
@@ -17,6 +17,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
@@ -219,6 +220,9 @@ it.effect("shadow-routes new user turns, including a new thread's first message"
           recordShadowDecision: Effect.fn("test.recordShadowDecision")((input) =>
             Effect.sync(() => void recorded.push(input)),
           ),
+          recordAdaptation: Effect.fn("test.recordAdaptation")(() => Effect.void),
+          getStatus: Effect.die("unused getStatus"),
+          resetAdaptation: Effect.die("unused resetAdaptation"),
         }),
       ),
     ),
@@ -286,6 +290,7 @@ it.effect("shadow-routes new user turns, including a new thread's first message"
         type: "thread.create",
         commandId: CommandId.make("command:shadow:create"),
         threadId,
+        modelSelection: { instanceId, model: "gpt-6.2-sol" },
         createdBy: "user",
         creationSource: "web",
         initialMessage: {
@@ -582,3 +587,267 @@ it.effect("Force stop refuses once a newer run has started, before killing anyth
     expect(killed).toBe(false);
   }),
 );
+
+describe("Auto model routing", () => {
+  const threadId = ThreadId.make("thread:thread-management:auto");
+  const projectId = ProjectId.make("project:thread-management:auto");
+  const codex = ProviderInstanceId.make("codex_work");
+  const claude = ProviderInstanceId.make("claude_work");
+  const fallback = { instanceId: codex, model: "gpt-6.2-sol" };
+
+  const routeResult = (abstain: boolean) =>
+    Option.some({
+      decision: {
+        selectedModel: "claude-opus-5-5",
+        confidence: 0.6,
+        abstain,
+        fallback: false,
+        blocked: [],
+        reason: "",
+        ranked: [],
+      },
+      selection: { instanceId: claude, model: "claude-opus-5-5" },
+      candidates: new Map(),
+      taskProbs: {},
+      tokenCount: 1,
+      latencyMs: 1,
+    } satisfies ModelRouterService.RouteResult);
+
+  const harness = (input: {
+    readonly routingMode?: "auto" | "manual";
+    readonly route?: Option.Option<ModelRouterService.RouteResult>;
+    readonly liveRun?: boolean;
+    readonly autoModelRouting?: boolean;
+    readonly runs?: ReadonlyArray<Partial<OrchestrationV2Run>>;
+  }) => {
+    const dispatched: Array<OrchestrationV2Command> = [];
+    const learned: Array<ModelRouterService.AdaptationInput> = [];
+    const routed: Array<{ readonly prompt: string; readonly allowsClaude: boolean }> = [];
+    const layerTest = ThreadManagementService.layerWithLegacyImporter.pipe(
+      Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
+      Layer.provide(Layer.mock(ThreadWorktreeRestore)({})),
+      Layer.provide(
+        Layer.mock(LegacyV1ThreadImporter.LegacyV1ThreadImporter)({
+          ensureTranscript: Effect.fn("test.ensureTranscript")(() =>
+            Effect.succeed({ importedThreadCount: 0, importedMessageCount: 0 }),
+          ),
+        }),
+      ),
+      Layer.provide(
+        Layer.succeed(
+          ModelRouterService.ModelRouterService,
+          ModelRouterService.ModelRouterService.of({
+            route: Effect.fn("test.route")((request) =>
+              Effect.sync(() => {
+                routed.push({
+                  prompt: request.prompt,
+                  allowsClaude: request.allowInstance?.(claude) ?? true,
+                });
+                return input.route ?? Option.none();
+              }),
+            ),
+            recordShadowDecision: Effect.fn("test.recordShadowDecision")(() => Effect.void),
+            recordAdaptation: Effect.fn("test.recordAdaptation")((request) =>
+              Effect.sync(() => void learned.push(request)),
+            ),
+            getStatus: Effect.die("unused getStatus"),
+            resetAdaptation: Effect.die("unused resetAdaptation"),
+          }),
+        ),
+      ),
+      Layer.provide(
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          getThreadRecords: () =>
+            Effect.succeed({
+              thread: {
+                id: threadId,
+                projectId,
+                deletedAt: null,
+                modelSelection: fallback,
+                ...(input.routingMode === undefined ? {} : { routingMode: input.routingMode }),
+              },
+              runs: input.runs ?? [
+                {
+                  id: RunId.make("run:auto:1"),
+                  ordinal: 4,
+                  status: input.liveRun ? "running" : "completed",
+                  modelSelection: fallback,
+                },
+              ],
+            } as unknown as OrchestrationV2ThreadProjection),
+          dispatch: (command) =>
+            Effect.sync(() => {
+              dispatched.push(command);
+              return { sequence: 1, storedEvents: [] } as never;
+            }),
+        }),
+      ),
+      Layer.provide(
+        ServerSettings.layerTest({
+          autoModelRouting: input.autoModelRouting ?? false,
+          providerInstances: {
+            [codex]: { driver: "codex", enabled: true },
+            [claude]: { driver: "claudeAgent", enabled: true },
+          },
+        }),
+      ),
+      Layer.provide(layerReceiptsTest),
+    );
+    return { dispatched, learned, routed, layerTest };
+  };
+
+  const userSend = (extra: Partial<OrchestrationV2Command> = {}) =>
+    Effect.flatMap(ThreadManagementService.ThreadManagementService, (threads) =>
+      threads.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`command:auto:${Math.random()}`),
+        threadId,
+        messageId: MessageId.make("message:auto"),
+        text: "Refactor the reconnect loop.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+        ...extra,
+      } as OrchestrationV2Command & { readonly type: "message.dispatch" }),
+    );
+
+  const createThread = (extra: Partial<OrchestrationV2Command> = {}) =>
+    Effect.flatMap(ThreadManagementService.ThreadManagementService, (threads) =>
+      threads.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`command:auto:create:${Math.random()}`),
+        threadId,
+        projectId,
+        title: "Auto",
+        modelSelection: fallback,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+        initialMessage: {
+          messageId: MessageId.make("message:auto:create"),
+          text: "Build the settings page.",
+          attachments: [],
+        },
+        ...extra,
+      } as OrchestrationV2Command & { readonly type: "thread.create" }),
+    );
+
+  it.effect("dispatches a user turn on an Auto thread with the router's pick", () => {
+    const { dispatched, routed, layerTest } = harness({
+      routingMode: "auto",
+      route: routeResult(false),
+    });
+    return userSend().pipe(
+      Effect.andThen(
+        Effect.sync(() => {
+          expect(routed).toEqual([{ prompt: "Refactor the reconnect loop.", allowsClaude: true }]);
+          expect(dispatched[0]).toMatchObject({
+            modelSelection: { instanceId: claude, model: "claude-opus-5-5" },
+            routedBy: "auto",
+          });
+        }),
+      ),
+      Effect.provide(layerTest),
+    );
+  });
+
+  it.effect("keeps the thread's model when the router has no bundle or abstains", () =>
+    Effect.gen(function* () {
+      for (const route of [Option.none(), routeResult(true)]) {
+        const { dispatched, routed, layerTest } = harness({ routingMode: "auto", route });
+        yield* userSend().pipe(Effect.provide(layerTest));
+        expect(routed).toHaveLength(1);
+        expect(dispatched[0]).not.toHaveProperty("modelSelection");
+        expect(dispatched[0]).not.toHaveProperty("routedBy");
+      }
+    }),
+  );
+
+  it.effect("never reroutes a steer into a live run or a manual thread", () =>
+    Effect.gen(function* () {
+      const live = harness({ routingMode: "auto", route: routeResult(false), liveRun: true });
+      yield* userSend().pipe(Effect.provide(live.layerTest));
+      expect(live.routed).toEqual([]);
+      const manual = harness({ route: routeResult(false) });
+      yield* userSend().pipe(Effect.provide(manual.layerTest));
+      expect(manual.routed).toEqual([]);
+    }),
+  );
+
+  it.effect("routes a new thread's first message when Auto is the default", () => {
+    const { dispatched, layerTest } = harness({
+      route: routeResult(false),
+      autoModelRouting: true,
+    });
+    return createThread().pipe(
+      Effect.andThen(
+        Effect.sync(() => {
+          expect(dispatched[0]).toMatchObject({
+            routingMode: "auto",
+            modelSelection: { instanceId: claude, model: "claude-opus-5-5" },
+            initialMessage: { routedBy: "auto" },
+          });
+        }),
+      ),
+      Effect.provide(layerTest),
+    );
+  });
+
+  it.effect("learns from manual starts, switches and Auto overrides", () =>
+    Effect.gen(function* () {
+      const start = harness({ route: routeResult(false) });
+      yield* createThread({ routingMode: "manual" }).pipe(Effect.provide(start.layerTest));
+      expect(start.routed).toEqual([]);
+      expect(start.learned.map((entry) => entry.signals)).toEqual([
+        [{ signal: "explicit_start", model: "gpt-6.2-sol" }],
+      ]);
+
+      const opus = { instanceId: claude, model: "claude-opus-5-5" };
+      const switched = harness({});
+      yield* userSend({ modelSelection: opus }).pipe(Effect.provide(switched.layerTest));
+      expect(switched.learned.map((entry) => [entry.turnOrdinal, entry.signals])).toEqual([
+        [
+          5,
+          [
+            { signal: "switch_away", model: "gpt-6.2-sol" },
+            { signal: "switch_to", model: "claude-opus-5-5" },
+          ],
+        ],
+      ]);
+      expect(switched.dispatched[0]).toMatchObject({ modelSelection: opus });
+
+      const override = harness({ routingMode: "auto", route: routeResult(false) });
+      yield* userSend({ modelSelection: opus, routingMode: "manual" }).pipe(
+        Effect.provide(override.layerTest),
+      );
+      expect(override.routed).toEqual([]);
+      expect(override.learned.map((entry) => entry.signals)).toEqual([
+        [{ signal: "override_auto", model: "claude-opus-5-5" }],
+      ]);
+
+      // A reused draft's first message is a start, whatever model the draft held.
+      const draft = harness({ runs: [] });
+      yield* userSend({ modelSelection: opus }).pipe(Effect.provide(draft.layerTest));
+      expect(draft.learned.map((entry) => [entry.turnOrdinal, entry.signals])).toEqual([
+        [1, [{ signal: "explicit_start", model: "claude-opus-5-5" }]],
+      ]);
+
+      // Leaving a model the server picked is not a vote against it.
+      const afterFailover = harness({
+        runs: [{ ordinal: 2, status: "completed", modelSelection: fallback, routedBy: "failover" }],
+      });
+      yield* userSend({ modelSelection: opus }).pipe(Effect.provide(afterFailover.layerTest));
+      expect(afterFailover.learned).toEqual([]);
+
+      const agent = harness({});
+      yield* userSend({ modelSelection: opus, createdBy: "agent", creationSource: "mcp" }).pipe(
+        Effect.provide(agent.layerTest),
+      );
+      expect(agent.learned).toEqual([]);
+    }),
+  );
+});
