@@ -1,4 +1,4 @@
-import { AnkielAppIcon } from "./AnkielAppIcon";
+import { AnkielWordmark } from "./AnkielWordmark";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useApplyThreadModelPick } from "./chat/useApplyThreadModelPick";
 import { cancelHeldComposerSend } from "./chat/preparingComposerImages";
@@ -1434,7 +1434,7 @@ function OpenCommandPaletteDialog(props: {
         value: "action:toggle-auto-model",
         searchTerms: [gt("auto automatic manual model routing")],
         title: isAuto ? gt("Switch to manual model selection") : gt("Switch to Auto model routing"),
-        icon: <AnkielAppIcon className={ITEM_ICON_CLASS} />,
+        icon: <AnkielWordmark aria-hidden="true" className={`${ITEM_ICON_CLASS} p-px`} />,
         run: async () => {
           const threadRef = scopeThreadRef(thread.environmentId, thread.id);
           cancelHeldComposerSend(scopedThreadKey(threadRef));

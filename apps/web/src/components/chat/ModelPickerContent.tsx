@@ -1,4 +1,4 @@
-import { AnkielAppIcon } from "../AnkielAppIcon";
+import { AnkielWordmark } from "../AnkielWordmark";
 import { useShortcutModifierState } from "../../shortcutModifierState";
 import { T, useGT, useLocale, useMessages } from "gt-react";
 import { useLegendListRef } from "~/hooks/useLegendListRef";
@@ -1207,7 +1207,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                 if (modelKey === AUTO_MODEL_KEY) {
                   return (
                     <ComboboxItem index={index} value={AUTO_MODEL_KEY}>
-                      <AnkielAppIcon className="size-4 shrink-0 rounded-sm" />
+                      <AnkielWordmark aria-hidden="true" className="size-4 shrink-0 p-px" />
                       <div className="min-w-0">
                         <div>{autoModelLabel}</div>
                         <div className="truncate text-xs text-muted-foreground">

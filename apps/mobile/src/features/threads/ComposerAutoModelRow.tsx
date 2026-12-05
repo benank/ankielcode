@@ -1,7 +1,7 @@
 import { useGT } from "gt-react-native";
 import { Pressable, View } from "react-native";
 
-import { BrandMark } from "../../components/BrandMark";
+import { AnkielWordmark } from "../../components/AnkielWordmark";
 import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
 
@@ -26,7 +26,9 @@ export function ComposerAutoModelRow({
         selected && "bg-subtle",
       )}
     >
-      <BrandMark iconSize={20} />
+      <View className="size-5 shrink-0 items-center justify-center">
+        <AnkielWordmark decorative colorClassName="accent-icon" height={16} />
+      </View>
       <View className="min-w-0 flex-1">
         <Text>{gt("Auto", { $context: "automatic model selection" })}</Text>
         <Text className="text-xs text-foreground-muted">

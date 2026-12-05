@@ -7,7 +7,7 @@ import {
 import type { ModelOption } from "../lib/modelOptions";
 import { resolveProviderOptionDescriptors } from "../lib/providerOptions";
 import { AppText as Text } from "./ui/AppText";
-import { BrandMark } from "./BrandMark";
+import { AnkielWordmark } from "./AnkielWordmark";
 import { ComposerInlineControl } from "./ComposerToolbar";
 import { ProviderIcon, ProviderInstanceIcon, providerInstanceNameLabel } from "./ProviderIcon";
 
@@ -92,7 +92,7 @@ export function ComposerModelControl(
       emphasized
       renderIcon={(size) =>
         autoLabel ? (
-          <BrandMark iconSize={size} />
+          <AnkielWordmark decorative colorClassName="accent-icon" height={size - 2} />
         ) : badge?.showBadge ? (
           <ProviderInstanceIcon
             iconUrl={props.modelOption?.providerIconUrl}

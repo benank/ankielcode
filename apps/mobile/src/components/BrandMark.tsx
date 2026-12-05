@@ -14,27 +14,23 @@ const DEFAULT_STAGE_LABEL =
       ? msg("Preview", { $context: "app release stage badge" })
       : null;
 
-export function BrandMark(props: { readonly compact?: boolean; readonly iconSize?: number }) {
+export function BrandMark(props: { readonly compact?: boolean }) {
   const m = useMessages();
   const compact = props.compact ?? false;
-  const iconSize = props.iconSize ?? (compact ? 32 : 44);
+  const iconSize = compact ? 32 : 44;
   const stageLabel = DEFAULT_STAGE_LABEL === null ? null : m(DEFAULT_STAGE_LABEL);
 
-  const icon = (
-    <Image
-      source={ANKIEL_CODE_BRAND_MARK_SOURCE}
-      accessibilityIgnoresInvertColors
-      style={{
-        width: iconSize,
-        height: iconSize,
-        borderRadius: props.iconSize === undefined ? (compact ? 10 : 14) : iconSize / 3,
-      }}
-    />
-  );
-  if (props.iconSize !== undefined) return icon;
   return (
     <View className="flex-row items-center gap-3">
-      {icon}
+      <Image
+        source={ANKIEL_CODE_BRAND_MARK_SOURCE}
+        accessibilityIgnoresInvertColors
+        style={{
+          width: iconSize,
+          height: iconSize,
+          borderRadius: compact ? 10 : 14,
+        }}
+      />
       <View className="gap-1">
         <View className="flex-row items-center gap-2">
           <Text className="text-lg font-ankiel-bold tracking-[-0.4px] text-foreground">

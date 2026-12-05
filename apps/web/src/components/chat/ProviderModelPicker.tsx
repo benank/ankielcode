@@ -1,4 +1,4 @@
-import { AnkielAppIcon } from "../AnkielAppIcon";
+import { AnkielWordmark } from "../AnkielWordmark";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
   type ProviderInstanceId,
@@ -424,7 +424,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
           className={cn("flex min-w-0 flex-1 items-center", size === "xs" ? "gap-1" : "gap-1.5")}
         >
           {props.autoModelSelected ? (
-            <AnkielAppIcon className="size-4 shrink-0 rounded-sm" />
+            <AnkielWordmark aria-hidden="true" className="size-4 shrink-0 p-px" />
           ) : selectedEntries && props.triggerLabel === undefined ? (
             <span
               data-chat-provider-model-picker-icon
@@ -557,7 +557,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
                 }}
               >
                 {props.autoModelSelected ? (
-                  <AnkielAppIcon className="size-4 shrink-0 rounded-sm" />
+                  <AnkielWordmark aria-hidden="true" className="size-4 shrink-0 p-px" />
                 ) : activeEntry ? (
                   <ProviderInstanceIcon
                     driverKind={activeEntry.driverKind}

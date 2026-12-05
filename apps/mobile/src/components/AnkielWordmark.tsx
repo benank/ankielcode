@@ -8,11 +8,13 @@ export function AnkielWordmark(props: {
   readonly height: number;
   readonly color?: ColorValue;
   readonly colorClassName?: string;
+  readonly decorative?: boolean;
 }) {
   const aspectRatio = 190 / 200;
   return (
     <Svg
-      accessibilityLabel="Ankiel"
+      accessibilityLabel={props.decorative ? undefined : "Ankiel"}
+      aria-hidden={props.decorative}
       height={props.height}
       width={props.height * aspectRatio}
       viewBox="40 40 190 200"
