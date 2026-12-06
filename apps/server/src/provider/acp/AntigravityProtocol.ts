@@ -45,6 +45,17 @@ const NativeToolFields = Schema.Struct({
   imagePath: Schema.optional(Schema.String),
 });
 const decodeNativeToolFields = Schema.decodeUnknownOption(NativeToolFields);
+
+function antigravityInputCommand(input: typeof NativeToolFields.Type | undefined) {
+  return input?.CommandLine ?? input?.command_line ?? input?.commandLine ?? input?.command;
+}
+
+export function antigravityProjectApprovalCommand(rawInput: unknown): string | undefined {
+  const command = antigravityInputCommand(Option.getOrUndefined(decodeNativeToolFields(rawInput)));
+  // A tracked call's input may have passed through the tool payload budget.
+  return command?.endsWith(COMMAND_LINE_TRUNCATED) ? undefined : command;
+}
+
 const decodeSingleAnswer = Schema.decodeUnknownOption(
   Schema.Union([Schema.String, Schema.Tuple([Schema.String])]),
 );
@@ -590,10 +601,7 @@ export function normalizeAntigravityToolCall(
   const input = Option.getOrUndefined(decodeNativeToolFields(toolCall.data.rawInput));
   const output = Option.getOrUndefined(decodeNativeToolFields(toolCall.data.rawOutput));
   const nativeCommand =
-    input?.CommandLine ??
-    input?.command_line ??
-    input?.commandLine ??
-    input?.command ??
+    antigravityInputCommand(input) ??
     output?.commandLine ??
     output?.command_line ??
     toolCall.command;

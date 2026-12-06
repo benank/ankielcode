@@ -6,6 +6,7 @@ import * as AcpWireSchema from "effect-acp/schema-v1";
 import {
   extractAntigravityUserInputQuestion,
   antigravityApprovalOptions,
+  antigravityProjectApprovalCommand,
   antigravitySubagentOutput,
   antigravityToolOutlivesPrompt,
   classifyAntigravitySubagentToolCall,
@@ -555,6 +556,7 @@ describe("Antigravity tool results", () => {
     expect((toolCall.data.rawInput as { CommandLine: string }).CommandLine.startsWith(head)).toBe(
       true,
     );
+    expect(antigravityProjectApprovalCommand(toolCall.data.rawInput)).toBeUndefined();
   });
 
   it("keeps 1.5 command input and output valid Unicode when cut", () => {

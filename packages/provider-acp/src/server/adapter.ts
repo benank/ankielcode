@@ -570,6 +570,8 @@ export interface AcpAdapterV2Flavor {
   readonly approvalOptions?: (
     request: EffectAcpSchema.RequestPermissionRequest,
   ) => ReadonlyArray<ProviderApprovalOption>;
+  /** Extract the complete shell input for a project grant from a provider's native fields. */
+  readonly projectApprovalCommand?: (rawInput: unknown) => string | undefined;
   /** Options Ankiel may answer with; the rest (e.g. Devin's bypass-permissions plan exit) are never sent. */
   readonly answerablePermissionOptions?: (
     request: EffectAcpSchema.RequestPermissionRequest,
@@ -7947,7 +7949,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   const parsed = parsePermissionRequest(resolved, {
                     normalizeToolCall: flavor.normalizeToolCall,
                   });
-                  const rawCommand = unknownRecord(resolved.toolCall.rawInput)?.command;
+                  const rawInput = resolved.toolCall.rawInput;
+                  const rawCommand =
+                    flavor.projectApprovalCommand === undefined
+                      ? unknownRecord(rawInput)?.command
+                      : flavor.projectApprovalCommand(rawInput);
                   const command =
                     parsed.kind === "execute" &&
                     allowOnce !== undefined &&

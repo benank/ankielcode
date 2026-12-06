@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
   ChatFileAttachment,
+  DEFAULT_SERVER_SETTINGS,
   MessageId,
   NodeId,
   ProjectId,
@@ -23,8 +24,10 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
@@ -101,6 +104,127 @@ const layerSession = Layer.mergeAll(
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   ),
 );
+
+describe("AntigravityAdapterV2 project command approvals", () => {
+  it.live(
+    "offers project approval for Antigravity's full shell input and reuses exact grants",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const path = yield* Path.Path;
+        const crypto = yield* SecureRandom.SecureRandom;
+        const settings = yield* TestProviderHost.TestProviderHostSettings;
+        const mockAgentPath = yield* path.fromFileUrl(
+          new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+        );
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        let handlePermission: Parameters<RuntimeService["handleRequestPermission"]>[0] | undefined;
+        const instanceId = ProviderInstanceId.make("antigravity-project-approvals");
+        const adapter = yield* makeAntigravityAdapterV2({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          makeRuntime: (input) =>
+            makeAntigravityAcpRuntime({
+              ...input,
+              childProcessSpawner,
+              spawn: {
+                command: process.execPath,
+                args: [mockAgentPath],
+                cwd: input.cwd,
+                env: { ANKIEL_ACP_ANTIGRAVITY: "1", ANKIEL_ACP_HANG_PROMPT_FOREVER: "1" },
+              },
+            }).pipe(
+              Effect.provideService(SecureRandom.SecureRandom, crypto),
+              Effect.map((runtime): RuntimeService => ({
+                ...runtime,
+                handleRequestPermission: (handler) =>
+                  Effect.sync(() => {
+                    handlePermission = handler;
+                  }).pipe(Effect.andThen(runtime.handleRequestPermission(handler))),
+              })),
+            ),
+          withProcess: (_stop, task) => task,
+          defaultModel: Effect.undefined,
+        });
+        const threadId = ThreadId.make("thread-antigravity-project-approvals");
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "gemini-test-low" };
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make(
+            "provider-session-antigravity-project-approvals",
+          ),
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const turnInput = makeTurnInput({
+          threadId,
+          providerThread,
+          instanceId,
+          runtimePolicy,
+          modelSelection,
+          now: yield* DateTime.now,
+        });
+        yield* runtime.startTurn(turnInput).pipe(Effect.forkScoped);
+        if (handlePermission === undefined) return yield* Effect.die("Missing permission handler");
+        const requestPermission = handlePermission;
+        const request = (id: string, command: string) =>
+          requestPermission(
+            {
+              sessionId: "mock-session-1",
+              toolCall: {
+                toolCallId: id,
+                kind: "execute",
+                title: "Run command",
+                rawInput: { CommandLine: command, Cwd: process.cwd() },
+              },
+              options: [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }],
+            },
+            { requestId: id, method: "session/request_permission" },
+          );
+        const pendingApproval = runtime.events.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "turn_item.updated" && event.turnItem.type === "approval_request",
+          ),
+          Stream.runHead,
+          Effect.map(Option.getOrThrow),
+        );
+
+        const command = "printf 'project approval'";
+        const first = yield* request("first", command).pipe(Effect.forkScoped);
+        const approval = (yield* pendingApproval).turnItem;
+        assert.equal(approval.projectApprovalCommand, command);
+        assert.include(
+          approval.options?.map((option) => option.decision),
+          "acceptForProject",
+        );
+        yield* Fiber.interrupt(first);
+
+        yield* settings.set({
+          ...DEFAULT_SERVER_SETTINGS,
+          projectCommandApprovals: { [turnInput.appThread.projectId]: [command] },
+        });
+        assert.deepEqual(yield* request("repeat", command), {
+          outcome: { outcome: "selected", optionId: "allow-once" },
+        });
+        yield* request("different", `${command} changed`).pipe(Effect.forkScoped);
+        assert.equal(
+          (yield* pendingApproval).turnItem.projectApprovalCommand,
+          `${command} changed`,
+        );
+      }).pipe(Effect.provide(layerSession), Effect.scoped),
+  );
+});
 
 describe("AntigravityAdapterV2 client file system", () => {
   it.effect("serves confined reads and leaves edits to the agent's diff tools", () =>
