@@ -9668,60 +9668,60 @@
         }
       }
     },
-    "Always approve in this project" : {
+    "Always approve" : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "In diesem Projekt immer genehmigen"
+            "value" : "Immer genehmigen"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aprobar siempre en este proyecto"
+            "value" : "Aprobar siempre"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Toujours approuver dans ce projet"
+            "value" : "Toujours approuver"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このプロジェクトでは常に承認"
+            "value" : "常に承認"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "이 프로젝트에서 항상 승인"
+            "value" : "항상 승인"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sempre aprovar neste projeto"
+            "value" : "Sempre aprovar"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Всегда одобрять в этом проекте"
+            "value" : "Всегда одобрять"
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Godkänn alltid i det här projektet"
+            "value" : "Godkänn alltid"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在此项目中始终批准"
+            "value" : "始终批准"
           }
         }
       }

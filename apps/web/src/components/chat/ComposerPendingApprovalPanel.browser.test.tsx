@@ -27,7 +27,7 @@ it("offers a project approval and cancels from the header", async () => {
       onRespondToApproval={respond}
     />,
   );
-  const approve = screen.getByRole("button", { name: "Always approve in this project" });
+  const approve = screen.getByRole("button", { name: "Always approve", exact: true });
   const cancel = screen.getByRole("button", { name: "Cancel approval request" });
   await expect.element(cancel).toBeVisible();
   const approvalButton = approve.element().getBoundingClientRect();

@@ -547,6 +547,12 @@ const scenarios = {
     approval(b, ctx, 1, "command", {
       prompt: "find ./charts -name '*.tmp' -delete && rm -rf ./build/tiles ./build/cache && git push --force-with-lease origin main",
       reason: "Clears stale tide tiles before the release build, then publishes the branch.",
+      options: [
+        { decision: "accept", label: "Allow once" },
+        { decision: "acceptForProject", label: "Always approve in this project" },
+        { decision: "decline", label: "Decline" },
+        { decision: "cancel", label: "Cancel" },
+      ],
     }, live(true)),
   "approval-file-change": (b, ctx) =>
     approval(b, ctx, 2, "file-change", {

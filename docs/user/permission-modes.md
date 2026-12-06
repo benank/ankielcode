@@ -24,7 +24,7 @@ the parent conversation with the subagent's name, so you can respond without swi
 
 ## Approve a command for the project
 
-Choose **Always approve in this project** on a shell approval to run it and remember the exact
+Choose **Always approve** on a shell approval to run it and remember the exact
 command. The approval applies to future requests for that command in the same project, including
 requests from other providers. Commands with different arguments require their own approval.
 

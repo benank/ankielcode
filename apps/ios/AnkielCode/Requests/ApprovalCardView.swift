@@ -92,7 +92,7 @@ struct ApprovalCardView: View {
       VStack(spacing: Spacing.sm) {
         ForEach(options.filter { $0.decision != "cancel" }, id: \.decision) { option in
           RequestButton(
-            title: option.decision == "acceptForProject" ? String(localized: "Always approve in this project") : option.label,
+            title: option.decision == "acceptForProject" ? String(localized: "Always approve") : option.label,
             role: role(option), sending: sendingDecision == option.decision,
             disabled: !approval.isLive || !canAnswer || sendingDecision != nil, identifier: "approval.\(option.decision)"
           ) {

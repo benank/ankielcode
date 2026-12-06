@@ -3415,7 +3415,7 @@
   "fb7f5d610fdf9a08": "Allow session",
   "d13cbdad4a0e38e9": "Decline",
   "7f3b6988c324ef23": "Cancel approval request",
-  "248fa2ee32e6f981": "Always approve in this project",
+  "a032df2d4a512ae8": "Always approve",
   "a5060e6a344b5097": "The provider process for this request is no longer available. Interrupt or restart the run to continue.",
   "72eea7fa7943b0d7": "This connection cannot respond to approvals.",
   "d1f8d1d6d42a391f": "Stop",

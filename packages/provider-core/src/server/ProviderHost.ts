@@ -112,7 +112,7 @@ export const projectCommandApproval = Effect.fnUntraced(function* (
     projectApprovalCommand: command,
     options: options.toSpliced(afterApprovals, 0, {
       decision: "acceptForProject",
-      label: "Always approve in this project",
+      label: "Always approve",
     }),
   };
   return { approved, fields };

@@ -70,7 +70,7 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
         >
           <span className="max-w-56 truncate">
             {option.decision === "acceptForProject"
-              ? m(msg("Always approve in this project"))
+              ? m(msg("Always approve"))
               : optionLabel(option.label)}
           </span>
         </Button>

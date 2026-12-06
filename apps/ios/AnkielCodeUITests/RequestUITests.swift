@@ -16,10 +16,11 @@ final class RequestUITests: HomeUITestCase {
   var composer: XCUIElement { app.textFields["composer.field"].exists ? app.textFields["composer.field"] : app.textViews["composer.field"] }
 
   func testAllowShowsSendingThenConfirmsAndTheCardLeaves() {
-    open("approval-command")
+    open("approval-command", ["ANKIEL_DEBUG_SETTINGS": "fixture"])
     XCTAssertTrue(approval.waitForExistence(timeout: 8))
     XCTAssertTrue(app.staticTexts["Command approval"].exists)
     XCTAssertTrue(element("request.detail").label.contains("git push --force-with-lease"))
+    XCTAssertEqual(app.buttons["approval.acceptForProject"].label, "Always approve")
     shot("approval-command")
     app.buttons["approval.accept"].tap()
     shot("approval-sending")
