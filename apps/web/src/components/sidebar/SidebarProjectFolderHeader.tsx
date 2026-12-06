@@ -1,5 +1,4 @@
 import type { EnvironmentThreadShell } from "@ankielcode/client-runtime/state/models";
-import { scopedThreadKey, scopeThreadRef } from "@ankielcode/client-runtime/environment";
 import type { ContextMenuSource } from "@ankielcode/contracts";
 import { ChevronDownIcon, SquarePenIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
@@ -8,24 +7,14 @@ import { memo } from "react";
 import { cn } from "~/lib/utils";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
-import { useUiStateStore } from "../../uiStateStore";
-import { resolveSidebarFolderDot, resolveThreadLastVisitedAt } from "../Sidebar.logic";
-import { STATUS_TONE_DOT_CLASS } from "../PixelStatus";
+import { PixelStatus } from "../PixelStatus";
 import { ProjectFavicon } from "../ProjectFavicon";
+import { resolveSidebarFolderStatus } from "../Sidebar.logic";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
-const FOLDER_DOT_TONE = {
-  attention: "attention",
-  failed: "failed",
-  unread: "done",
-  working: "active",
-} as const;
-
-const FOLDER_DOT_LABEL = {
-  attention: msg(", needs you", { $context: "project folder status, read after its name" }),
-  failed: msg(", failed", { $context: "project folder status, read after its name" }),
-  unread: msg(", done", { $context: "project folder status, read after its name" }),
+const FOLDER_STATUS_LABEL = {
+  done: msg(", done", { $context: "project folder status, read after its name" }),
   working: msg(", working", { $context: "project folder status, read after its name" }),
 } as const;
 
@@ -34,11 +23,6 @@ export function sidebarFolderRowId(projectKey: string) {
   return `folder:${projectKey}`;
 }
 
-/**
- * A project folder in the boring sidebar. It reads like a shelf header: a trailing
- * count and chevron, with the count and a status dot only while it is closed, so a
- * closed folder still says when a hidden thread needs you.
- */
 export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHeader(props: {
   group: SidebarProjectSnapshot;
   collapsed: boolean;
@@ -55,20 +39,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   const m = useMessages();
   const { group, collapsed, hiddenThreads } = props;
   const rowId = sidebarFolderRowId(group.projectKey);
-  const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
-  const dot = collapsed
-    ? resolveSidebarFolderDot(
-        hiddenThreads.map((thread) => ({
-          ...thread,
-          lastVisitedAt: resolveThreadLastVisitedAt(
-            thread.lastVisitedAt,
-            localLastVisitedAtById[
-              scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))
-            ],
-          ),
-        })),
-      )
-    : null;
+  const status = collapsed ? resolveSidebarFolderStatus(hiddenThreads) : null;
   return (
     <li
       data-testid="sidebar-project-folder"
@@ -93,15 +64,11 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         <span className="min-w-0 flex-1 truncate text-sm font-medium text-sidebar-foreground/90">
           {group.displayName}
         </span>
-        {dot ? (
-          <span
-            className={cn(
-              "size-1.5 shrink-0 rounded-full",
-              STATUS_TONE_DOT_CLASS[FOLDER_DOT_TONE[dot]],
-            )}
-          >
-            <span className="sr-only">{m(FOLDER_DOT_LABEL[dot])}</span>
-          </span>
+        {status ? (
+          <>
+            <PixelStatus kind={status} />
+            <span className="sr-only">{m(FOLDER_STATUS_LABEL[status])}</span>
+          </>
         ) : null}
         {collapsed && hiddenThreads.length > 0 ? (
           <span className="shrink-0 text-xs tabular-nums text-sidebar-muted-foreground group-hover/project-folder:invisible group-has-[[data-sidebar-action-for]:focus]/project-folder:invisible pointer-coarse:invisible">

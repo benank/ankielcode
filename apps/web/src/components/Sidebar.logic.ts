@@ -1011,25 +1011,19 @@ export function resolveWindowTitleThreadStatus(
   }
 }
 
-/**
- * The dot on a closed boring-sidebar folder: the most urgent state among its
- * hidden threads. Waiting threads stay quiet, like their rows.
- */
-export function resolveSidebarFolderDot(
-  threads: ReadonlyArray<ThreadStatusInput & SidebarThreadStatusInput>,
-): "attention" | "failed" | "unread" | "working" | null {
-  const statuses = new Set(threads.map(resolveSidebarRowStatus));
-  if (statuses.has("input") || statuses.has("approval") || statuses.has("limited")) {
-    return "attention";
-  }
-  if (statuses.has("failed")) return "failed";
-  // Rows show Done only for ready threads, so the dot follows the same rule.
-  const hasUnread = threads.some(
-    (thread) => resolveSidebarRowStatus(thread) === "ready" && hasUnseenCompletion(thread),
-  );
-  if (hasUnread) return "unread";
-  if (statuses.has("working") || statuses.has("preparing")) return "working";
-  return null;
+export function resolveSidebarFolderStatus(
+  hiddenThreads: readonly SidebarThreadStatusInput[],
+): "working" | "done" | null {
+  if (hiddenThreads.length === 0) return null;
+  const working = hiddenThreads.some((thread) => {
+    const status = resolveSidebarThreadStatus(thread);
+    return (
+      status === "working" ||
+      status === "preparing" ||
+      (status === "waiting" && thread.runtime?.status === "running")
+    );
+  });
+  return working ? "working" : "done";
 }
 
 /**
