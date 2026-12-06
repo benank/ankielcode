@@ -3722,7 +3722,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 key={`project-folder:${folder.group.projectKey}`}
                                 group={folder.group}
                                 collapsed={folder.collapsed}
+                                shownThreads={folder.threads}
                                 hiddenThreads={folder.hiddenThreads}
+                                childRowsByRoot={threadTree.rowsByRoot}
+                                now={snoozeNow}
                                 onToggle={toggleProjectFolder}
                                 onNewThread={startThreadInProjectFolder}
                                 onContextMenu={handleProjectFolderContextMenu}

@@ -37,6 +37,7 @@ import type { AsyncResult } from "effect/reactivity";
 import {
   effectiveSnoozed,
   hasUnseenRunFailure,
+  threadWokeAt,
   type ThreadSnoozeShell,
 } from "@ankielcode/client-runtime/state/thread-settled";
 import {
@@ -61,6 +62,7 @@ import { isModelPickerOpen, subscribeToModelPickerVisibility } from "../modelPic
 import { shortcutModifierStore } from "../shortcutModifierState";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
+import { parseTimestampDate } from "../timestampFormat";
 
 export function shouldNavigateAfterThreadPark(input: {
   readonly threadKey: string;
@@ -694,20 +696,23 @@ export interface ThreadStatusPill {
   pulse: boolean;
 }
 
-type ThreadStatusInput = Pick<
-  SidebarThreadSummary,
-  | "hasActionableProposedPlan"
-  | "hasPendingApprovals"
-  | "hasPendingUserInput"
-  | "pendingSubagentRequest"
-  | "interactionMode"
-  | "latestRun"
-  | "runtime"
-> & {
+type ThreadReadInput = Pick<SidebarThreadSummary, "latestRun"> & {
   lastVisitedAt?: string | null | undefined;
-  pendingBackgroundTasks?: SidebarThreadSummary["pendingBackgroundTasks"] | undefined;
-  blockedOnThreadWait?: boolean | undefined;
 };
+
+type ThreadStatusInput = ThreadReadInput &
+  Pick<
+    SidebarThreadSummary,
+    | "hasActionableProposedPlan"
+    | "hasPendingApprovals"
+    | "hasPendingUserInput"
+    | "pendingSubagentRequest"
+    | "interactionMode"
+    | "runtime"
+  > & {
+    pendingBackgroundTasks?: SidebarThreadSummary["pendingBackgroundTasks"] | undefined;
+    blockedOnThreadWait?: boolean | undefined;
+  };
 
 // Read at event time: subscribing Sidebar to terminal or modifier state re-renders every row.
 export function threadShortcutContext(routeThreadRef: ScopedThreadRef | null) {
@@ -820,7 +825,7 @@ export function resolveThreadLastVisitedAt(
   return serverLastVisitedAt ?? undefined;
 }
 
-export function hasUnseenCompletion(thread: ThreadStatusInput): boolean {
+function hasUnseenCompletion(thread: ThreadReadInput): boolean {
   if (!thread.latestRun?.completedAt) return false;
   if (thread.latestRun.status === "interrupted" || thread.latestRun.status === "cancelled") {
     return false;
@@ -981,13 +986,45 @@ export function resolveSidebarThreadStatus(thread: SidebarThreadStatusInput): Si
 }
 
 /** Sidebar row status: a failure the user has already opened settles to ready, like Done. */
-export function resolveSidebarRowStatus(
-  thread: ThreadStatusInput & SidebarThreadStatusInput,
+function resolveSidebarRowStatus(
+  thread: ThreadReadInput & SidebarThreadStatusInput,
 ): SidebarThreadStatus {
   const status = resolveSidebarThreadStatus(thread);
   // A runtime failure without a failed run has nothing to date it, so it stays.
   if (status !== "failed" || thread.latestRun?.status !== "failed") return status;
   return hasUnseenRunFailure(thread) ? status : "ready";
+}
+
+type SidebarRowStatusInput = ThreadReadInput &
+  SidebarThreadStatusInput &
+  Pick<SidebarThreadSummary, "settledOverride">;
+
+export function resolveSidebarRowIndicators(
+  thread: SidebarRowStatusInput,
+  wokeAt: string | null,
+  localLastVisitedAt: string | undefined,
+) {
+  const lastVisitedAt = resolveThreadLastVisitedAt(thread.lastVisitedAt, localLastVisitedAt);
+  const readState = { ...thread, lastVisitedAt };
+  const status = resolveSidebarRowStatus(readState);
+  const isUnread = hasUnseenCompletion(readState);
+  const lastVisitedDate = lastVisitedAt === undefined ? null : parseTimestampDate(lastVisitedAt);
+  const wokeAtDate = wokeAt === null ? null : parseTimestampDate(wokeAt);
+  const isWoke =
+    wokeAtDate !== null &&
+    (lastVisitedDate === null || lastVisitedDate < wokeAtDate) &&
+    thread.settledOverride !== "settled";
+  const pixelKind =
+    status === "approval"
+      ? "attention"
+      : status === "ready"
+        ? isWoke
+          ? "woke"
+          : isUnread
+            ? "done"
+            : null
+        : status;
+  return { status, isUnread, isWoke, pixelKind } as const;
 }
 
 /** What the window title says the open thread is doing, in the words its announcer uses. */
@@ -1011,19 +1048,48 @@ export function resolveWindowTitleThreadStatus(
   }
 }
 
-export function resolveSidebarFolderStatus(
-  hiddenThreads: readonly SidebarThreadStatusInput[],
-): "working" | "done" | null {
-  if (hiddenThreads.length === 0) return null;
-  const working = hiddenThreads.some((thread) => {
+type SidebarFolderThread = SidebarRowStatusInput &
+  ThreadSnoozeShell &
+  Pick<SidebarThreadSummary, "environmentId" | "id">;
+
+export function resolveSidebarFolderStatus(input: {
+  shownThreads: readonly SidebarFolderThread[];
+  hiddenThreads: readonly SidebarFolderThread[];
+  childRowsByRoot: ReadonlyMap<string, readonly { thread: SidebarFolderThread }[]>;
+  localLastVisitedAtById: Readonly<Record<string, string>>;
+  now: string;
+}): "working" | "done" | null {
+  const { shownThreads, hiddenThreads, childRowsByRoot, localLastVisitedAtById, now } = input;
+  const threadKey = (thread: SidebarFolderThread) =>
+    scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+  const someRow = (
+    roots: readonly SidebarFolderThread[],
+    matches: (thread: SidebarFolderThread) => boolean,
+  ) =>
+    roots.some(
+      (thread) =>
+        matches(thread) ||
+        childRowsByRoot.get(threadKey(thread))?.some((row) => matches(row.thread)),
+    );
+  const isWorking = (thread: SidebarFolderThread) => {
     const status = resolveSidebarThreadStatus(thread);
     return (
       status === "working" ||
       status === "preparing" ||
       (status === "waiting" && thread.runtime?.status === "running")
     );
-  });
-  return working ? "working" : "done";
+  };
+  if (someRow(shownThreads, isWorking) || someRow(hiddenThreads, isWorking)) return "working";
+  const hasUnreadCompletion = someRow(
+    hiddenThreads,
+    (thread) =>
+      resolveSidebarRowIndicators(
+        thread,
+        threadWokeAt(thread, { now }),
+        localLastVisitedAtById[threadKey(thread)],
+      ).pixelKind === "done",
+  );
+  return hasUnreadCompletion ? "done" : null;
 }
 
 /**

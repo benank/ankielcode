@@ -7,6 +7,7 @@ import { memo } from "react";
 import { cn } from "~/lib/utils";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
+import { useUiStateStore } from "../../uiStateStore";
 import { PixelStatus } from "../PixelStatus";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { resolveSidebarFolderStatus } from "../Sidebar.logic";
@@ -26,7 +27,10 @@ export function sidebarFolderRowId(projectKey: string) {
 export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHeader(props: {
   group: SidebarProjectSnapshot;
   collapsed: boolean;
+  shownThreads: readonly EnvironmentThreadShell[];
   hiddenThreads: readonly EnvironmentThreadShell[];
+  childRowsByRoot: ReadonlyMap<string, readonly { thread: EnvironmentThreadShell }[]>;
+  now: string;
   onToggle: (group: SidebarProjectSnapshot) => void;
   onNewThread: (group: SidebarProjectSnapshot) => void;
   onContextMenu: (
@@ -37,9 +41,20 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
 }) {
   const gt = useGT();
   const m = useMessages();
-  const { group, collapsed, hiddenThreads } = props;
+  const { group, collapsed, shownThreads, hiddenThreads, childRowsByRoot, now } = props;
   const rowId = sidebarFolderRowId(group.projectKey);
-  const status = collapsed ? resolveSidebarFolderStatus(hiddenThreads) : null;
+  const localLastVisitedAtById = useUiStateStore((state) =>
+    collapsed && hiddenThreads.length > 0 ? state.threadLastVisitedAtById : null,
+  );
+  const status = collapsed
+    ? resolveSidebarFolderStatus({
+        shownThreads,
+        hiddenThreads,
+        childRowsByRoot,
+        localLastVisitedAtById: localLastVisitedAtById ?? {},
+        now,
+      })
+    : null;
   return (
     <li
       data-testid="sidebar-project-folder"

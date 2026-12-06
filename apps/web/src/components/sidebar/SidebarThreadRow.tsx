@@ -51,7 +51,7 @@ import { useNowMinute } from "../../hooks/useNowMinute";
 import { vcsEnvironment, vcsBranchRevalidation } from "../../state/vcs";
 import { useEnvironmentQuery } from "../../state/query";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
-import { formatRelativeTime, parseTimestampDate } from "../../timestampFormat";
+import { formatRelativeTime } from "../../timestampFormat";
 import type { SidebarThreadSummary } from "../../types";
 import type { EnvironmentProject } from "@ankielcode/client-runtime/state/shell";
 import { cn, isMacPlatform } from "~/lib/utils";
@@ -59,12 +59,9 @@ import { textDirection } from "~/textDirection";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import {
   animateSidebarLayoutChanges,
-  hasUnseenCompletion,
   resolveSidebarRowAccessibility,
   type SidebarDropVerb,
-  type SidebarThreadStatus,
-  resolveSidebarRowStatus,
-  resolveThreadLastVisitedAt,
+  resolveSidebarRowIndicators,
   useRetainedValue,
   withoutRemovedCheckout,
   useSidebarRowSubscriptionLease,
@@ -78,7 +75,7 @@ import {
 } from "../ThreadStatusIndicators";
 import { useThreadShell } from "../../state/entities";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
-import { PixelStatus, type PixelStatusKind } from "../PixelStatus";
+import { PixelStatus } from "../PixelStatus";
 import { ThreadSearchMatchExcerpt } from "../ThreadSearchMatch";
 import { makeWorkspaceFileDropHandlers } from "../chat/workspaceFileDrop";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
@@ -385,15 +382,6 @@ const dropVerbBadge: Record<SidebarDropVerb, ReactNode> = {
   ),
 };
 
-function sidebarPixelStatusKind(
-  status: SidebarThreadStatus,
-  seen: { isUnread: boolean; isWoke: boolean },
-): PixelStatusKind | null {
-  if (status === "approval") return "attention";
-  if (status === "ready") return seen.isWoke ? "woke" : seen.isUnread ? "done" : null;
-  return status;
-}
-
 type SidebarThreadRowProps = {
   thread: SidebarThreadSummary;
   // "folder" sits inside a project folder, which already shows the project icon.
@@ -527,7 +515,6 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   };
   const isRegeneratingTitle = thread.titleRegeneration != null;
   const localLastVisitedAt = useUiStateStore((state) => state.threadLastVisitedAtById[threadKey]);
-  const lastVisitedAt = resolveThreadLastVisitedAt(thread.lastVisitedAt, localLastVisitedAt);
   const isSelected = useThreadSelectionStore((state) => state.selectedThreadKeys.has(threadKey));
   const runningTerminalIds = useThreadRunningTerminalIds({
     environmentId: thread.environmentId,
@@ -557,14 +544,11 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   );
   const checkoutThread = withoutRemovedCheckout(thread, visibleGitStatus, props.project);
 
-  const isUnread = hasUnseenCompletion({ ...thread, lastVisitedAt });
-  const status = resolveSidebarRowStatus({ ...thread, lastVisitedAt });
-  const lastVisitedDate = lastVisitedAt === undefined ? null : parseTimestampDate(lastVisitedAt);
-  const wokeAtDate = props.wokeAt === null ? null : parseTimestampDate(props.wokeAt);
-  const isWoke =
-    wokeAtDate !== null &&
-    (lastVisitedDate === null || lastVisitedDate < wokeAtDate) &&
-    thread.settledOverride !== "settled";
+  const { status, isUnread, isWoke, pixelKind } = resolveSidebarRowIndicators(
+    thread,
+    props.wokeAt,
+    localLastVisitedAt,
+  );
   const statusLabel =
     status === "preparing"
       ? gt("Setting up")
@@ -587,7 +571,6 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                     : isUnread
                       ? gt("Done", { $context: "thread status" })
                       : null;
-  const pixelKind = sidebarPixelStatusKind(status, { isUnread, isWoke });
 
   const branchMismatch = resolveLocalCheckoutBranchMismatch({
     effectiveEnvMode: thread.worktreePath === null ? "local" : "worktree",
