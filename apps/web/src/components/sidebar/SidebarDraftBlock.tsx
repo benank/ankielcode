@@ -27,6 +27,7 @@ import {
   type ComposerThreadDraftState,
   type DraftSessionState,
 } from "../../composerDraftStore";
+import { SidebarListDivider } from "./SidebarListDivider";
 import { draftPenClassName, JUMP_HINT_SLOT_CLASS_NAME, JumpHintBadge } from "./SidebarThreadRow";
 
 const EMPTY_COMPOSER_PARTS = {
@@ -303,11 +304,7 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
           />
         );
       })}
-      <li
-        aria-hidden
-        data-testid="sidebar-draft-divider"
-        className="mx-2.5 my-1.5 h-px list-none bg-sidebar-border/60"
-      />
+      <SidebarListDivider testId="sidebar-draft-divider" />
     </>
   );
 });

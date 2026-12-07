@@ -285,6 +285,7 @@ import {
   useDraftTerminalLabels,
   useSidebarDrafts,
 } from "./sidebar/SidebarDraftBlock";
+import { SidebarListDivider } from "./sidebar/SidebarListDivider";
 import {
   SidebarProjectFolderHeader,
   sidebarFolderRowId,
@@ -2042,6 +2043,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     });
   };
   const hasProjectFolders = projectFolders !== null && projectFolders.length > 0;
+  const pinnedProjectDividerIndex =
+    projectFolders?.findIndex(({ group }) => !group.pinned || group.archived) ?? -1;
   const sidebarListItemsFresh = ((): readonly SidebarListItem[] => {
     const rowsOf = (
       list: readonly EnvironmentThreadShell[],
@@ -2112,6 +2115,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projectFolders
       ?.map((folder) => `${folder.group.projectKey}:${folder.threads.length}`)
       .join("\n") ?? "",
+    pinnedProjectDividerIndex,
     visibleDraftSessionCount,
     routeDraftIdForRows ?? "",
   ].join("\0");
@@ -3716,7 +3720,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           continue;
                         }
                         if (projectFolders !== null && item.marker === "active-placeholder") {
-                          for (const folder of projectFolders) {
+                          for (const [index, folder] of projectFolders.entries()) {
+                            if (index > 0 && index === pinnedProjectDividerIndex) {
+                              items.push(
+                                <SidebarListDivider
+                                  key="pinned-project-divider"
+                                  testId="sidebar-pinned-project-divider"
+                                />,
+                              );
+                            }
                             items.push(
                               <SidebarProjectFolderHeader
                                 key={`project-folder:${folder.group.projectKey}`}
