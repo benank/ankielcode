@@ -532,6 +532,7 @@ function codexReplayPreamble(input: {
   readonly nativeThreadId: string;
   readonly nativeTurnId: string;
   readonly prompt: string;
+  readonly rolloutPath?: string;
   readonly sentPrompt?: string;
   readonly effort?: string;
   readonly turnPolicy?: Pick<
@@ -598,7 +599,7 @@ function codexReplayPreamble(input: {
             createdAt: 1782622440,
             updatedAt: 1782622440,
             status: { type: "idle" },
-            path: `/tmp/${input.nativeThreadId}.jsonl`,
+            path: input.rolloutPath ?? `/tmp/${input.nativeThreadId}.jsonl`,
             cwd: "/workspace",
             cliVersion: "0.144.0",
             source: "vscode",
@@ -1404,7 +1405,38 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         params.additionalContext?.ankiel_code_orchestration_01?.value ?? "",
         "delegate_task",
       );
-      const entries = codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "work" });
+      const fileSystem = yield* FileSystem.FileSystem;
+      const rolloutPath = yield* fileSystem.makeTempFileScoped();
+      const compactions = [
+        { id: "trim-audio", compactionResponseId: null },
+        { id: "compact-context", compactionResponseId: "resp_compaction" },
+      ];
+      yield* fileSystem.writeFileString(
+        rolloutPath,
+        compactions
+          .flatMap(({ id, compactionResponseId }, index) => [
+            {
+              type: "compacted",
+              payload: {
+                message: "",
+                window_number: index + 1,
+                compaction_response_id: compactionResponseId,
+              },
+            },
+            {
+              type: "event_msg",
+              payload: { type: "item_completed", item: { type: "ContextCompaction", id } },
+            },
+          ])
+          .map((record) => JSON.stringify(record))
+          .join("\n") + "\n",
+      );
+      const entries = codexReplayPreamble({
+        nativeThreadId,
+        nativeTurnId,
+        prompt: "work",
+        rolloutPath,
+      });
       const transcript = makeCodexReplayTranscript({
         scenario: "restore-context",
         entries: [
@@ -1415,18 +1447,20 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             frame: { id: 3, method: "turn/start", params },
           },
           ...entries.slice(6),
-          {
-            type: "emit_inbound",
-            label: "compacted",
-            frame: {
-              method: "item/completed",
-              params: {
-                threadId: nativeThreadId,
-                turnId: nativeTurnId,
-                item: { type: "contextCompaction", id: "compact-context" },
+          ...compactions.flatMap(({ id }) =>
+            (["item/started", "item/completed"] as const).map((method) => ({
+              type: "emit_inbound" as const,
+              label: id,
+              frame: {
+                method,
+                params: {
+                  threadId: nativeThreadId,
+                  turnId: nativeTurnId,
+                  item: { type: "contextCompaction", id },
+                },
               },
-            },
-          },
+            })),
+          ),
           {
             type: "emit_inbound",
             label: "done",
@@ -1459,10 +1493,19 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       });
       // Codex queues items injected mid-turn as pending input and samples again.
       const wireOrder: Array<string> = [];
+      const projectedCompactions: Array<[string | undefined, string]> = [];
       const restoreRequested = yield* Deferred.make<void>();
       const harness = yield* makeCodexReplayHarness(
         transcript,
-        undefined,
+        (event) =>
+          Effect.sync(() => {
+            if (event.type === "turn_item.updated" && event.turnItem.type === "compaction") {
+              projectedCompactions.push([
+                event.turnItem.nativeItemRef?.nativeId ?? undefined,
+                event.turnItem.status,
+              ]);
+            }
+          }),
         (method) =>
           method === "thread/inject_items"
             ? Effect.sync(() => wireOrder.push(method)).pipe(
@@ -1521,12 +1564,14 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       yield* harness.firstTerminal;
       yield* Deferred.await(restoreRequested);
       assert.equal(harness.terminalEvents()[0]?.status, "completed");
+      assert.deepEqual(projectedCompactions, [["compact-context", "completed"]]);
       assert.deepEqual(
         wireOrder,
-        ["item/completed", "turn/completed", "thread/inject_items"],
+        ["item/completed", "item/completed", "turn/completed", "thread/inject_items"],
         "restored Ankiel context while the compacting native turn was still running",
       );
     }).pipe(
+      Effect.scoped,
       Effect.provide(
         Layer.mergeAll(
           IdAllocator.layer,

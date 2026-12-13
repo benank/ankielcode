@@ -3,6 +3,7 @@ import * as DocumentText from "../../provider/DocumentText.ts";
 import { brokenRuntimeError } from "../../provider/providerCompatibility.ts";
 import { revertCodexThread } from "../../provider/CodexThreadRevert.ts";
 import { historyResponseItems } from "@ankielcode/provider-core/server/handoffBudget";
+import { isAudioCompactionItem } from "./codexCompactionCheckpoint.ts";
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
 import {
   mcpToolPresentation,
@@ -34,6 +35,7 @@ import {
 import {
   CodexSettings,
   defaultInstanceIdForDriver,
+  isCompactionCommandMessage,
   isOrchestrationV2WorkActive,
   type OrchestrationV2GoalCommand,
   OrchestrationV2ProviderGoal,
@@ -1807,7 +1809,13 @@ function codexThreadRuntimeParams(input: {
 }
 
 const decodeCodexResumeMetadata = Schema.decodeUnknownEffect(
-  Schema.Struct({ thread: Schema.Struct({ id: Schema.String, updatedAt: Schema.Number }) }),
+  Schema.Struct({
+    thread: Schema.Struct({
+      id: Schema.String,
+      updatedAt: Schema.Number,
+      path: Schema.optional(Schema.NullOr(Schema.String)),
+    }),
+  }),
 );
 
 const CodexChildSelection = Schema.Struct({
@@ -2215,6 +2223,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           new Map<string, NonNullable<CodexTurnStartParams["additionalContext"]>>(),
         );
         const threadsAwaitingContextRestore = yield* Ref.make(new Set<string>());
+        const rolloutPaths = new Map<string, string>();
+        const rememberRolloutPath = (thread: { id: string; path?: string | null | undefined }) => {
+          if (thread.path) rolloutPaths.set(thread.id, thread.path);
+        };
         // Codex drops client developer messages during compaction but only resends additionalContext
         // when it changes. Restore after turn/completed: items injected mid-turn make the turn sample again.
         const restoreAdditionalContext = Effect.fn("CodexAdapterV2.restoreAdditionalContext")(
@@ -5832,10 +5844,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           });
         });
 
+        yield* client.handleServerNotification("thread/started", ({ thread }) =>
+          Effect.sync(() => rememberRolloutPath(thread)),
+        );
+
         // Unloading an idle thread kills its terminals without completing
         // their command items, while the shared provider session stays alive.
         yield* client.handleServerNotification("thread/closed", (payload) =>
           Effect.gen(function* () {
+            rolloutPaths.delete(payload.threadId);
             const closing = threadClosings.get(payload.threadId);
             threadClosings.delete(payload.threadId);
             if (closing !== undefined) yield* Deferred.succeed(closing, undefined);
@@ -5872,12 +5889,17 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             }
 
             if (payload.item.type === "contextCompaction") {
-              yield* emitCompactionItem(
-                context,
-                payload.item.id,
-                "running",
-                DateTime.makeUnsafe(payload.startedAtMs),
-              );
+              const startedAt = DateTime.makeUnsafe(payload.startedAtMs);
+              if (
+                !rolloutPaths.has(payload.threadId) ||
+                isCompactionCommandMessage({ role: "user", ...context.input.message })
+              ) {
+                yield* emitCompactionItem(context, payload.item.id, "running", startedAt);
+              } else {
+                // An automatic item may be audio cleanup; wait for its checkpoint before showing it.
+                yield* resolveItemPosition(context, payload.item.id, startedAt);
+                context.runningCompactionItemIds.add(payload.item.id);
+              }
               return;
             }
 
@@ -6023,10 +6045,20 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
 
         yield* client.handleServerNotification("item/completed", (payload) =>
           Effect.gen(function* () {
-            if (payload.item.type === "contextCompaction")
+            if (payload.item.type === "contextCompaction") {
+              const path = rolloutPaths.get(payload.threadId);
+              if (
+                path !== undefined &&
+                (yield* isAudioCompactionItem(fileSystem, path, payload.item.id))
+              ) {
+                const context = (yield* Ref.get(activeTurns)).get(payload.turnId);
+                context?.runningCompactionItemIds.delete(payload.item.id);
+                return;
+              }
               yield* Ref.update(threadsAwaitingContextRestore, (current) =>
                 new Set(current).add(payload.threadId),
               );
+            }
             if (
               (payload.item.type === "subAgentActivity" ||
                 payload.item.type === "collabAgentToolCall") &&
@@ -8589,6 +8621,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 }),
               ),
               Effect.tap((response) => {
+                rememberRolloutPath(response.thread);
                 appThreadByNativeThread.set(response.thread.id, threadInput.threadId);
                 return reportStartupPhase();
               }),
@@ -8650,6 +8683,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   }),
                 ),
               );
+              rememberRolloutPath(response.thread);
               const resumed = {
                 ...threadInput.providerThread,
                 providerSessionId: input.providerSessionId,
