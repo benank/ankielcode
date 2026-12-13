@@ -2034,6 +2034,99 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
+  it.effect("shows a browser-complete marker as a Computer Use entry, never as a message", () =>
+    Effect.gen(function* () {
+      const title = "Confirmed Chrome’s unresponsive page warning";
+      const base = finalAnswerTranscript("codex-browser-complete", [
+        {
+          id: "browser",
+          text: `::browser-complete{title="${title}"}`,
+          phase: "commentary",
+          streamed: true,
+        },
+        { id: "status", text: "Checking the page", phase: "commentary", streamed: true },
+      ]);
+      // Both messages are mid-stream when the delta flush runs, so the marker's partial is exercised.
+      const interleaved = [
+        "item/started/browser",
+        "item/agentMessage/delta/browser",
+        "item/started/status",
+        "item/agentMessage/delta/status",
+        "item/completed/browser",
+        "item/completed/status",
+        "turn/completed",
+      ];
+      const transcript = {
+        ...base,
+        entries: [
+          ...base.entries.filter((entry) => !interleaved.includes(entry.label)),
+          ...interleaved.flatMap((label) => base.entries.filter((entry) => entry.label === label)),
+        ],
+      };
+      const ready = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const harness = yield* makeCodexReplayHarness(
+        transcript,
+        undefined,
+        undefined,
+        undefined,
+        (entry) =>
+          entry.label === "item/completed/browser"
+            ? Deferred.succeed(ready, undefined).pipe(Effect.andThen(Deferred.await(release)))
+            : Effect.void,
+      );
+      const now = yield* DateTime.now;
+      yield* harness.runtime.startTurn(
+        makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make("attempt-codex-browser-complete"),
+          text: "Reply with the requested recovery marker.",
+        }),
+      );
+      yield* Deferred.await(ready);
+      yield* TestClock.adjust("50 millis");
+      yield* harness.until(() =>
+        harness.events.some(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "assistant_message" &&
+            event.turnItem.nativeItemRef?.nativeId === "status" &&
+            event.turnItem.streaming,
+        ),
+      );
+      yield* Deferred.succeed(release, undefined);
+      yield* harness.awaitTerminal(1);
+
+      const browserItems = harness.events.flatMap((event) =>
+        event.type === "turn_item.updated" && event.turnItem.nativeItemRef?.nativeId === "browser"
+          ? [event.turnItem]
+          : [],
+      );
+      assert.lengthOf(browserItems, 1);
+      const [browserItem] = browserItems;
+      assert.strictEqual(browserItem?.type, "dynamic_tool");
+      if (browserItem?.type !== "dynamic_tool") return;
+      assert.strictEqual(browserItem.title, title);
+      assert.strictEqual(browserItem.toolSurface, "computer");
+      assert.strictEqual(browserItem.status, "completed");
+      assert.deepEqual(
+        assistantMessages(harness.events).map((event) => event.message.text),
+        ["Checking the page"],
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect.each([
     // regression: #27773 a first-request 429 only notifies the reset-less premium limit
     {

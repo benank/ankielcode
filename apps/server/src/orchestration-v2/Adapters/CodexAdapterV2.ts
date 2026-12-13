@@ -719,6 +719,24 @@ const projectCodexDynamicToolItem = Effect.fn("CodexAdapterV2.projectDynamicTool
   return output === undefined ? projection : { ...projection, output };
 });
 
+const CODEX_BROWSER_COMPLETE_DIRECTIVE = "::browser-complete";
+
+// Codex closes a Computer Use session with a message that is only `::browser-complete{title="…"}`.
+function codexBrowserCompleteArguments(text: string): { readonly title?: string } | undefined {
+  const attributes = /^::browser-complete\{([^}]*)\}$/u.exec(text.trim())?.[1];
+  if (attributes === undefined) return undefined;
+  const title = trimText(/(?:^|\s)title="([^"]*)"/u.exec(attributes)?.[1]);
+  return title === undefined ? {} : { title };
+}
+
+function mayBeCodexBrowserCompleteDirective(text: string): boolean {
+  const trimmed = text.trimStart();
+  return (
+    CODEX_BROWSER_COMPLETE_DIRECTIVE.startsWith(trimmed) ||
+    trimmed.startsWith(CODEX_BROWSER_COMPLETE_DIRECTIVE)
+  );
+}
+
 function codexNativeItemRef(nativeItemId: string) {
   return {
     driver: CODEX_PROVIDER,
@@ -4335,6 +4353,30 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             Effect.fnUntraced(function* (update) {
               const context = yield* awaitActiveTurn(update.turnId);
               if (context === undefined) {
+                return;
+              }
+              if (!update.completed && mayBeCodexBrowserCompleteDirective(update.text)) return;
+              const browserComplete = update.completed
+                ? codexBrowserCompleteArguments(update.text)
+                : undefined;
+              if (browserComplete !== undefined) {
+                const artifacts = yield* buildDynamicToolArtifacts(context, {
+                  type: "dynamicToolCall",
+                  id: update.itemId,
+                  tool: "cua_repl.js",
+                  status: "completed",
+                  arguments: browserComplete,
+                });
+                yield* emitProviderEvent({
+                  type: "node.updated",
+                  driver: CODEX_PROVIDER,
+                  node: artifacts.node,
+                });
+                yield* emitProviderEvent({
+                  type: "turn_item.updated",
+                  driver: CODEX_PROVIDER,
+                  turnItem: artifacts.turnItem,
+                });
                 return;
               }
               const finalAnswerItem = (yield* Ref.get(finalAnswerItemIdsByTurn))
