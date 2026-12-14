@@ -37,11 +37,12 @@ export function useMarkdownImageSource(props: {
   const httpBaseUrl = Option.isSome(connection) ? connection.value.httpBaseUrl : null;
   const createUrl = useAtomQueryRunner(assetEnvironment.createUrl, { reportFailure: false });
   return useCallback(
-    async (image) => {
+    async (image, snapshotIdForPath) => {
       const media = resolveMobileMarkdownMediaSource(image.href, {
         threadId: threadId ?? undefined,
         workspaceRoot,
         imageEmbed: true,
+        snapshotIdForPath,
       });
       if (media?.access === "direct") return { uri: normalizeNativeMarkdownUrl(media.uri) };
       if (

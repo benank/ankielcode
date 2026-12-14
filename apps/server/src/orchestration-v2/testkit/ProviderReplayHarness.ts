@@ -375,6 +375,7 @@ export function layerWithRegistry<Error>(
         layerEventSinkProvided,
         IdAllocator.layer,
         ThreadCommandExecutor.layer,
+        layerServerConfig,
         GitVcsDriver.layer.pipe(
           Layer.provide(layerServerConfig),
           Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),

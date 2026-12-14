@@ -25,7 +25,7 @@ import {
   remarkKeepLeadingWhitespace,
 } from "./markdownLeadingWhitespace.ts";
 import { remarkCodexDirectives } from "./codexMarkdownDirectives.ts";
-import { absoluteFilePathMatches } from "./markdownLinks.ts";
+import { absoluteFilePathMatches, classifyMarkdownImageSource } from "./markdownLinks.ts";
 import { isWindowsAbsolutePath } from "./path.ts";
 import {
   CHAT_MARKDOWN_SANITIZE_SCHEMA,
@@ -711,6 +711,19 @@ export function chatMarkdownImageSources(markdown: string): Array<string> {
   };
   visit(imageSourceProcessor.runSync(imageSourceProcessor.parse(markdown)) as ImageSourceNode);
   return sources;
+}
+
+/** Absolute host paths of the images a reply embeds, keyed as clients build media-file resources. */
+export function chatMarkdownHostImagePaths(markdown: string): Array<string> {
+  if (!markdown.includes("![") && !/<img/i.test(markdown)) return [];
+  const paths = new Set<string>();
+  for (const source of chatMarkdownImageSources(markdown)) {
+    const classified = classifyMarkdownImageSource(source);
+    if (classified._tag === "WorkspaceFile" && classified.relative !== true) {
+      paths.add(classified.path);
+    }
+  }
+  return [...paths];
 }
 
 const linkDestinationProcessor = unified().use(remarkParse).use(remarkKeepWindowsPaths);

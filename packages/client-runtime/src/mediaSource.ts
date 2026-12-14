@@ -48,6 +48,17 @@ export interface ResolveMediaSourceInput {
   readonly resolvedFilePath?: string | undefined;
   /** Image syntax can target an endpoint without a recognizable extension. */
   readonly imageEmbed?: boolean | undefined;
+  /** The server's copy of an absolute path's bytes as the message showed them. */
+  readonly snapshotIdForPath?: ((path: string) => string | undefined) | undefined;
+}
+
+/** Looks up a reply's image snapshots by the host path its markdown names. */
+export function imageSnapshotLookup(
+  snapshots: ReadonlyArray<{ readonly path: string; readonly snapshotId: string }> | undefined,
+): ((path: string) => string | undefined) | undefined {
+  if (snapshots === undefined || snapshots.length === 0) return undefined;
+  const byPath = new Map(snapshots.map((snapshot) => [snapshot.path, snapshot.snapshotId]));
+  return (path) => byPath.get(path);
 }
 
 function classify(source: string, input: ResolveMediaSourceInput): MarkdownImageSource {
@@ -99,6 +110,7 @@ export function resolveMediaSource(
     return { ...common, access: "direct", uri: classified.uri };
   }
   if (input.threadId === undefined) return { ...common, access: "unavailable" };
+  const snapshotId = classified.relative ? undefined : input.snapshotIdForPath?.(path);
   return {
     ...common,
     access: "environment",
@@ -107,6 +119,7 @@ export function resolveMediaSource(
       threadId: input.threadId,
       path,
       ...(classified.relative ? { hostOnly: true as const } : {}),
+      ...(snapshotId === undefined ? {} : { snapshotId }),
     },
   };
 }

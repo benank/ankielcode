@@ -41,7 +41,7 @@ import {
   TurnItemId,
 } from "./baseSchemas.ts";
 import { AuthMcpClientAccess } from "./auth.ts";
-import { ChatAttachment } from "./chatAttachment.ts";
+import { ChatAttachment, ChatAttachmentId } from "./chatAttachment.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
 import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
 import {
@@ -1690,6 +1690,14 @@ export type OrchestrationV2ModelSwitch = typeof OrchestrationV2ModelSwitch.Type;
 
 const AssistantMessagePhase = Schema.Literals(["commentary", "partial_answer", "final_answer"]);
 
+export const ORCHESTRATION_V2_IMAGE_SNAPSHOTS_MAX = 32;
+
+/** Bytes of the local images a reply embeds, as they were when it finished; keyed by host path. */
+export const OrchestrationV2ImageSnapshots = Schema.Array(
+  Schema.Struct({ path: TrimmedNonEmptyString, snapshotId: ChatAttachmentId }),
+).check(Schema.isMaxLength(ORCHESTRATION_V2_IMAGE_SNAPSHOTS_MAX));
+export type OrchestrationV2ImageSnapshots = typeof OrchestrationV2ImageSnapshots.Type;
+
 const OrchestrationV2TurnItemBaseFields = {
   /** Wire-only cursor for collapsed work; persisted items keep their complete history. */
   deferredWork: Schema.optionalKey(
@@ -1835,6 +1843,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
     text: Schema.String,
     textOmitted: DedupedBodyMarker,
     attachments: Schema.optional(Schema.Array(ChatAttachment)),
+    imageSnapshots: Schema.optional(OrchestrationV2ImageSnapshots),
     streaming: Schema.Boolean,
   }),
   Schema.Struct({
@@ -2030,6 +2039,8 @@ export const OrchestrationV2TurnItem = Schema.Union([
     approval: Schema.optional(OrchestrationV2ToolApproval),
     toolName: Schema.NullOr(TrimmedNonEmptyString),
     viewedImagePath: Schema.optional(TrimmedNonEmptyString),
+    /** The bytes at `viewedImagePath` when the agent viewed it. */
+    viewedImageSnapshotId: Schema.optional(ChatAttachmentId),
     input: Schema.Unknown,
     output: Schema.optional(Schema.Unknown),
     /** Set on the wire when output was withheld; fetch it with getTurnItem. */
@@ -2728,6 +2739,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     messageId: MessageId,
     text: Schema.String,
     attachments: Schema.optional(Schema.Array(ChatAttachment)),
+    imageSnapshots: Schema.optional(OrchestrationV2ImageSnapshots),
     streaming: Schema.Boolean,
   }),
   Schema.Struct({
@@ -2916,6 +2928,8 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     approval: Schema.optional(OrchestrationV2ToolApproval),
     toolName: Schema.NullOr(TrimmedNonEmptyString),
     viewedImagePath: Schema.optional(TrimmedNonEmptyString),
+    /** The bytes at `viewedImagePath` when the agent viewed it. */
+    viewedImageSnapshotId: Schema.optional(ChatAttachmentId),
     input: Schema.Unknown,
     output: Schema.optional(Schema.Unknown),
     /** Set on the wire when output was withheld; fetch it with getTurnItem. */

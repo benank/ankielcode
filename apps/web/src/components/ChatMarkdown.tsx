@@ -47,6 +47,7 @@ import {
   AuthPreviewOperateScope,
   type EditorId,
   type EnvironmentId,
+  type OrchestrationV2ImageSnapshots,
   type ServerConfig,
   type ScopedThreadRef,
   type ServerProviderSkill,
@@ -66,6 +67,7 @@ import {
   markdownImageSourceFragment,
 } from "@ankielcode/client-runtime/markdown-images";
 import { mediaUrlReference } from "@ankielcode/client-runtime/media-reference";
+import { imageSnapshotLookup } from "@ankielcode/client-runtime/media-source";
 import { mediaKindFromPath, mediaMimeTypeFromExtension } from "@ankielcode/shared/mediaPreview";
 import { InlineAudioPreview } from "./files/InlineAudioPreview";
 import { HostImageUrlContext } from "./chat/hostImageUrl";
@@ -258,6 +260,8 @@ interface ChatMarkdownProps {
   /** The change request's repository, when it can differ from the checkout at `cwd`. */
   sourceControlMediaRepository?: string | undefined;
   headingLevelOffset?: number | undefined;
+  /** The reply's copies of the local images it embeds, so an overwritten path still shows them. */
+  imageSnapshots?: OrchestrationV2ImageSnapshots | undefined;
 }
 
 export interface ChatMarkdownContextReference {
@@ -554,6 +558,7 @@ function useChatMarkdownState(
     headingLevelOffset = 0,
     sourceControlMedia = false,
     sourceControlMediaRepository,
+    imageSnapshots,
   }: ChatMarkdownProps,
   streamingBlocks: ReadonlyArray<string> | null,
 ) {
@@ -1026,6 +1031,7 @@ function useChatMarkdownState(
     renderContextReference,
     headingLevelOffset,
     imageBaseDir,
+    imageSnapshotIdForPath: imageSnapshotLookup(imageSnapshots),
     workspaceMutationId,
     inlineCodeFileLinkMetaByText,
     inline,
@@ -1473,6 +1479,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       sourceControlMedia,
       sourceControlMediaRepository,
       imageBaseDir,
+      imageSnapshotIdForPath,
       threadRef,
       workspaceMutationId,
       renderContextReference,
@@ -1630,6 +1637,9 @@ const CHAT_MARKDOWN_COMPONENTS = {
       );
     }
     if (imageSource._tag === "WorkspaceFile" && threadRef) {
+      const snapshotId = imageSource.relative
+        ? undefined
+        : imageSnapshotIdForPath?.(imageSource.path);
       return (
         <ChatMarkdownAssetImage
           environmentId={threadRef.environmentId}
@@ -1638,6 +1648,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
             threadId: threadRef.threadId,
             path: imageSource.path,
             ...(imageSource.relative ? { hostOnly: true as const } : {}),
+            ...(snapshotId === undefined ? {} : { snapshotId }),
           }}
           alt={altText}
           kind={kind}

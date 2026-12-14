@@ -455,13 +455,59 @@ it.effect.each(["sqlite"] as const)(
           ],
         },
       });
-      assert.deepEqual((yield* store.getThreadAttachmentIds(threadId)).toSorted(), [
-        "answer-document",
-        "answer-image",
-        "attachment:old",
-        "message-file",
-        recordingId,
-      ]);
+      const viewedSnapshotId = "thread-completion-reads-1b9f6c1e-3c1d-4f7a-9d2e-5a6b7c8d9e0f";
+      const replySnapshotId = "thread-completion-reads-2b9f6c1e-3c1d-4f7a-9d2e-5a6b7c8d9e0f";
+      yield* store.apply({
+        id: EventId.make("attachment:viewed-event"),
+        type: "turn-item.updated",
+        threadId,
+        runId: oldRunId,
+        occurredAt: now,
+        payload: {
+          ...item,
+          id: TurnItemId.make("attachment:viewed"),
+          type: "dynamic_tool",
+          toolName: "imageView",
+          viewedImagePath: "/tmp/screen.png",
+          viewedImageSnapshotId: viewedSnapshotId,
+          input: {},
+        },
+      });
+      yield* store.apply({
+        id: EventId.make("attachment:reply-event"),
+        type: "turn-item.updated",
+        threadId,
+        runId: oldRunId,
+        occurredAt: now,
+        payload: {
+          ...item,
+          id: TurnItemId.make("attachment:reply"),
+          type: "assistant_message",
+          messageId: MessageId.make("attachment:reply"),
+          text: "![](/tmp/screen.png)\n\n![](/tmp/forked.png)",
+          streaming: false,
+          imageSnapshots: [
+            { path: "/tmp/screen.png", snapshotId: replySnapshotId },
+            // A fork shows its source thread's snapshots; deleting the fork keeps them.
+            {
+              path: "/tmp/forked.png",
+              snapshotId: "thread-source-3b9f6c1e-3c1d-4f7a-9d2e-5a6b7c8d9e0f",
+            },
+          ],
+        },
+      });
+      assert.deepEqual(
+        (yield* store.getThreadAttachmentIds(threadId)).toSorted(),
+        [
+          "answer-document",
+          "answer-image",
+          "attachment:old",
+          "message-file",
+          recordingId,
+          viewedSnapshotId,
+          replySnapshotId,
+        ].toSorted(),
+      );
     }).pipe(Effect.provide(layerDatabase)),
 );
 

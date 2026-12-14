@@ -626,6 +626,29 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
 
   switch (input.resource._tag) {
     case "media-file": {
+      const snapshotId = input.resource.snapshotId;
+      // Only content-addressed image snapshots have no extension in their id.
+      const snapshotPath =
+        snapshotId === undefined || parseAttachmentFileExtension(snapshotId) !== null
+          ? null
+          : resolveAttachmentPathById({
+              attachmentsDir: (yield* ServerConfig.ServerConfig).attachmentsDir,
+              attachmentId: snapshotId,
+            });
+      if (snapshotId !== undefined && snapshotPath !== null && !snapshotPath.endsWith(".bin")) {
+        claims = {
+          version: 1,
+          kind: "attachment",
+          attachmentId: snapshotId,
+          ...(input.resource.disposition === "attachment" ? { download: true } : {}),
+          fileName: path.basename(input.resource.path),
+          expiresAt,
+        };
+        fileName = path.basename(input.resource.path);
+        imageDimensions = yield* readImageDimensionsFromHeader(snapshotPath);
+        fileRevision = `snapshot:${snapshotId}`;
+        break;
+      }
       let requestedPath = expandHomePath(
         yield* toHostDrivePath(input.resource.path),
         yield* HostProcess.HomeDirectory,

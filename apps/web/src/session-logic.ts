@@ -84,6 +84,7 @@ export interface WorkLogEntry {
   readonly toolTitle?: string;
   readonly toolCallId?: string;
   readonly viewedImagePath?: string;
+  readonly viewedImageSnapshotId?: string;
   readonly toolSurface?: ToolActivitySurface;
   readonly toolIcon?: ToolActivityIcon;
   readonly toolSource?: ToolActivitySource;
@@ -639,6 +640,9 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
                 return previewUrl ? { ...attachment, previewUrl } : attachment;
               }),
             }
+          : {}),
+        ...(item.type === "assistant_message" && item.imageSnapshots
+          ? { imageSnapshots: item.imageSnapshots }
           : {}),
         runId: item.runId,
         streaming: item.type === "assistant_message" && item.streaming,

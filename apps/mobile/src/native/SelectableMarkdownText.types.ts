@@ -41,11 +41,18 @@ export interface MarkdownImageRequest {
   readonly title: string | null;
 }
 
-/** Host apps resolve workspace-relative images. Return null to retain Enriched's native media rendering. */
-export type MarkdownImageRenderer = (image: MarkdownImageRequest) => import("react").ReactNode;
+/**
+ * Host apps resolve workspace-relative images. Return null to retain Enriched's native media rendering.
+ * `snapshotIdForPath` names the server's copy of a host image as its message showed it.
+ */
+export type MarkdownImageRenderer = (
+  image: MarkdownImageRequest,
+  snapshotIdForPath?: (path: string) => string | undefined,
+) => import("react").ReactNode;
 
 export type MarkdownImageSourceResolver = (
   image: MarkdownImageRequest,
+  snapshotIdForPath?: (path: string) => string | undefined,
 ) =>
   | { uri: string; headers?: Record<string, string> }
   | null

@@ -31,6 +31,7 @@ import * as AnkielProjectFileLoader from "../project/AnkielProjectFileLoader.ts"
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { assetFileResponse } from "../http.ts";
 import { ASSET_ROUTE_PREFIX, issueAssetUrl, resolveAsset } from "./AssetAccess.ts";
+import { snapshotHostImage } from "./HostImageSnapshot.ts";
 import * as NativeAppIconResolver from "./NativeAppIconResolver.ts";
 import { symlinksSupported } from "@ankielcode/shared/testing/symlinks";
 
@@ -298,6 +299,76 @@ describe("AssetAccess", () => {
         }).pipe(Effect.flip);
         expect(directoryError._tag).toBe("AssetWorkspaceAssetNotFoundError");
       }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("serves each shown image snapshot after its path is overwritten or removed", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const config = yield* ServerConfig.ServerConfig;
+      const threadId = ThreadId.make("thread-1");
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "ankiel-media-snapshot-" });
+      const imagePath = path.join(root, "screen.png");
+      const otherPng = screenshotPng.slice();
+      new DataView(otherPng.buffer).setUint32(16, 1280);
+      const snapshot = Effect.fnUntraced(function* (bytes: Uint8Array) {
+        yield* fs.writeFile(imagePath, bytes);
+        return yield* snapshotHostImage({ threadId, path: imagePath });
+      });
+      const first = yield* snapshot(screenshotPng);
+      const second = yield* snapshot(otherPng);
+      expect(first).toBeDefined();
+      expect(second).toBeDefined();
+      expect(second).not.toBe(first);
+      yield* fs.remove(imagePath);
+
+      for (const [snapshotId, bytes, width] of [
+        [first!, screenshotPng, 390],
+        [second!, otherPng, 1280],
+      ] as const) {
+        const issued = yield* issueAssetUrl({
+          resource: { _tag: "media-file", threadId, path: imagePath, snapshotId },
+        });
+        expect(issued.fileRevision).toBe(`snapshot:${snapshotId}`);
+        expect(issued.imageDimensions?.width).toBe(width);
+        expect(issued.relativeUrl.endsWith("/screen.png")).toBe(true);
+        const token = issued.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length).split("/")[0]!;
+        const resolved = yield* resolveAsset(token, "screen.png");
+        expect(resolved).toMatchObject({ kind: "file" });
+        expect(resolved).not.toHaveProperty("download");
+        expect(
+          resolved?.kind === "file" ? Array.from(yield* fs.readFile(resolved.path)) : null,
+        ).toEqual(Array.from(bytes));
+      }
+
+      const download = yield* issueAssetUrl({
+        resource: {
+          _tag: "media-file",
+          threadId,
+          path: imagePath,
+          snapshotId: first!,
+          disposition: "attachment",
+        },
+      });
+      const downloadToken = download.relativeUrl
+        .slice(`${ASSET_ROUTE_PREFIX}/`.length)
+        .split("/")[0]!;
+      const downloaded = yield* resolveAsset(downloadToken, "screen.png");
+      expect(downloaded).toMatchObject({ kind: "file", download: true, fileName: "screen.png" });
+
+      if (symlinksSupported) {
+        const secret = path.join(config.secretsDir, "example.bin");
+        yield* fs.makeDirectory(config.secretsDir, { recursive: true });
+        yield* fs.writeFile(secret, screenshotPng);
+        const notes = path.join(root, "notes.txt");
+        yield* fs.writeFile(notes, screenshotPng);
+        for (const target of [secret, notes]) {
+          const disguised = path.join(root, `${path.basename(target)}.png`);
+          yield* fs.symlink(target, disguised);
+          expect(yield* snapshotHostImage({ threadId, path: disguised })).toBeUndefined();
+        }
+      }
+    }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect.skipIf(!symlinksSupported)("does not issue URLs for server state files", () =>

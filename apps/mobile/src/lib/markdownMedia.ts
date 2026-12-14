@@ -41,6 +41,7 @@ export function resolveMarkdownMediaPreview(
     readonly workspaceRoot: string | null | undefined;
     readonly captured?: boolean;
     readonly imageEmbed?: boolean;
+    readonly snapshotIdForPath?: ((path: string) => string | undefined) | undefined;
   },
 ):
   | { readonly kind: "image"; readonly source: FilePreviewSource }

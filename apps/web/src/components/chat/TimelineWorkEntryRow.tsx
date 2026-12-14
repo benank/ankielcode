@@ -18,7 +18,8 @@ import {
   resolveViewedImageAsset,
   resolveWorkEntryToolPresentation,
   toolGroupAction,
-  workEntryViewedImagePath,
+  viewedImageKey,
+  workEntryViewedImage,
 } from "@ankielcode/client-runtime/work-log/presentation";
 import { ankielToolResultIndicatesFailure } from "@ankielcode/client-runtime/ankielToolSummary";
 import {
@@ -341,14 +342,15 @@ export function ViewedImagesTimelineRow({
   if (!threadRef) return null;
   return (
     <div className="flex flex-wrap items-start gap-2 px-0.5" data-image-gallery>
-      {row.paths.map((path) => {
-        const image = resolveViewedImageAsset(path, {
+      {row.images.map((viewed) => {
+        const image = resolveViewedImageAsset(viewed.path, {
           threadId: threadRef.threadId,
           workspaceRoot,
+          snapshotId: viewed.snapshotId,
         });
         return image ? (
           <ChatMarkdownAssetImage
-            key={path}
+            key={viewedImageKey(viewed)}
             environmentId={threadRef.environmentId}
             resource={image.resource}
             alt={image.alt}
@@ -501,7 +503,8 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     workEntry.questionAnswer && hasQuestionAnswer(workEntry.questionAnswer)
       ? getQuestionAnswerPreview(workEntry.questionAnswer)
       : null;
-  const viewedImagePath = workEntryViewedImagePath(workEntry);
+  const viewed = workEntryViewedImage(workEntry);
+  const viewedImagePath = viewed?.path ?? null;
   const payload = workEntry.structuredPayload;
   const mcpSignIn =
     payload?.type === "system_notice" &&
@@ -530,6 +533,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       ? resolveViewedImageAsset(viewedImagePath, {
           threadId: threadRef.threadId,
           workspaceRoot,
+          snapshotId: viewed?.snapshotId,
         })
       : null;
   const groupViewedImages = groupView?.viewedImages;
@@ -537,7 +541,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const expandImage =
     viewedImage && groupViewedImages
       ? (preview: ExpandedImagePreview) =>
-          onImageExpand(workGroupImageGallery(groupViewedImages, viewedImagePath, preview))
+          onImageExpand(
+            workGroupImageGallery(groupViewedImages, viewed && viewedImageKey(viewed), preview),
+          )
       : onImageExpand;
   const canExpand =
     previewText.trim().length > 0 ||

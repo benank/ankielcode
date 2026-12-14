@@ -96,6 +96,7 @@ export interface WorkLogPresentationEntry {
   readonly rawCommand?: string;
   readonly detail?: string;
   readonly viewedImagePath?: string;
+  readonly viewedImageSnapshotId?: string;
   readonly changedFiles?: ReadonlyArray<string>;
   readonly toolTitle?: string;
   readonly toolData?: unknown;
@@ -481,7 +482,7 @@ function computeToolGroupAction(entry: WorkLogPresentationEntry): ToolGroupActio
   return workLogEntryIsToolLike(entry) ? "other" : "update";
 }
 
-export function workEntryViewedImagePath(entry: WorkLogPresentationEntry): string | null {
+function workEntryViewedImagePath(entry: WorkLogPresentationEntry): string | null {
   const viewedImagePath = entry.viewedImagePath?.trim();
   if (
     viewedImagePath !== undefined &&
@@ -499,11 +500,37 @@ export function workEntryViewedImagePath(entry: WorkLogPresentationEntry): strin
     : null;
 }
 
+/** A viewed image; `snapshotId` names its bytes as viewed, when the server kept them. */
+export interface ViewedImage {
+  readonly path: string;
+  readonly snapshotId?: string;
+}
+
+export function workEntryViewedImage(entry: WorkLogPresentationEntry): ViewedImage | null {
+  const path = workEntryViewedImagePath(entry);
+  if (path === null) return null;
+  return entry.viewedImageSnapshotId !== undefined && entry.viewedImagePath?.trim() === path
+    ? { path, snapshotId: entry.viewedImageSnapshotId }
+    : { path };
+}
+
+/** One path viewed at different times can show different bytes. */
+export function viewedImageKey(image: ViewedImage): string {
+  return image.snapshotId === undefined ? image.path : `${image.path}\u0000${image.snapshotId}`;
+}
+
 /** Distinct images the agent opened across a tool group, in viewing order. */
-export function workEntriesViewedImagePaths(
+export function workEntriesViewedImages(
   entries: ReadonlyArray<WorkLogPresentationEntry>,
-): string[] {
-  return [...new Set(entries.flatMap((entry) => workEntryViewedImagePath(entry) ?? []))];
+): ViewedImage[] {
+  const images = new Map<string, ViewedImage>();
+  for (const entry of entries) {
+    const image = workEntryViewedImage(entry);
+    if (image !== null && !images.has(viewedImageKey(image))) {
+      images.set(viewedImageKey(image), image);
+    }
+  }
+  return [...images.values()];
 }
 
 export interface ViewedImageAsset {
@@ -517,6 +544,7 @@ export function resolveViewedImageAsset(
   input: {
     readonly threadId: ThreadId;
     readonly workspaceRoot?: string | null | undefined;
+    readonly snapshotId?: string | undefined;
   },
 ): ViewedImageAsset | null {
   const imageSource = classifyMarkdownImageSource(source, input.workspaceRoot ?? ".");
@@ -525,11 +553,13 @@ export function resolveViewedImageAsset(
     input.workspaceRoot == null && imageSource.path.startsWith("./")
       ? imageSource.path.slice(2)
       : imageSource.path;
+  const snapshotId = input.snapshotId;
 
   const media = resolveMediaSource(source, {
     threadId: input.threadId,
     workspaceRoot: input.workspaceRoot,
     resolvedFilePath,
+    ...(snapshotId === undefined ? {} : { snapshotIdForPath: () => snapshotId }),
   });
   if (media === null || media.access !== "environment") return null;
   return { resource: media.resource, alt: media.name, srcFragment: media.srcFragment };

@@ -116,6 +116,12 @@ export function chatAttachmentStableKey(
   return `${messageId}:${index}:${digest}`;
 }
 
+/** Content-addressed, so showing the same bytes again in a thread reuses one file. */
+export function hostImageSnapshotId(threadId: string, bytes: Uint8Array): string | null {
+  const digest = NodeCrypto.createHash("sha256").update(bytes).digest("hex");
+  return createDeterministicAttachmentId(threadId, `host-image:${digest}`);
+}
+
 export function parseThreadSegmentFromAttachmentId(attachmentId: string): string | null {
   const normalizedId = normalizeAttachmentRelativePath(attachmentId);
   if (!normalizedId || normalizedId.includes("/") || normalizedId.includes(".")) {
@@ -128,23 +134,29 @@ export function parseThreadSegmentFromAttachmentId(attachmentId: string): string
   return match[1]?.toLowerCase() ?? null;
 }
 
-/** Only this thread's ids qualify, preserving source pages when deleting a fork. */
+/** Only this thread's ids qualify, preserving a fork's source files when deleting the fork. */
+export function threadOwnedAttachmentIds(threadId: string, attachmentIds: Iterable<string>) {
+  const segment = toSafeThreadAttachmentSegment(threadId);
+  if (segment === null) return [];
+  return Array.from(attachmentIds).filter(
+    (attachmentId) => parseThreadSegmentFromAttachmentId(attachmentId) === segment,
+  );
+}
+
 export function threadHtmlRenderAttachmentIds(
   threadId: string,
   items: Iterable<{ readonly toolName: string | null | undefined; readonly output?: unknown }>,
 ) {
-  const segment = toSafeThreadAttachmentSegment(threadId);
-  if (segment === null) return [];
-  return Array.from(items).flatMap((item) => {
-    const attachmentId =
-      htmlRenderFromToolItem(item)?.attachmentId ??
-      mcpAppFromToolItem(item)?.attachmentId ??
-      previewRecordingIdFromToolItem(item);
-    return attachmentId !== undefined &&
-      parseThreadSegmentFromAttachmentId(attachmentId) === segment
-      ? [attachmentId]
-      : [];
-  });
+  return threadOwnedAttachmentIds(
+    threadId,
+    Array.from(items).flatMap((item) => {
+      const attachmentId =
+        htmlRenderFromToolItem(item)?.attachmentId ??
+        mcpAppFromToolItem(item)?.attachmentId ??
+        previewRecordingIdFromToolItem(item);
+      return attachmentId === undefined ? [] : [attachmentId];
+    }),
+  );
 }
 
 export function attachmentRelativePath(attachment: ChatAttachment): string | null {

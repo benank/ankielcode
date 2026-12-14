@@ -28,6 +28,9 @@ export function assetImageCacheKey(
     case "media-file":
     case "workspace-file":
     case "draft-workspace-file":
+      if (resource._tag === "media-file" && resource.snapshotId !== undefined) {
+        return `ankiel-attachment:${JSON.stringify([environmentId, resource.snapshotId])}`;
+      }
       return fileRevision === undefined
         ? undefined
         : `ankiel-file:${JSON.stringify([

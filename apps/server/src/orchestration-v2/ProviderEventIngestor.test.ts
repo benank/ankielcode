@@ -30,13 +30,16 @@ import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerConfig from "../config.ts";
+import { resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
@@ -64,7 +67,7 @@ const layerTestEventSink = EventSink.layer.pipe(
 );
 
 const layerGit = GitVcsDriver.layer.pipe(
-  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "ingestor-git-" })),
+  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "ingestor-git-" })),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 
@@ -269,6 +272,106 @@ it.effect(
         validEvent.turnItem,
       ]);
     }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("keeps the bytes each item showed when the agent overwrites the image path", () =>
+  Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const config = yield* ServerConfig.ServerConfig;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+    const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+    const idAllocator = yield* IdAllocator.IdAllocatorV2;
+    const threadEvent = yield* threadCreatedEvent(now);
+    const threadId = threadEvent.threadId;
+    yield* eventSink.write({ events: [threadEvent] });
+    const providerSessionId = yield* idAllocator.allocate.providerSession({
+      providerInstanceId: modelSelection.instanceId,
+      threadId,
+    });
+    const imagePath = path.join(config.baseDir, "shots", "screen.png");
+    yield* fs.makeDirectory(path.dirname(imagePath), { recursive: true });
+    const base = {
+      threadId,
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      status: "completed",
+      title: null,
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+    } as const;
+    const viewed = (id: string, ordinal: number) =>
+      ({
+        ...base,
+        id: TurnItemId.make(`${threadId}:${id}`),
+        ordinal,
+        type: "dynamic_tool",
+        toolName: "imageView",
+        viewedImagePath: imagePath,
+        input: { path: imagePath },
+      }) satisfies OrchestrationV2TurnItem;
+    const reply = {
+      ...base,
+      id: TurnItemId.make(`${threadId}:reply`),
+      ordinal: 3,
+      type: "assistant_message",
+      messageId: MessageId.make(`${threadId}:reply`),
+      text: `Here it is:\n\n![screen](${imagePath})`,
+      streaming: false,
+    } satisfies OrchestrationV2TurnItem;
+    const ingest = (turnItem: OrchestrationV2TurnItem) =>
+      ingestor.ingestNormalized({
+        providerSessionId,
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+        event: { type: "turn_item.updated", driver: CODEX_DRIVER, turnItem },
+      });
+    const stored = (id: TurnItemId) => projectionStore.getTurnItem({ threadId, itemId: id });
+    const snapshotOf = Effect.fnUntraced(function* (id: TurnItemId) {
+      const item = yield* stored(id);
+      return item?.type === "dynamic_tool" ? item.viewedImageSnapshotId : undefined;
+    });
+    const snapshotBytes = (snapshotId: string | undefined) => {
+      const filePath = resolveAttachmentPathById({
+        attachmentsDir: config.attachmentsDir,
+        attachmentId: snapshotId ?? "",
+      });
+      return filePath === null ? Effect.succeed(null) : fs.readFile(filePath);
+    };
+
+    yield* fs.writeFile(imagePath, new Uint8Array([1, 1, 1]));
+    yield* ingest(viewed("first", 1));
+    yield* fs.writeFile(imagePath, new Uint8Array([2, 2, 2]));
+    yield* ingest(viewed("second", 2));
+    yield* ingest(reply);
+    const first = yield* snapshotOf(TurnItemId.make(`${threadId}:first`));
+    const second = yield* snapshotOf(TurnItemId.make(`${threadId}:second`));
+    if (first === undefined || second === undefined) return assert.fail("No snapshot was kept.");
+    assert.notEqual(first, second);
+    assert.deepEqual(yield* snapshotBytes(first), new Uint8Array([1, 1, 1]));
+    assert.deepEqual(yield* snapshotBytes(second), new Uint8Array([2, 2, 2]));
+    const storedReply = yield* stored(reply.id);
+    assert.deepEqual(storedReply?.type === "assistant_message" && storedReply.imageSnapshots, [
+      { path: imagePath, snapshotId: second },
+    ]);
+
+    yield* fs.writeFile(imagePath, new Uint8Array([3, 3, 3]));
+    yield* ingest({ ...viewed("first", 1), title: "Viewed again" });
+    yield* ingest({ ...reply, text: `${reply.text}\n\nDone.` });
+    assert.equal(yield* snapshotOf(TurnItemId.make(`${threadId}:first`)), first);
+    const reemittedReply = yield* stored(reply.id);
+    assert.deepEqual(
+      reemittedReply?.type === "assistant_message" && reemittedReply.imageSnapshots,
+      [{ path: imagePath, snapshotId: second }],
+    );
+  }).pipe(Effect.provide(layerTest)),
 );
 
 layer("ProviderEventIngestorV2", (it) => {

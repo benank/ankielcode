@@ -9,6 +9,7 @@ import type {
 
 export interface ExtractedToolActivityPresentation {
   readonly viewedImagePath?: string;
+  readonly viewedImageSnapshotId?: string;
   readonly toolSurface?: ToolActivitySurface;
   readonly toolIcon?: ToolActivityIcon;
   readonly toolSource?: ToolActivitySource;
@@ -130,6 +131,7 @@ export function extractToolActivityPresentation(
       : retainedSource;
   const toolIcon = activityIcon(payload?.toolIcon);
   const viewedImagePath = trimmedString(payload?.viewedImagePath, 4096);
+  const viewedImageSnapshotId = trimmedString(payload?.viewedImageSnapshotId, 256);
   return {
     ...(toolSurface ? { toolSurface } : {}),
     ...(toolIcon ? { toolIcon } : {}),
@@ -137,7 +139,10 @@ export function extractToolActivityPresentation(
     ...(viewedImagePath &&
     !/[\r\n]/.test(viewedImagePath) &&
     isWorkspaceImagePreviewPath(viewedImagePath)
-      ? { viewedImagePath }
+      ? {
+          viewedImagePath,
+          ...(viewedImageSnapshotId ? { viewedImageSnapshotId } : {}),
+        }
       : {}),
   };
 }

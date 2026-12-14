@@ -299,14 +299,18 @@ export function ThreadMarkdownImage(props: {
   const assetUrl = useAssetUrlState(
     props.environmentId,
     props.resource,
-    props.resource._tag === "media-file" ? workspaceMutationId : undefined,
+    props.resource._tag === "media-file" && props.resource.snapshotId === undefined
+      ? workspaceMutationId
+      : undefined,
   );
   const resourceKey =
     props.resource._tag === "attachment"
       ? `attachment:${props.resource.attachmentId}`
-      : props.resource._tag === "tool-output-image"
-        ? `tool-output:${props.resource.itemId}:${props.resource.index}`
-        : `workspace:${props.resource.path}`;
+      : props.resource._tag === "media-file" && props.resource.snapshotId !== undefined
+        ? `attachment:${props.resource.snapshotId}`
+        : props.resource._tag === "tool-output-image"
+          ? `tool-output:${props.resource.itemId}:${props.resource.index}`
+          : `workspace:${props.resource.path}`;
   // The view keeps the first decoded size per key, so a file edited in place needs a
   // new key; a re-signed URL for the same revision must not get one.
   const sourceKey =

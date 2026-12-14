@@ -99,7 +99,7 @@ import {
   resolveWorkEntryToolPresentation,
   toolGroupAction,
   type ToolGroupSummaryKind,
-  workEntryViewedImagePath,
+  workEntryViewedImage,
 } from "@ankielcode/client-runtime/work-log/presentation";
 import { notificationChildThreadId } from "@ankielcode/client-runtime/state/thread-execution";
 import type { MarkdownImageRenderer } from "../../native/SelectableMarkdownText";
@@ -1098,7 +1098,9 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
         : row.getFullDetail()
       : null;
   const outputImages = expanded && fetchedItem ? turnItemOutputImages(fetchedItem) : [];
-  const viewedImagePath = workEntryViewedImagePath(row.workEntry);
+  const viewedImage = workEntryViewedImage(row.workEntry);
+  const viewedImagePath = viewedImage?.path ?? null;
+  const viewedImageSnapshotId = viewedImage?.snapshotId;
   const fetchedOutput =
     !expanded || streamsOutput
       ? null
@@ -1322,7 +1324,10 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           ) : null}
           {viewedImagePath ? (
             <View className="pb-1.5">
-              {props.renderImage({ href: viewedImagePath, alt: null, title: null })}
+              {props.renderImage(
+                { href: viewedImagePath, alt: null, title: null },
+                viewedImageSnapshotId === undefined ? undefined : () => viewedImageSnapshotId,
+              )}
             </View>
           ) : null}
           <FilePreviewGallery

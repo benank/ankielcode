@@ -1,6 +1,8 @@
 import {
   NodeId,
   CommandId,
+  ORCHESTRATION_V2_IMAGE_SNAPSHOTS_MAX,
+  type OrchestrationV2TurnItem,
   OrchestrationV2DomainEvent,
   OrchestrationV2StoredEvent,
   type OrchestrationV2PlanArtifact,
@@ -21,12 +23,17 @@ import {
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SqlError from "effect/sql/SqlError";
 
 import { AgentScope } from "@ankielcode/shared/AgentScope";
+import { chatMarkdownHostImagePaths } from "@ankielcode/shared/markdownPipeline";
 import { modelSelectionsEqual } from "@ankielcode/shared/model";
+import { snapshotHostImage } from "../assets/HostImageSnapshot.ts";
+import * as ServerConfig from "../config.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as EventSink from "./EventSink.ts";
@@ -236,7 +243,10 @@ export const layer: Layer.Layer<
   ProviderEventIngestorV2,
   never,
   | EventSink.EventSinkV2
+  | FileSystem.FileSystem
   | GitVcsDriver.GitVcsDriver
+  | Path.Path
+  | ServerConfig.ServerConfig
   | IdAllocator.IdAllocatorV2
   | ProjectionStore.ProjectionStoreV2
   | ThreadCommandExecutor.ThreadCommandExecutor
@@ -252,6 +262,60 @@ export const layer: Layer.Layer<
     const agentScope = yield* AgentScope;
     const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     const scope = yield* Effect.scope;
+    const serverConfig = yield* ServerConfig.ServerConfig;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+
+    const snapshotImage = (threadId: ThreadId, imagePath: string) =>
+      snapshotHostImage({ threadId, path: imagePath }).pipe(
+        Effect.provideService(ServerConfig.ServerConfig, serverConfig),
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+      );
+
+    // Items are sent again as they change; reusing the stored snapshot keeps the bytes first shown.
+    const withShownImageSnapshots = Effect.fn("ProviderEventIngestor.withShownImageSnapshots")(
+      function* (item: OrchestrationV2TurnItem) {
+        if (
+          item.type === "dynamic_tool" &&
+          item.viewedImagePath !== undefined &&
+          item.viewedImageSnapshotId === undefined
+        ) {
+          const stored = yield* projections.getTurnItem({
+            threadId: item.threadId,
+            itemId: item.id,
+          });
+          const viewedImageSnapshotId =
+            (stored?.type === "dynamic_tool" && stored.viewedImagePath === item.viewedImagePath
+              ? stored.viewedImageSnapshotId
+              : undefined) ?? (yield* snapshotImage(item.threadId, item.viewedImagePath));
+          return viewedImageSnapshotId === undefined ? item : { ...item, viewedImageSnapshotId };
+        }
+        if (item.type !== "assistant_message" || item.streaming || item.imageSnapshots) {
+          return item;
+        }
+        const paths = chatMarkdownHostImagePaths(item.text)
+          .filter((imagePath) => imagePath.trim() === imagePath)
+          .slice(0, ORCHESTRATION_V2_IMAGE_SNAPSHOTS_MAX);
+        if (paths.length === 0) return item;
+        const stored = yield* projections.getTurnItem({ threadId: item.threadId, itemId: item.id });
+        const previous = new Map(
+          stored?.type === "assistant_message"
+            ? (stored.imageSnapshots ?? []).map((snapshot) => [snapshot.path, snapshot.snapshotId])
+            : [],
+        );
+        const imageSnapshots = yield* Effect.forEach(
+          paths,
+          /* Bounded per message and covered by this operation's span. */
+          Effect.fnUntraced(function* (imagePath) {
+            const snapshotId =
+              previous.get(imagePath) ?? (yield* snapshotImage(item.threadId, imagePath));
+            return snapshotId === undefined ? [] : [{ path: imagePath, snapshotId }];
+          }),
+        ).pipe(Effect.map((snapshots) => snapshots.flat()));
+        return imageSnapshots.length === 0 ? item : { ...item, imageSnapshots };
+      },
+    );
 
     const makeDomainEvent =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
@@ -603,7 +667,9 @@ export const layer: Layer.Layer<
                   type: "turn-item.updated",
                   threadId: input.event.turnItem.threadId,
                   payload: boundFileChangeForStorage(
-                    stripUnservedToolOutputImageBytes(input.event.turnItem),
+                    stripUnservedToolOutputImageBytes(
+                      yield* withShownImageSnapshots(input.event.turnItem),
+                    ),
                   ),
                   runId: input.event.turnItem.runId,
                   nodeId: input.event.turnItem.nodeId,

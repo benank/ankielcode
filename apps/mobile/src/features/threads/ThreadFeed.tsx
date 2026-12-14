@@ -104,7 +104,9 @@ import { classifyMarkdownImageSource } from "@ankielcode/client-runtime/markdown
 import {
   contextCompactionTokenCounts,
   resolveViewedImageAsset,
+  viewedImageKey,
 } from "@ankielcode/client-runtime/work-log/presentation";
+import { imageSnapshotLookup } from "@ankielcode/client-runtime/media-source";
 import {
   renderCodexInlineDirectivesAsMarkdown,
   splitCodexArtifactTemplateMarkdown,
@@ -2237,9 +2239,12 @@ function renderFeedEntry(
     const thumbnailWidth = Math.floor((props.contentWidth - VIEWED_IMAGE_GAP) / 2);
     return (
       <View className="flex-row flex-wrap pb-2" style={{ gap: VIEWED_IMAGE_GAP }}>
-        {entry.paths.map((path) => (
-          <View key={path} style={{ width: thumbnailWidth }}>
-            {props.renderViewedImage({ href: path, alt: null, title: null })}
+        {entry.images.map((image) => (
+          <View key={viewedImageKey(image)} style={{ width: thumbnailWidth }}>
+            {props.renderViewedImage(
+              { href: image.path, alt: null, title: null },
+              image.snapshotId === undefined ? undefined : () => image.snapshotId,
+            )}
           </View>
         ))}
       </View>
@@ -2738,10 +2743,13 @@ function renderFeedEntry(
               citationSource={{ threadId: props.threadId, messageId: message.id }}
               onCiteAssistantText={props.onCiteAssistantText}
               markdownStyles={styles}
-              linkHandlers={props.markdownLinkHandlers}
+              {...withImageSnapshots(
+                props.renderMarkdownImage,
+                props.markdownLinkHandlers,
+                message.projectedItem?.item,
+              )}
               reply={message.projectedItem}
               onUseArtifactTemplate={props.onUseArtifactTemplate}
-              renderImage={props.renderMarkdownImage}
               skills={props.skills}
             />
           </MarkdownImageAvailableWidthContext>
@@ -2807,6 +2815,29 @@ function renderFeedEntry(
       onPressPreview={props.onPressPreview}
     />
   );
+}
+
+/** Shows a reply's embedded host images as they were when it finished, not as the path is now. */
+function withImageSnapshots(
+  renderImage: MarkdownImageRenderer,
+  linkHandlers: MarkdownLinkHandlers,
+  item: OrchestrationV2ProjectedTurnItem["item"] | undefined,
+): { renderImage: MarkdownImageRenderer; linkHandlers: MarkdownLinkHandlers } {
+  const snapshotIdForPath = imageSnapshotLookup(
+    item?.type === "assistant_message" ? item.imageSnapshots : undefined,
+  );
+  if (snapshotIdForPath === undefined) return { renderImage, linkHandlers };
+  const resolveImageSource = linkHandlers.resolveImageSource;
+  return {
+    renderImage: (image) => renderImage(image, snapshotIdForPath),
+    linkHandlers:
+      resolveImageSource === undefined
+        ? linkHandlers
+        : {
+            ...linkHandlers,
+            resolveImageSource: (image) => resolveImageSource(image, snapshotIdForPath),
+          },
+  };
 }
 
 type UserMessageContentProps = {
@@ -3658,12 +3689,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       }
     },
   };
-  const renderMarkdownImage: MarkdownImageRenderer = (image) => {
+  const renderMarkdownImage: MarkdownImageRenderer = (image, snapshotIdForPath) => {
     const media = resolveMarkdownMediaPreview(image.href, {
       environmentId: props.environmentId,
       threadId: props.threadId,
       workspaceRoot: props.workspaceRoot,
       imageEmbed: true,
+      snapshotIdForPath,
     });
     if (media?.kind === "video") {
       return (
@@ -3743,10 +3775,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       />
     );
   };
-  const renderViewedImage: MarkdownImageRenderer = (image) => {
+  const renderViewedImage: MarkdownImageRenderer = (image, snapshotIdForPath) => {
     const viewedImage = resolveViewedImageAsset(image.href, {
       threadId: props.threadId,
       workspaceRoot: props.workspaceRoot,
+      snapshotId: snapshotIdForPath?.(image.href),
     });
     const media = viewedImage
       ? resolveMarkdownMediaPreview(image.href, {

@@ -51,6 +51,7 @@ import * as EventStore from "./EventStore.ts";
 import * as IdAllocator from "@ankielcode/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ServerConfig from "../config.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
@@ -647,6 +648,9 @@ function layerTest(input: {
         Layer.mock(GitVcsDriver.GitVcsDriver)({
           resolveBranchName: () => Effect.succeed(null),
         }),
+        ServerConfig.layerTest(process.cwd(), { prefix: "session-manager-ingestor-" }).pipe(
+          Layer.provide(NodeServices.layer),
+        ),
       ),
     ),
   );

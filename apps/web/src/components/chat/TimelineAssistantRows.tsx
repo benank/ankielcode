@@ -66,6 +66,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
               onUseArtifactTemplate={ctx.onUseArtifactTemplate}
               onRunShellCommand={ctx.onRunShellCommand}
               onImageExpand={ctx.onImageExpand}
+              imageSnapshots={row.message.imageSnapshots}
             />
           </AssistantCitationSource>
         </div>

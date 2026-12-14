@@ -102,7 +102,7 @@ import type * as Statement from "effect/sql/Statement";
 
 import { MCP_APP_OUTPUT_KEY } from "@ankielcode/shared/mcpApp";
 import { normalizeProjectPathForComparison } from "@ankielcode/shared/path";
-import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
+import { threadHtmlRenderAttachmentIds, threadOwnedAttachmentIds } from "../attachmentStore.ts";
 import { DELEGATED_TASK_MESSAGE_CONDITION } from "./delegatedTaskMessage.ts";
 import {
   DEFERRED_COMMAND_MESSAGE_CONDITION,
@@ -6901,7 +6901,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       from: number,
       through: number,
     ) {
-      const [messages, renders, answerFiles] = yield* Effect.all([
+      const [messages, renders, answerFiles, imageSnapshots] = yield* Effect.all([
         sql<{ id: string }>`
       SELECT DISTINCT json_extract(attachment.value, '$.id') AS id
       FROM orchestration_v2_projection_messages AS message,
@@ -6928,10 +6928,30 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         AND item.type = 'user_input_request'
         AND ${runOrdinalBetween("item.run_id", from, through)}
     `,
+        sql<{ id: string | null }>`
+      SELECT json_extract(item.payload_json, '$.viewedImageSnapshotId') AS id
+      FROM orchestration_v2_projection_turn_items AS item
+      WHERE item.thread_id = ${threadId}
+        AND item.type = 'dynamic_tool'
+        AND item.payload_json LIKE '%"viewedImageSnapshotId"%'
+        AND ${runOrdinalBetween("item.run_id", from, through)}
+      UNION
+      SELECT json_extract(snapshot.value, '$.snapshotId') AS id
+      FROM orchestration_v2_projection_turn_items AS item,
+        json_each(item.payload_json, '$.imageSnapshots') AS snapshot
+      WHERE item.thread_id = ${threadId}
+        AND item.type = 'assistant_message'
+        AND item.payload_json LIKE '%"imageSnapshots"%'
+        AND ${runOrdinalBetween("item.run_id", from, through)}
+    `,
       ]);
       return [
         ...messages.map((row) => row.id),
         ...answerFiles.map((row) => row.id),
+        ...threadOwnedAttachmentIds(
+          threadId,
+          imageSnapshots.flatMap((row) => (row.id === null ? [] : [row.id])),
+        ),
         ...threadHtmlRenderAttachmentIds(
           threadId,
           renders.map((row) => {
