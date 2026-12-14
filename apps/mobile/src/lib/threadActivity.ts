@@ -70,6 +70,7 @@ import {
   classifyToolActivity,
   collectToolFilePaths,
   isJavaScriptReplTool,
+  sleepToolTiming,
 } from "@ankielcode/shared/toolActivity";
 import {
   dynamicToolTitle,
@@ -116,6 +117,7 @@ export interface ThreadFeedActivity {
     | "computer"
     | "code"
     | "check"
+    | "clock"
     | "command"
     | "edit"
     | "eye"
@@ -238,7 +240,7 @@ type ThreadFeedEntryContent =
       readonly summaryKind: ToolGroupSummaryKind;
       readonly toolSurface?: WorkLogPresentationEntry["toolSurface"];
       readonly toolIcon?: WorkLogPresentationEntry["toolIcon"];
-      readonly summaryToolIcon?: "browser" | "device" | "ankiel-code";
+      readonly summaryToolIcon?: "browser" | "device" | "ankiel-code" | "clock";
       readonly hasFailure: boolean;
       readonly live: boolean;
       readonly shimmer: boolean;
@@ -585,6 +587,7 @@ function itemIcon(item: OrchestrationV2TurnItem): ThreadFeedActivity["icon"] {
       return "eye";
     }
     if (classified === "search") return "search";
+    if (sleepToolTiming(item.toolName, item.input)) return "clock";
   }
   switch (item.type) {
     case "reasoning":

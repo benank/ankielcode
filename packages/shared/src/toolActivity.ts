@@ -44,6 +44,32 @@ export function dynamicToolSurface(toolName: string | null | undefined, input: u
     : undefined;
 }
 
+/** Codex's interruptible `clock.sleep`, which its adapter projects as a dynamic tool. */
+export function sleepToolTiming(
+  toolName: string | null | undefined,
+  input: unknown,
+):
+  | {
+      readonly durationMs: number;
+      readonly startedAtMs: number | undefined;
+      readonly completedAtMs: number | undefined;
+    }
+  | undefined {
+  if (toolName !== "clock.sleep") return undefined;
+  const record = asRecord(input);
+  const durationMs = finiteNumber(record?.durationMs);
+  if (durationMs === undefined) return undefined;
+  return {
+    durationMs,
+    startedAtMs: finiteNumber(record?.startedAtMs),
+    completedAtMs: finiteNumber(record?.completedAtMs),
+  };
+}
+
+function finiteNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
 export type DynamicToolTitle =
   | { readonly kind: "title"; readonly title: string }
   | { readonly kind: "computer-use" }

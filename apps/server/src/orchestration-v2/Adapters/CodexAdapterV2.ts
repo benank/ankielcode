@@ -1582,6 +1582,39 @@ interface TrackedRunningCommandItem {
   readonly processId?: string;
 }
 
+type CodexSleepItem = Extract<
+  | CodexSchema.V2ItemStartedNotification__ThreadItem
+  | CodexSchema.V2ItemCompletedNotification__ThreadItem,
+  { readonly type: "sleep" }
+>;
+
+// Codex's interruptible `clock.sleep` reports a display item, not a tool call; clients show its wake time.
+function codexSleepToolItem(
+  item: CodexSleepItem,
+  fallbackStartedAtMs: number,
+  completedAtMs?: number,
+): CodexDynamicToolItem {
+  return {
+    type: "dynamicToolCall",
+    id: item.id,
+    namespace: "clock",
+    tool: "sleep",
+    status: completedAtMs === undefined ? "inProgress" : "completed",
+    arguments: {
+      durationMs: item.durationMs,
+      startedAtMs: item.startedAtMs ?? fallbackStartedAtMs,
+      ...(completedAtMs === undefined ? {} : { completedAtMs }),
+    },
+  };
+}
+
+function codexSleepStartedAtMs(item: CodexDynamicToolItem): number | undefined {
+  const input: unknown = item.arguments;
+  if (input === null || typeof input !== "object" || Array.isArray(input)) return undefined;
+  const startedAtMs = Reflect.get(input, "startedAtMs");
+  return typeof startedAtMs === "number" ? startedAtMs : undefined;
+}
+
 function isPersistentCodexDynamicTool(item: CodexDynamicToolItem): boolean {
   const input = item.arguments;
   if (input === null || typeof input !== "object" || Array.isArray(input)) {
@@ -6020,6 +6053,23 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               return;
             }
 
+            if (payload.item.type === "sleep") {
+              const item = codexSleepToolItem(payload.item, payload.startedAtMs);
+              yield* trackRunningDynamicTool(payload.turnId, item);
+              const artifacts = yield* buildDynamicToolArtifacts(context, item);
+              yield* emitProviderEvent({
+                type: "node.updated",
+                driver: CODEX_PROVIDER,
+                node: artifacts.node,
+              });
+              yield* emitProviderEvent({
+                type: "turn_item.updated",
+                driver: CODEX_PROVIDER,
+                turnItem: artifacts.turnItem,
+              });
+              return;
+            }
+
             if (payload.item.type !== "webSearch") {
               return;
             }
@@ -6324,6 +6374,35 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 driver: CODEX_PROVIDER,
                 turnItem: { ...artifacts.turnItem, viewedImagePath: payload.item.path },
               });
+              return;
+            }
+
+            if (payload.item.type === "sleep") {
+              const tracked = (yield* Ref.get(runningDynamicToolsByTurn))
+                .get(payload.turnId)
+                ?.get(payload.item.id);
+              yield* clearRunningDynamicTool(payload.turnId, payload.item.id);
+              const artifacts = yield* buildDynamicToolArtifacts(
+                context,
+                codexSleepToolItem(
+                  payload.item,
+                  (tracked && codexSleepStartedAtMs(tracked)) ?? payload.completedAtMs,
+                  payload.item.completedAtMs ?? payload.completedAtMs,
+                ),
+              );
+              yield* emitProviderEvent({
+                type: "node.updated",
+                driver: CODEX_PROVIDER,
+                node: artifacts.node,
+              });
+              yield* emitProviderEvent({
+                type: "turn_item.updated",
+                driver: CODEX_PROVIDER,
+                turnItem: artifacts.turnItem,
+              });
+              if (settled) {
+                yield* releaseSettledTurnIfIdle(payload.turnId);
+              }
               return;
             }
 

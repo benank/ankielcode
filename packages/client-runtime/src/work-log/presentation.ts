@@ -20,7 +20,8 @@ import { classifyMarkdownImageSource } from "@ankielcode/client-runtime/markdown
 import { resolveMediaSource } from "@ankielcode/client-runtime/media-source";
 import { isWorkspaceImagePreviewPath } from "@ankielcode/shared/mediaPreview";
 import { formatTokens } from "@ankielcode/shared/usageFormat";
-import { classifyToolActivity } from "@ankielcode/shared/toolActivity";
+import { classifyToolActivity, sleepToolTiming } from "@ankielcode/shared/toolActivity";
+import { formatDuration } from "@ankielcode/shared/orchestrationTimingCopy";
 import { toolOutputIndicatesFailure } from "@ankielcode/shared/toolOutput";
 
 import {
@@ -251,6 +252,38 @@ export function commandlessCommandLabel(
     : null;
 }
 
+function workEntrySleepTiming(entry: Pick<WorkLogPresentationEntry, "structuredPayload">) {
+  const item = entry.structuredPayload;
+  return item?.type === "dynamic_tool" ? sleepToolTiming(item.toolName, item.input) : undefined;
+}
+
+// Reads the item's own status: live rows present a finished call in the present tense.
+function sleepToolDisplayName(
+  timing: NonNullable<ReturnType<typeof sleepToolTiming>>,
+  status: OrchestrationV2TurnItem["status"],
+  resolve: MFunctionType,
+): string {
+  const { durationMs, startedAtMs, completedAtMs } = timing;
+  if (isOrchestrationV2WorkActive(status)) {
+    if (startedAtMs === undefined) return resolve(msg("Waiting", { $context: "agent status" }));
+    // @effect-diagnostics-next-line globalDate:off - Wake time renders in the viewer's local zone.
+    const time = new Date(startedAtMs + durationMs).toLocaleTimeString(undefined, {
+      hour: "numeric",
+      minute: "2-digit",
+    });
+    return resolve(msg("Waiting until {time}", { time }));
+  }
+  if (status === "completed") {
+    // A steering message ends the sleep early, so show the time actually waited.
+    const waitedMs =
+      startedAtMs === undefined || completedAtMs === undefined
+        ? durationMs
+        : Math.min(Math.max(completedAtMs - startedAtMs, 0), durationMs);
+    return resolve(msg("Waited {duration}", { duration: formatDuration(waitedMs, resolve) }));
+  }
+  return resolve(msg("Stopped waiting"));
+}
+
 export function resolveWorkEntryToolPresentation(
   entry: Pick<
     WorkLogPresentationEntry,
@@ -259,6 +292,13 @@ export function resolveWorkEntryToolPresentation(
   fallbackStatus?: "inProgress" | "completed",
   resolve: MFunctionType = mFallback,
 ) {
+  const sleep = workEntrySleepTiming(entry);
+  if (sleep && entry.structuredPayload) {
+    return {
+      displayName: sleepToolDisplayName(sleep, entry.structuredPayload.status, resolve),
+      icon: "clock" as const,
+    };
+  }
   const definition = resolveAnkielMcpToolDefinition(
     workEntryToolName(entry),
     workEntryToolInput(entry),
@@ -378,6 +418,7 @@ export function liveWorkPixelKind(entry: WorkLogPresentationEntry) {
   if (entry.toolIcon || entry.toolSource?.icon) return undefined;
   if (entry.itemType === "reasoning") return "thinking";
   if (entry.itemType === "compaction") return "compacting";
+  if (workEntrySleepTiming(entry)) return "waiting";
   switch (toolGroupAction(entry)) {
     case "read":
       return "reading";

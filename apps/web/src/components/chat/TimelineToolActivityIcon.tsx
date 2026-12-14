@@ -8,6 +8,7 @@ import {
   BrainIcon,
   CheckIcon,
   CircleAlertIcon,
+  ClockIcon,
   EyeIcon,
   GlobeIcon,
   ListTodoIcon,
@@ -39,6 +40,7 @@ export type WorkEntryIconName =
   | "check"
   | "list-todo"
   | "circle-alert"
+  | "clock"
   | "computer"
   | "code"
   | "device"
@@ -244,6 +246,8 @@ function WorkEntryIcon({ name, className }: { name: WorkEntryIconName; className
       return <AnkielWordmark className={className} aria-hidden />;
     case "check":
       return <CheckIcon className={className} aria-hidden />;
+    case "clock":
+      return <ClockIcon className={className} aria-hidden />;
     case "list-todo":
       return <ListTodoIcon className={className} aria-hidden />;
     case "circle-alert":

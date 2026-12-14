@@ -1,11 +1,14 @@
-import { ThreadId } from "@ankielcode/contracts";
+import { ThreadId, type OrchestrationV2TurnItem } from "@ankielcode/contracts";
 import { TurnItemId } from "@ankielcode/contracts";
+import { liveWorkPixelKind } from "@ankielcode/client-runtime/work-log/presentation";
+import { DateTime } from "effect";
 import { type TimelineEntry } from "../../session-logic";
 import { describe, expect, it } from "vite-plus/test";
 import { MessageId, RunId } from "@ankielcode/contracts";
 import {
   deriveMessagesTimelineRows,
   liveThinkingSince,
+  liveWorkEntryLabel,
   resolveAssistantMessageCopyState,
 } from "./MessagesTimeline.logic";
 
@@ -200,6 +203,80 @@ describe("live activity after an answered request", () => {
     // The thinking row is the one that shows the provider's starting label, like a model load.
     expect(rows.some((row) => row.kind === "thinking")).toBe(!keepsLive);
     expect(rows.some((row) => row.kind === "work-live" && row.active)).toBe(keepsLive);
+  });
+});
+
+describe("Codex sleep", () => {
+  const runId = RunId.make("sleep-run");
+  const at = "2026-11-30T00:00:00.000Z";
+  const startedAtMs = Date.parse(at);
+  const durationMs = 24 * 60_000;
+  const sleepEntry = (
+    status: "running" | "completed",
+    completedAtMs?: number,
+  ): Extract<TimelineEntry, { kind: "work" }> => {
+    const item: OrchestrationV2TurnItem = {
+      id: TurnItemId.make("sleep"),
+      threadId: ThreadId.make("sleep-thread"),
+      runId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status,
+      title: null,
+      startedAt: DateTime.makeUnsafe(startedAtMs),
+      completedAt: completedAtMs === undefined ? null : DateTime.makeUnsafe(completedAtMs),
+      updatedAt: DateTime.makeUnsafe(completedAtMs ?? startedAtMs),
+      type: "dynamic_tool",
+      toolName: "clock.sleep",
+      input: { durationMs, startedAtMs, ...(completedAtMs === undefined ? {} : { completedAtMs }) },
+    };
+    return {
+      kind: "work",
+      id: "sleep",
+      createdAt: at,
+      entry: {
+        id: "sleep",
+        runId,
+        createdAt: at,
+        itemType: "dynamic_tool",
+        label: "clock.sleep",
+        tone: "tool",
+        toolLifecycleStatus: status === "running" ? "inProgress" : "completed",
+        structuredPayload: item,
+      },
+    };
+  };
+
+  it("shows a running sleep as live waiting work instead of Thinking", () => {
+    const sleep = sleepEntry("running");
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries: [sleep],
+      runningRunId: runId,
+      isWorking: true,
+      activeTurnStartedAt: at,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+    expect(rows.some((row) => row.kind === "thinking")).toBe(false);
+    expect(rows.some((row) => row.kind === "work-live" && row.active)).toBe(true);
+    const wakeTime = new Date(startedAtMs + durationMs).toLocaleTimeString(undefined, {
+      hour: "numeric",
+      minute: "2-digit",
+    });
+    expect(liveWorkEntryLabel(sleep.entry, undefined, true)).toBe(`Waiting until ${wakeTime}`);
+    expect(liveWorkPixelKind(sleep.entry)).toBe("waiting");
+  });
+
+  it("shows the time actually waited once a steer ends it early", () => {
+    const sleep = sleepEntry("completed", startedAtMs + 5 * 60_000);
+    // A live row presents finished calls in the present tense; a finished sleep still reads as waited.
+    expect(liveWorkEntryLabel(sleep.entry, undefined, true)).toBe("Waited 5m 0s");
+    expect(liveWorkEntryLabel(sleep.entry, undefined, false)).toBe("Waited 5m 0s");
+    expect(liveWorkPixelKind(sleep.entry)).toBeUndefined();
   });
 });
 

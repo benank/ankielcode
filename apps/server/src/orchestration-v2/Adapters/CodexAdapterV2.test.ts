@@ -2172,6 +2172,116 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
+  it.effect.each(["completed", "interrupted"] as const)(
+    "shows a Codex sleep as a running wait until the sleep or turn ends (%s)",
+    (ending) =>
+      Effect.gen(function* () {
+        const nativeThreadId = `native-codex-sleep-${ending}-thread`;
+        const nativeTurnId = `native-codex-sleep-${ending}-turn`;
+        const startedAtMs = 1782622440500;
+        const durationMs = 1_460_000;
+        const sleep = (completedAtMs: number | null) => ({
+          type: "sleep",
+          id: "sleep",
+          durationMs,
+          startedAtMs,
+          completedAtMs,
+        });
+        const transcript = makeCodexReplayTranscript({
+          scenario: `codex-sleep-${ending}`,
+          entries: [
+            ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "Wait for the job." }),
+            {
+              type: "emit_inbound",
+              label: "item/started/sleep",
+              frame: {
+                method: "item/started",
+                params: {
+                  item: sleep(null),
+                  threadId: nativeThreadId,
+                  turnId: nativeTurnId,
+                  startedAtMs,
+                },
+              },
+            },
+            ...(ending === "completed"
+              ? [
+                  {
+                    type: "emit_inbound" as const,
+                    label: "item/completed/sleep",
+                    frame: {
+                      method: "item/completed",
+                      params: {
+                        // A steering message ends the sleep early.
+                        item: sleep(startedAtMs + 60_000),
+                        threadId: nativeThreadId,
+                        turnId: nativeTurnId,
+                        completedAtMs: startedAtMs + 60_000,
+                      },
+                    },
+                  },
+                ]
+              : []),
+            {
+              type: "emit_inbound",
+              label: "turn/completed",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turn: makeCodexReplayTurn({ id: nativeTurnId, status: ending }),
+                },
+              },
+            },
+          ],
+        });
+        const harness = yield* makeCodexReplayHarness(transcript);
+        yield* harness.runtime.startTurn(
+          makeCodexTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make(`attempt-codex-sleep-${ending}`),
+            text: "Wait for the job.",
+          }),
+        );
+        yield* harness.awaitTerminal(1);
+
+        const sleepItems = harness.events.flatMap((event) =>
+          event.type === "turn_item.updated" && event.turnItem.nativeItemRef?.nativeId === "sleep"
+            ? [event.turnItem]
+            : [],
+        );
+        const [running, ended] = sleepItems;
+        assert.lengthOf(sleepItems, 2);
+        assert.strictEqual(running?.type, "dynamic_tool");
+        if (running?.type !== "dynamic_tool" || ended?.type !== "dynamic_tool") return;
+        assert.strictEqual(running.status, "running");
+        assert.strictEqual(running.toolName, "clock.sleep");
+        assert.isNull(running.title);
+        assert.deepEqual(running.input, { durationMs, startedAtMs });
+        if (ending === "completed") {
+          assert.strictEqual(ended.status, "completed");
+          assert.deepEqual(ended.input, {
+            durationMs,
+            startedAtMs,
+            completedAtMs: startedAtMs + 60_000,
+          });
+        } else {
+          assert.strictEqual(ended.status, "interrupted");
+        }
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+
   it.effect.each([
     // regression: #27773 a first-request 429 only notifies the reset-less premium limit
     {

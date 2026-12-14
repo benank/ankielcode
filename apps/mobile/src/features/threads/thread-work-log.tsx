@@ -449,6 +449,8 @@ function workRowSymbolName(icon: ThreadFeedActivity["icon"]): WorkContentIcon {
       return { ios: "safari", android: "public" };
     case "check":
       return { ios: "checkmark", android: "check" };
+    case "clock":
+      return "clock";
     case "command":
       return { ios: "terminal", android: "terminal" };
     case "computer":
@@ -1462,7 +1464,7 @@ export function ThreadWorkGroupToggle(props: {
   readonly iconSubtleColor: import("react-native").ColorValue;
   readonly summary: string;
   readonly summaryKind: ToolGroupSummaryKind;
-  readonly summaryToolIcon?: "browser" | "device" | "ankiel-code" | "brain";
+  readonly summaryToolIcon?: "browser" | "device" | "ankiel-code" | "brain" | "clock";
   readonly themeAppearance: "light" | "dark";
   readonly toolSurface?: import("@ankielcode/contracts").ToolActivitySurface;
   readonly toolIcon?: ToolActivityIcon;
