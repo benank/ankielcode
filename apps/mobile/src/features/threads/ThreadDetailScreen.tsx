@@ -69,7 +69,9 @@ import {
   limitRecoveryOwnsSnooze,
   presentPendingBackgroundWork,
   presentProviderGoal,
+  runningCommandDeadline,
 } from "@ankielcode/client-runtime/state/thread-execution";
+import { useThreadRunningCommands } from "../../state/use-thread-detail";
 import { resolveSubagentPillSegment } from "@ankielcode/client-runtime/state/thread-subagents";
 import {
   formatModelSelectionEffort,
@@ -615,10 +617,19 @@ function ThreadDetailBody(
     }
   };
   const statusRequest = props.statusRequests[selectedThreadKey] ?? null;
+  const backgroundTasks = props.selectedThread.pendingBackgroundTasks;
+  const runningCommands = useThreadRunningCommands(props.selectedThreadDetailRef, backgroundTasks);
+  const hasRunningCommands = useDeadlinePassed(
+    runningCommandDeadline(props.environmentId, runningCommands[0]),
+  );
+  const stoppableTasks = [
+    ...backgroundTasks,
+    ...runningCommands.map((command) => ({ taskId: command.id })),
+  ];
   const statusPending = isBackgroundWorkStopPending(
     statusRequest,
     selectedThreadKey,
-    props.selectedThread.pendingBackgroundTasks,
+    stoppableTasks,
     useDeadlinePassed(statusRequest?.retryAt ?? null),
   );
   const [lifecycleNow, setLifecycleNow] = useState(() => new Date().toISOString());
@@ -667,10 +678,7 @@ function ThreadDetailBody(
     if (statusPending || !props.canOperateThread) return;
     const request: BackgroundWorkStopRequest = {
       threadKey: selectedThreadKey,
-      taskIds:
-        action === "stop"
-          ? props.selectedThread.pendingBackgroundTasks.map((task) => task.taskId)
-          : [],
+      taskIds: action === "stop" ? stoppableTasks.map((task) => task.taskId) : [],
       retryAt: null,
     };
     props.setStatusRequests((current) => ({ ...current, [request.threadKey]: request }));
@@ -753,14 +761,20 @@ function ThreadDetailBody(
       }
     : null;
   const backgroundLine = ((): ThreadStatusLineModel | null => {
-    if (pendingBackgroundWork === null || contentPresentationKind !== "ready") return null;
+    if (
+      (!hasRunningCommands && pendingBackgroundWork === null) ||
+      contentPresentationKind !== "ready"
+    )
+      return null;
+    const label = hasRunningCommands
+      ? gt("Running commands")
+      : (pendingBackgroundWork?.title ?? "");
+    const names = pendingBackgroundWork?.items.map((item) => item.label) ?? [];
     return {
       key: "background",
-      icon: pendingBackgroundWork.waiting ? "person.2" : "terminal",
-      label: pendingBackgroundWork.title,
-      accessibilityLabel: `${pendingBackgroundWork.title}: ${pendingBackgroundWork.items
-        .map((item) => item.label)
-        .join(", ")}`,
+      icon: !hasRunningCommands && pendingBackgroundWork?.waiting ? "person.2" : "terminal",
+      label,
+      accessibilityLabel: hasRunningCommands ? label : `${label}: ${names.join(", ")}`,
       onOpen: () => {
         Keyboard.dismiss();
         navigation.navigate("ThreadBackgroundWork", {
@@ -769,9 +783,14 @@ function ThreadDetailBody(
         });
       },
       action: {
-        label: statusPending ? gt("Stopping...") : gt("Stop", { $context: "verb, button" }),
-        accessibilityLabel: gt("Stop background work"),
-        disabled: !props.canOperateThread || statusPending,
+        label:
+          statusPending || runStop?.state === "stopping"
+            ? gt("Stopping...")
+            : hasRunningCommands
+              ? gt("Stop thread")
+              : gt("Stop", { $context: "verb, button" }),
+        accessibilityLabel: hasRunningCommands ? gt("Stop thread") : gt("Stop background work"),
+        disabled: !props.canOperateThread || statusPending || runStop?.state === "stopping",
         onPress: () => void runStatusAction("stop"),
       },
     };

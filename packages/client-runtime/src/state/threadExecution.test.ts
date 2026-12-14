@@ -18,10 +18,51 @@ import { v2Now, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.t
 import { presentThreadShell } from "./models.ts";
 import { v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { EnvironmentId } from "@ankielcode/contracts";
-import { deriveThreadActivityRun } from "./threadExecution.ts";
+import { deriveRunningCommands, deriveThreadActivityRun } from "./threadExecution.ts";
 
 const instanceId = ProviderInstanceId.make("pi_local_models");
 const slug = "ankiel-pi_local_models/Qwen/Qwen3-Coder";
+
+it("lists commands still executing across turns without duplicating registered background work", () => {
+  const runId = RunId.make("rolled-back");
+  const command = {
+    id: TurnItemId.make("command"),
+    threadId: v2ThreadId,
+    runId: null,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 1,
+    status: "running",
+    title: null,
+    startedAt: v2Now,
+    completedAt: null,
+    updatedAt: v2Now,
+    type: "command_execution",
+    input: '/bin/sh -lc "pnpm install"',
+  } satisfies OrchestrationV2TurnItem;
+  const earlierRunId = RunId.make("earlier-run");
+  const projection = {
+    runs: [
+      { ...loadingProjection().runs[0]!, id: runId, status: "rolled_back" as const },
+      { ...loadingProjection().runs[0]!, id: earlierRunId, status: "completed" as const },
+    ],
+    turnItems: [
+      { ...command, runId: earlierRunId },
+      { ...command, id: TurnItemId.make("awaiting-approval"), status: "pending" as const },
+      { ...command, id: TurnItemId.make("rolled-back-command"), runId },
+      { ...command, id: TurnItemId.make("finished-command"), status: "completed" as const },
+      { ...command, id: TurnItemId.make("background-command") },
+    ],
+  };
+  expect(
+    deriveRunningCommands(projection, [
+      { kind: "command", taskId: "shell", itemId: TurnItemId.make("background-command") },
+    ]).map(({ id, command }) => ({ id, command })),
+  ).toEqual([{ id: command.id, command: "pnpm install" }]);
+});
 
 function loadingProjection(startupPhase: string | null = "model-load") {
   const session = {

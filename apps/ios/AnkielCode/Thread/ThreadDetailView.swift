@@ -299,6 +299,17 @@ private struct ThreadScreen: View {
 
   @ToolbarContentBuilder
   private var toolbar: some ToolbarContent {
+    if !detail.state.runningCommands.isEmpty {
+      ToolbarItem(placement: .topBarTrailing) {
+        let target = target
+        RunningCommandsButton(
+          commands: detail.state.runningCommands,
+          canStop: target.connected && target.canSend && !detail.state.isArchived
+            && (target.supportsThreadStop || target.activity.activeRunId != nil),
+          stop: { ComposerActions(model: model, target: target).stop() }
+        )
+      }
+    }
     ToolbarItem(placement: .topBarTrailing) {
       UsageToolbarButton(threadContext: .some(detail.state.contextWindow))
     }
@@ -338,5 +349,48 @@ private struct ThreadScreen: View {
 
   private var renameText: Binding<String> {
     Binding(get: { renaming ?? "" }, set: { renaming = $0 })
+  }
+}
+
+private struct RunningCommandsButton: View {
+  let commands: [ThreadDetailState.RunningCommand]
+  let canStop: Bool
+  let stop: () -> Void
+  @State private var isPresented = false
+
+  var body: some View {
+    TimelineView(.explicit(commands.map(\.visibleAt))) { context in
+      let visible = commands.filter { $0.visibleAt <= max(context.date, .now) }
+      if !visible.isEmpty {
+        Button { isPresented = true } label: {
+          Label("Running commands", systemImage: "terminal")
+        }
+        .sheet(isPresented: $isPresented) {
+          NavigationStack {
+            List(visible) { command in
+              Text(verbatim: command.input)
+                .font(.footnote.monospaced())
+                .textSelection(.enabled)
+            }
+            .navigationTitle("Running commands")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+              ToolbarItem(placement: .cancellationAction) {
+                Button("Done") { isPresented = false }
+              }
+              if canStop {
+                ToolbarItem(placement: .primaryAction) {
+                  Button("Stop thread", role: .destructive) {
+                    stop()
+                    isPresented = false
+                  }
+                }
+              }
+            }
+          }
+          .presentationDetents([.medium, .large])
+        }
+      }
+    }
   }
 }

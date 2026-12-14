@@ -3,7 +3,9 @@ import { StackActions, useNavigation, type StaticScreenProps } from "@react-navi
 import { scopeThreadRef } from "@ankielcode/client-runtime/environment";
 import {
   presentPendingBackgroundWork,
+  runningCommandDeadline,
   type PendingBackgroundWorkItem,
+  type RunningCommand,
 } from "@ankielcode/client-runtime/state/thread-execution";
 import type { EnvironmentId, ThreadId } from "@ankielcode/contracts";
 import { msg, T, useGT, useMessages } from "gt-react-native";
@@ -14,7 +16,9 @@ import { SheetHeader } from "../../components/ui/SheetHeader";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import { useDeadlinePassed } from "../../lib/clock";
 import { environmentThreadShells } from "../../state/threads";
+import { useThreadRunningCommands } from "../../state/use-thread-detail";
 
 const KIND_LABELS = {
   subagent: msg("Subagent"),
@@ -31,9 +35,10 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
   const gt = useGT();
   const m = useMessages();
   const target = route.params;
-  const thread = useAtomValue(
-    environmentThreadShells.threadShellAtom(scopeThreadRef(target.environmentId, target.threadId)),
-  );
+  const ref = scopeThreadRef(target.environmentId, target.threadId);
+  const thread = useAtomValue(environmentThreadShells.threadShellAtom(ref));
+  const commands = useThreadRunningCommands(ref, thread?.pendingBackgroundTasks);
+  const showCommands = useDeadlinePassed(runningCommandDeadline(target.environmentId, commands[0]));
   const presentation = presentPendingBackgroundWork(thread?.pendingBackgroundTasks ?? [], m);
   const openThread = (threadId: ThreadId) => {
     // A thread replaces the leaf sheet so workspace back navigation still works.
@@ -49,12 +54,21 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
       contentContainerClassName="px-5 pb-6"
       contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 8 }}
     >
-      {presentation === null ? (
+      {showCommands
+        ? commands.map((command) => (
+            <RunningCommandRow
+              key={command.id}
+              environmentId={target.environmentId}
+              command={command}
+            />
+          ))
+        : null}
+      {presentation === null && !showCommands ? (
         <Text className="pt-6 text-center text-sm text-foreground-muted">
           <T>Nothing running in the background.</T>
         </Text>
       ) : (
-        presentation.items.map((item) => (
+        presentation?.items.map((item) => (
           <BackgroundWorkRow key={item.taskId} item={item} onOpen={openThread} />
         ))
       )}
@@ -62,8 +76,26 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
   );
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
-      <SheetHeader title={gt("Background work")} onClose={() => navigation.goBack()} />
+      <SheetHeader
+        title={showCommands ? gt("Running commands") : gt("Background work")}
+        onClose={() => navigation.goBack()}
+      />
       <ScreenContent>{content}</ScreenContent>
+    </View>
+  );
+}
+
+function RunningCommandRow(props: {
+  readonly environmentId: EnvironmentId;
+  readonly command: RunningCommand;
+}) {
+  if (!useDeadlinePassed(runningCommandDeadline(props.environmentId, props.command))) return null;
+  return (
+    <View className="flex-row items-center gap-3 border-b border-border py-3.5">
+      <SymbolView name="terminal" size={15} tintColorClassName="accent-foreground-muted" />
+      <Text className="min-w-0 flex-1 font-mono text-sm text-foreground" selectable>
+        {props.command.command}
+      </Text>
     </View>
   );
 }

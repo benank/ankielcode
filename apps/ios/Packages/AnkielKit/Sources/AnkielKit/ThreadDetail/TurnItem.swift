@@ -227,12 +227,17 @@ public enum TurnItemBody: Sendable, Hashable {
 
   public struct CommandExecution: Sendable, Hashable, Decodable {
     public var input: String
+    public var approval: Approval?
     /// Present only in a full item (`orchestration.getTurnItem`); the stream strips it.
     public var output: String?
     public var outputOmitted: Bool?
     public var outputIndicatesFailure: Bool?
     public var exitCode: Int?
     public var monitor: Bool?
+
+    public struct Approval: Sendable, Hashable, Decodable {
+      public var outcome: String?
+    }
   }
 
   public struct FileChange: Sendable, Hashable, Decodable {

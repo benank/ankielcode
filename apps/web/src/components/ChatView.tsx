@@ -2468,6 +2468,7 @@ export default function ChatView(props: ChatViewProps) {
     sendStandaloneCommand,
     setBranchMismatchDismissTick,
     showBranchMismatchBanner,
+    stoppingThread,
     threadStatusLine,
     shortcuts: threadLifecycleShortcuts,
   } = useThreadLifecycle({
@@ -3998,6 +3999,9 @@ export default function ChatView(props: ChatViewProps) {
                   onUpdateProjectScript={updateProjectScriptStable}
                   onDeleteProjectScript={deleteProjectScriptStable}
                   activeTodoList={activeTodoList}
+                  canStopThread={canOperateThread}
+                  stoppingThread={stoppingThread}
+                  onStopThread={onInterruptStable}
                   usage={{
                     providerInstanceId: activeProviderInstanceId,
                     providers: providerStatuses,

@@ -33,6 +33,7 @@ public struct ThreadDetailState: Sendable, Equatable {
   public var isArchived = false
   /// The active run and the user's queued messages (the composer's send rules).
   public var activity = ThreadRunActivity.idle
+  public var runningCommands: [RunningCommand] = []
   /// The thread's model pick, for the composer when the shell row is not loaded.
   public var threadSelection: ModelSelection?
   /// Every message id the projection holds, so the outbox can hide what the server already shows.
@@ -52,6 +53,27 @@ public struct ThreadDetailState: Sendable, Equatable {
   public init() {}
 
   public var isLoaded: Bool { revision > 0 }
+
+  public struct RunningCommand: Sendable, Equatable, Identifiable {
+    public var id: String
+    public var input: String
+    public var startedAt: Date
+
+    public var visibleAt: Date { startedAt.addingTimeInterval(10) }
+
+    fileprivate static func derive(_ projection: ThreadProjection) -> [Self] {
+      let rolledBack = Set(projection.runs.filter { $0.status.known == .rolledBack }.map(\.id))
+      return projection.turnItems.compactMap { item in
+        guard item.status.known == .running, case .commandExecution(let command) = item.body,
+          let startedAt = item.startedAt?.date, command.approval?.outcome != "asked",
+          item.runId.map({ !rolledBack.contains($0) }) ?? true
+        else { return nil }
+        let input = command.input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !input.isEmpty else { return nil }
+        return Self(id: item.id, input: input, startedAt: startedAt)
+      }.sorted { $0.startedAt < $1.startedAt }
+    }
+  }
 }
 
 /// Follows one thread: subscribes from the held cursor, reduces and derives the timeline off the
@@ -238,6 +260,7 @@ public actor ThreadDetailSync {
       state.isArchived = projection.thread.archivedAt != nil
       state.parentThreadId = projection.thread.lineage?.parentThreadId
       state.activity = ThreadRunActivity.derive(projection)
+      state.runningCommands = ThreadDetailState.RunningCommand.derive(projection)
       state.pending = PendingRequestDerivation.derive(projection)
       state.outcomes = PendingRequestDerivation.outcomes(projection)
       state.threadSelection = projection.thread.modelSelection

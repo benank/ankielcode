@@ -11,6 +11,7 @@ import {
   isProviderNativeSubagentThread,
   latestProviderTurnForAttempt,
   PROVIDER_DISPLAY_NAMES,
+  type EnvironmentId,
   type ModelSelection,
   type ProviderDriverKind,
   type ProviderInstanceId,
@@ -54,6 +55,7 @@ import {
   type ThreadStructureTurnItem,
 } from "./models.ts";
 import { commandDisplayText } from "../work-log/commandLabel.ts";
+import { toServerClock } from "../clock.ts";
 import { formatSubagentDisplayTitle } from "./subagentDisplay.ts";
 import { mFallback, msg } from "gt-i18n";
 import { markedTextEnglish } from "../errors/translatable.ts";
@@ -790,6 +792,58 @@ function joinWithAnd(parts: ReadonlyArray<string>, resolve: MFunctionType): stri
 
 // The Claude adapter forces a stuck query closed after 10 seconds.
 export const BACKGROUND_WORK_STOP_RETRY_AFTER_MS = 10_000;
+
+const RUNNING_COMMAND_VISIBILITY_DELAY_MS = 10_000;
+
+export interface RunningCommand {
+  readonly id: string;
+  readonly command: string;
+  readonly startedAtMs: number;
+}
+
+export function runningCommandDeadline(
+  environmentId: EnvironmentId,
+  command: RunningCommand | undefined,
+): number | null {
+  return command === undefined
+    ? null
+    : command.startedAtMs + RUNNING_COMMAND_VISIBILITY_DELAY_MS - toServerClock(environmentId, 0);
+}
+
+export function deriveRunningCommands(
+  projection: Pick<ThreadStructure, "runs" | "turnItems"> | null,
+  backgroundTasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask> = [],
+): ReadonlyArray<RunningCommand> {
+  if (projection === null) return [];
+  const rolledBackRuns = new Set(
+    projection.runs.filter((run) => run.status === "rolled_back").map((run) => run.id),
+  );
+  const listedTasks = new Set(
+    backgroundTasks.flatMap((task) => [
+      task.taskId,
+      ...(task.itemId === undefined ? [] : [task.itemId]),
+      ...(task.nativeItemId === undefined ? [] : [task.nativeItemId]),
+    ]),
+  );
+  const commands: RunningCommand[] = [];
+  for (const item of projection.turnItems) {
+    if (
+      item.type !== "command_execution" ||
+      item.status !== "running" ||
+      item.startedAt === null ||
+      item.approval?.outcome === "asked" ||
+      (item.runId !== null && rolledBackRuns.has(item.runId)) ||
+      listedTasks.has(item.id) ||
+      (item.nativeItemRef?.nativeId != null && listedTasks.has(item.nativeItemRef.nativeId))
+    ) {
+      continue;
+    }
+    const command = commandDisplayText(item.input);
+    if (command.length === 0) continue;
+    commands.push({ id: item.id, command, startedAtMs: DateTime.toEpochMillis(item.startedAt) });
+  }
+  return commands.sort((left, right) => left.startedAtMs - right.startedAtMs);
+}
 
 export interface BackgroundWorkStopRequest {
   readonly threadKey: string;

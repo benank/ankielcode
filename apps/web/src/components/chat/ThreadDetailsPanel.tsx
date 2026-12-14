@@ -47,7 +47,7 @@ import {
   THREAD_DETAILS_PANEL_LABEL_CLASS,
 } from "./threadDetailsPanelStyles";
 import { Menu, MenuPopup } from "../ui/menu";
-import { TodoStepList } from "./TodoStepList";
+import { ThreadTasksSection } from "./ThreadTasksSection";
 import type { deriveActiveTodoList } from "../../session-logic";
 
 type ActiveTodoList = NonNullable<ReturnType<typeof deriveActiveTodoList>>;
@@ -99,6 +99,9 @@ interface ThreadDetailsPanelProps extends Pick<
   usage: ThreadDetailsUsageInput;
   /** The working run's unfinished task list, shown until every step is done. */
   activeTodoList: ActiveTodoList | null;
+  canStopThread: boolean;
+  stoppingThread: boolean;
+  onStopThread: () => Promise<void>;
 }
 
 export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
@@ -202,18 +205,16 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
         return (
           <>
             <div className="group/details-items">
-              {visible.tasks && props.activeTodoList ? (
-                <ThreadDetailsSection
-                  headingId="thread-details-tasks-heading"
-                  title={gt("Tasks {done}/{total}", {
-                    done: props.activeTodoList.steps.filter((step) => step.status === "completed")
-                      .length,
-                    total: props.activeTodoList.steps.length,
-                  })}
-                  separated={false}
-                >
-                  <TodoStepList steps={props.activeTodoList.steps} live framed={false} />
-                </ThreadDetailsSection>
+              {visible.tasks && props.isServerThread ? (
+                <ThreadTasksSection
+                  key={`${props.environmentId}:${props.threadId}`}
+                  environmentId={props.environmentId}
+                  threadId={props.threadId}
+                  activeTodoList={props.activeTodoList}
+                  canStop={props.canStopThread}
+                  stopping={props.stoppingThread}
+                  onStop={props.onStopThread}
+                />
               ) : null}
               {show.environment || show.openIn || show.scripts ? (
                 <ThreadDetailsSection

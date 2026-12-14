@@ -2,8 +2,10 @@ import { useAtomValue } from "@effect/atom-react";
 import type { PendingThreadRequests } from "@ankielcode/client-runtime/state/thread-requests";
 import type { EnvironmentThreadStructure } from "@ankielcode/client-runtime/state/models";
 import type { EnvironmentThread } from "@ankielcode/client-runtime/state/shell";
+import { deriveRunningCommands } from "@ankielcode/client-runtime/state/thread-execution";
 import type {
   EnvironmentId,
+  OrchestrationV2PendingBackgroundTask,
   OrchestrationV2ThreadProjection,
   ScopedThreadRef,
   ThreadId,
@@ -54,6 +56,14 @@ export function useQuietThreadStructure(
   return useAtomValue(
     ref === null ? EMPTY_THREAD_STRUCTURE_ATOM : environmentThreadDetails.quietThreadAtom(ref),
   );
+}
+
+export function useThreadRunningCommands(
+  ref: ScopedThreadRef | null,
+  backgroundTasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask> | undefined,
+) {
+  const detail = useQuietThreadStructure(ref);
+  return deriveRunningCommands(detail?.projection ?? null, backgroundTasks);
 }
 
 export function useSelectedThreadProjection(): EnvironmentThread | null {
