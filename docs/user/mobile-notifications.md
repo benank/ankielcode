@@ -1,6 +1,6 @@
 # Mobile notifications
 
-The iOS app can alert you when an agent finishes, fails, needs your approval, or is waiting for your input. Tap an alert to open its thread.
+The iOS app can alert you when an agent needs your approval or input, when a goal is blocked or finished, and when a run fails or finishes. Tap an alert to open its thread.
 
 Alerts travel through your own [Cloudflare Relay](./remote-access.md#cloudflare-relay): each computer hands the alert to its relay, and the relay delivers it to your phone. Nothing passes through a service run by Ankiel Code.
 
@@ -14,10 +14,12 @@ Alerts travel through your own [Cloudflare Relay](./remote-access.md#cloudflare-
 1. In the Ankiel Code app on your iPhone or iPad, open **Settings → Notifications**.
 2. Turn on **Push notifications** and allow notifications when iOS asks.
 3. Choose which alerts you want under **Alerts**:
-   - **Finished**: an agent completed its work.
-   - **Failed**: an agent's run stopped with an error.
    - **Needs approval**: an agent is waiting for you to approve an action.
    - **Needs input**: an agent asked you a question.
+   - **Goal blocked**: a [goal](./composer.md#goals) is stuck or used up its token budget.
+   - **Goal finished**: an agent reached its goal.
+   - **Failed**: an agent's run stopped with an error.
+   - **Finished**: an agent completed a run. This one is off until you turn it on, since agents finish runs often.
 
 The app signs up with every computer you've paired as soon as it connects to it. Each computer's status appears under **Computers**:
 
@@ -39,6 +41,8 @@ Touch and hold an approval alert to **Approve** or **Deny** it, or a question al
 
 - Alerts stay quiet while the app is open, since the app already shows what changed.
 - Snoozed threads don't send alerts.
+- When a run ends because its goal finished, you get **Goal finished** instead of a second **Finished** alert.
+- A computer running an older version of Ankiel Code doesn't send goal alerts. Update it to get them.
 - Alerts follow your iPhone's language.
 - Turning **Push notifications** off stops alerts from each computer as soon as the app reaches it. Removing a computer from the app while it's connected stops its alerts too. To stop alerts from a computer you can't reach, revoke this device in that computer's **Settings → Sharing & access**.
 - Android isn't supported yet.

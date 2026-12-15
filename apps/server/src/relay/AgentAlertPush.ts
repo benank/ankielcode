@@ -3,8 +3,10 @@ import {
   isProviderNativeSubagentThread,
   type EnvironmentId,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2ProviderGoalStatus,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2TurnItem,
+  type ProviderThreadId,
   type PushAlertKind,
   type RuntimeRequestId,
   type ThreadId,
@@ -55,7 +57,7 @@ const APNS_MAX_PAYLOAD_BYTES = 4096;
 /** A run can end moments before a queued follow-up or wake starts, so a completion waits this long. */
 const COMPLETION_CONFIRM_DELAY = "5 seconds";
 
-/** Pushes attention transitions (finished, failed, approval, input) to registered phones. */
+/** Pushes attention transitions (finished, failed, approval, input, goals) to registered phones. */
 export class AgentAlertPush extends Context.Service<
   AgentAlertPush,
   {
@@ -73,6 +75,19 @@ interface Alert {
   readonly target: AgentAwarenessThread;
   /** The waiting request and the thread that holds it, which is the child for a child's wait. */
   readonly request: { readonly id: RuntimeRequestId; readonly threadId: ThreadId } | null;
+}
+
+/** Paused is the user's own doing, and a usage limit resumes by itself, so neither alerts. */
+const GOAL_ALERT_KIND: Partial<Record<OrchestrationV2ProviderGoalStatus, PushAlertKind>> = {
+  complete: "goal_completed",
+  blocked: "goal_blocked",
+  budget_limited: "goal_blocked",
+};
+
+interface PendingGoalAlert {
+  readonly key: string;
+  readonly kind: PushAlertKind;
+  readonly at: number;
 }
 
 /** The iOS notification categories the app registers; each names the buttons on the alert. */
@@ -201,8 +216,9 @@ function apnsPayload(input: {
 
 /**
  * The phone localizes the body; the app must define these APNs `loc-key`s: ANKIEL_PUSH_COMPLETED,
- * ANKIEL_PUSH_FAILED, ANKIEL_PUSH_APPROVAL, ANKIEL_PUSH_INPUT. The tap handler's ids sit under
- * `body` on iOS, the only part of a remote push expo-notifications exposes as `data`.
+ * ANKIEL_PUSH_FAILED, ANKIEL_PUSH_APPROVAL, ANKIEL_PUSH_INPUT, ANKIEL_PUSH_GOAL_COMPLETED,
+ * ANKIEL_PUSH_GOAL_BLOCKED. The tap handler's ids sit under `body` on iOS, the only part of a
+ * remote push expo-notifications exposes as `data`.
  */
 function buildPushDelivery(input: {
   readonly registration: PushRegistry.PushRegistration;
@@ -267,6 +283,11 @@ const make = Effect.gen(function* () {
   const scope = yield* Effect.scope;
   const startedAt = yield* Clock.currentTimeMillis;
   const lastAlertKey = new Map<ThreadId, string>();
+  // Last goal state seen per root provider thread; the first sighting is a baseline, never an alert.
+  const goalStates = new Map<ThreadId, Map<ProviderThreadId, string>>();
+  const pendingGoals = new Map<ThreadId, PendingGoalAlert>();
+  // The run a finished goal already alerted for, so that run's "completed" skips phones that got it.
+  const goalAlertedRun = new Map<ThreadId, string>();
   // Listed threads whose latest run completed while background work still holds it.
   const heldCompletions = new Set<ThreadId>();
   const confirming = new Map<ThreadId, PendingConfirmation>();
@@ -343,6 +364,21 @@ const make = Effect.gen(function* () {
     } satisfies Alert;
   });
 
+  const resolveGoalAlert = Effect.fnUntraced(function* (
+    thread: AgentAwarenessThread,
+    goal: PendingGoalAlert,
+    armedAt: number,
+  ) {
+    if (thread.archivedAt !== null || !isListedThreadLineage(thread.lineage)) return null;
+    if (goal.at < armedAt || isSnoozed(thread, yield* Clock.currentTimeMillis)) return null;
+    return {
+      key: goal.key,
+      kind: goal.kind,
+      target: thread,
+      request: null,
+    } satisfies Alert;
+  });
+
   // A failed read costs the buttons, never the alert, which is marked sent before dispatch.
   const readAlertAction = Effect.fnUntraced(
     function* (request: NonNullable<Alert["request"]>) {
@@ -374,11 +410,21 @@ const make = Effect.gen(function* () {
     availability: RelayPushAvailability,
   ) {
     yield* Effect.annotateCurrentSpan({ kind: alert.kind, threadId: alert.target.id });
+    const goalCovered =
+      alert.target.latestRunId !== null &&
+      goalAlertedRun.get(alert.target.id) === alert.target.latestRunId;
     const seenTokens = new Set<string>();
     const recipients: PushRegistry.PushRegistration[] = [];
     for (const registration of yield* registry.listActive) {
       const available = registration.platform === "ios" ? availability.apns : availability.fcm;
       if (!available || !registration.kinds.includes(alert.kind)) continue;
+      if (
+        alert.kind === "completed" &&
+        registration.kinds.includes("goal_completed") &&
+        goalCovered
+      ) {
+        continue;
+      }
       // A phone paired twice holds one token under two sessions.
       if (seenTokens.has(registration.token)) continue;
       seenTokens.add(registration.token);
@@ -460,13 +506,24 @@ const make = Effect.gen(function* () {
     const push = yield* usablePushState;
     if (push === null) return;
     const thread = yield* readThread(threadId);
+    const goal = pendingGoals.get(threadId);
+    pendingGoals.delete(threadId);
     if (thread === null) {
       lastAlertKey.delete(threadId);
       heldCompletions.delete(threadId);
+      goalAlertedRun.delete(threadId);
       yield* cancelConfirmation(threadId);
       return;
     }
-    const alert = yield* resolveAlert(thread, Math.max(startedAt, push.readyAt));
+    const armedAt = Math.max(startedAt, push.readyAt);
+    const goalAlert = goal === undefined ? null : yield* resolveGoalAlert(thread, goal, armedAt);
+    if (goalAlert !== null) {
+      if (goalAlert.kind === "goal_completed" && thread.latestRunId !== null) {
+        goalAlertedRun.set(threadId, thread.latestRunId);
+      }
+      yield* dispatch(goalAlert, push.availability);
+    }
+    const alert = yield* resolveAlert(thread, armedAt);
     const pending = confirming.get(threadId);
     if (pending !== undefined && pending.key !== alert?.key) yield* cancelConfirmation(threadId);
     if (alert === null || lastAlertKey.get(threadId) === alert.key) return;
@@ -488,11 +545,46 @@ const make = Effect.gen(function* () {
     ),
   );
 
+  /** Records the goal state and reports whether it just moved into one that alerts. */
+  const noteGoal = (
+    event: Extract<OrchestrationV2DomainEvent, { type: "provider-thread.updated" }>,
+  ) => {
+    const providerThread = event.payload;
+    // A subagent's provider thread is not the thread's goal.
+    if (providerThread.ownerNodeId !== null) return false;
+    const goal = providerThread.goal ?? null;
+    const kind = goal === null ? undefined : GOAL_ALERT_KIND[goal.status];
+    // Blocked and over budget are one alert, so moving between them is no news.
+    const state = goal === null ? "" : `${kind ?? goal.status}\u0000${goal.objective}`;
+    let states = goalStates.get(event.threadId);
+    if (states === undefined) {
+      states = new Map();
+      goalStates.set(event.threadId, states);
+    }
+    const previous = states.get(providerThread.id);
+    states.set(providerThread.id, state);
+    if (previous === undefined || previous === state || kind === undefined) return false;
+    pendingGoals.set(event.threadId, {
+      key: `${kind}:${event.id}`,
+      kind,
+      at: DateTime.toEpochMillis(event.occurredAt),
+    });
+    return true;
+  };
+
   const handleEvent = (event: OrchestrationV2DomainEvent) => {
     if (event.type === "thread.archived" || event.type === "thread.deleted") {
       lastAlertKey.delete(event.threadId);
       heldCompletions.delete(event.threadId);
+      goalAlertedRun.delete(event.threadId);
+      pendingGoals.delete(event.threadId);
+      if (event.type === "thread.deleted") goalStates.delete(event.threadId);
       return Effect.void;
+    }
+    if (event.type === "provider-thread.updated" && noteGoal(event)) {
+      return usablePushState.pipe(
+        Effect.flatMap((push) => (push === null ? Effect.void : enqueue(event.threadId))),
+      );
     }
     const trigger = alertTrigger(event);
     if (trigger === null || (trigger === "release" && !heldCompletions.has(event.threadId))) {

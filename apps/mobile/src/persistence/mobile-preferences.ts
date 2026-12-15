@@ -110,7 +110,7 @@ export interface Preferences {
   readonly streamHapticsEnabled?: boolean;
   /** Relay push alerts. Unset means never turned on, so nothing is unregistered. */
   readonly pushNotificationsEnabled?: boolean;
-  /** Alert kinds to push. Unset means all of them. */
+  /** Alert kinds to push. Unset means the defaults, which leave out "completed". */
   readonly pushNotificationKinds?: readonly PushAlertKind[];
   readonly collapsedProjectGroups?: readonly string[];
   readonly dismissedDatabaseStorageNotices?: readonly string[];

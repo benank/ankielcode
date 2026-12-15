@@ -53,7 +53,7 @@ To ship Worker updates later, run `npm run deploy` in `relay/`.
 
 ## Push Notifications (Optional)
 
-The relay can deliver notifications to the Ankiel Code mobile app when an agent finishes or needs you. It only signs and forwards: it stores no device tokens. Push credentials are Worker secrets on your own Cloudflare account.
+The relay can deliver notifications to the Ankiel Code mobile app when an agent needs you, a goal is blocked or finished, or a run fails or finishes. It only signs and forwards: it stores no device tokens. Push credentials are Worker secrets on your own Cloudflare account.
 
 **iOS (APNs).** In the [Apple Developer portal](https://developer.apple.com/account/resources/authkeys/list), go to **Certificates, Identifiers & Profiles → Keys**, create a key with **Apple Push Notifications service (APNs)** enabled, and download the `AuthKey_<KEYID>.p8` file. Apple lets you download it only once. Then run:
 

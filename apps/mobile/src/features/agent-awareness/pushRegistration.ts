@@ -11,6 +11,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { connectedEnvironmentIdsAtom } from "../../state/presentation";
 import { pushEnvironment } from "../../state/push";
+import { environmentServerConfigsAtom } from "../../state/server";
 import {
   type PushDevice,
   PushSyncState,
@@ -134,11 +135,21 @@ export function installPushRegistration(): () => void {
     const preferenceKey = appAtomRegistry.get(pushPreferenceKeyAtom);
     if (preferenceKey === null) return;
     if (preferenceKey.startsWith("on:") && device === null) void loadPushDevice();
-    const target = pushTarget({ preferenceKey, device, locale: getActiveLocale() });
+    const locale = getActiveLocale();
+    const configs = appAtomRegistry.get(environmentServerConfigsAtom);
     const connected = new Set(appAtomRegistry.get(connectedEnvironmentIdsAtom));
-    const due = state.take(connected, target);
-    if (target === null) return;
-    for (const environmentId of due) void send(environmentId, target.key, target.input);
+    // A config that has not loaded yet leaves "goal" out; its arrival changes the target.
+    const due = state.take(connected, (environmentId) =>
+      pushTarget({
+        preferenceKey,
+        device,
+        locale,
+        goalAlerts: configs.get(environmentId)?.environment.capabilities.pushGoalAlerts === true,
+      }),
+    );
+    for (const { environmentId, target } of due) {
+      void send(environmentId, target.key, target.input);
+    }
   };
 
   const send = async (
@@ -171,6 +182,7 @@ export function installPushRegistration(): () => void {
   const unsubscribers = [
     appAtomRegistry.subscribe(pushPreferenceKeyAtom, sync, { immediate: true }),
     appAtomRegistry.subscribe(connectedEnvironmentIdsAtom, sync),
+    appAtomRegistry.subscribe(environmentServerConfigsAtom, sync),
     subscribeActiveLocale(sync),
   ];
   const tokenSubscription = Notifications.addPushTokenListener((token) => {

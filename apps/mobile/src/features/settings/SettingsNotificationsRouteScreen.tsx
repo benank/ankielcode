@@ -30,11 +30,31 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 
-const KIND_LABELS: Readonly<Record<PushAlertKind, string>> = {
-  completed: msg("Finished", { $context: "push alert kind: an agent finished its work" }),
-  failed: msg("Failed", { $context: "push alert kind: an agent's run failed" }),
-  approval: msg("Needs approval", { $context: "push alert kind" }),
-  input: msg("Needs input", { $context: "push alert kind" }),
+const KIND_ROWS: Readonly<Record<PushAlertKind, { label: string; subtitle: string }>> = {
+  approval: {
+    label: msg("Needs approval", { $context: "push alert kind" }),
+    subtitle: msg("An agent wants to run an action."),
+  },
+  input: {
+    label: msg("Needs input", { $context: "push alert kind" }),
+    subtitle: msg("An agent asked you a question."),
+  },
+  goal_blocked: {
+    label: msg("Goal blocked", { $context: "push alert kind" }),
+    subtitle: msg("A goal is stuck or out of budget."),
+  },
+  goal_completed: {
+    label: msg("Goal finished", { $context: "push alert kind" }),
+    subtitle: msg("An agent reached its goal."),
+  },
+  failed: {
+    label: msg("Failed", { $context: "push alert kind: an agent's run failed" }),
+    subtitle: msg("A run stopped with an error."),
+  },
+  completed: {
+    label: msg("Finished", { $context: "push alert kind: an agent finished its work" }),
+    subtitle: msg("Every time an agent finishes a run."),
+  },
 };
 
 export function SettingsNotificationsRouteScreen() {
@@ -124,7 +144,7 @@ function PushSettings() {
         <SettingsSwitchRow
           icon="bell.badge"
           label={gt("Push notifications")}
-          subtitle={gt("Get an alert when an agent finishes, fails or needs you.")}
+          subtitle={gt("Get an alert when an agent needs you, fails or reaches a goal.")}
           value={enabled}
           disabled={!preferencesReady || preparing}
           onValueChange={(value) => {
@@ -155,7 +175,8 @@ function PushSettings() {
           {PUSH_ALERT_KINDS.map((kind) => (
             <SettingsSwitchRow
               key={kind}
-              label={m(KIND_LABELS[kind])}
+              label={m(KIND_ROWS[kind].label)}
+              subtitle={m(KIND_ROWS[kind].subtitle)}
               value={kinds.includes(kind)}
               disabled={!preferencesReady}
               onValueChange={(value) => setKind(kind, value)}

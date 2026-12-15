@@ -227,6 +227,7 @@ export const make = Effect.gen(function* () {
       issues: true,
       linkedThreadRefreshes: true,
       issueLinkedThreads: true,
+      pushGoalAlerts: true,
       sideChats: true,
       vcsBranchStatus: true,
       inlineMessageContext: true,

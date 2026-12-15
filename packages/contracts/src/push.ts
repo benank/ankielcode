@@ -1,6 +1,14 @@
 import * as Schema from "effect/Schema";
 
-export const PushAlertKind = Schema.Literals(["completed", "failed", "approval", "input"]);
+/** Servers that predate a kind reject a registration naming it, so clients check its capability. */
+export const PushAlertKind = Schema.Literals([
+  "completed",
+  "failed",
+  "approval",
+  "input",
+  "goal_completed",
+  "goal_blocked",
+]);
 export type PushAlertKind = typeof PushAlertKind.Type;
 
 export const PushPlatform = Schema.Literals(["ios", "android"]);
@@ -9,7 +17,9 @@ export type PushPlatform = typeof PushPlatform.Type;
 export const PushApnsEnvironment = Schema.Literals(["sandbox", "production"]);
 export type PushApnsEnvironment = typeof PushApnsEnvironment.Type;
 
-const PushAlertKinds = Schema.Array(PushAlertKind).check(Schema.isMaxLength(4));
+const PushAlertKinds = Schema.Array(PushAlertKind).check(
+  Schema.isMaxLength(PushAlertKind.literals.length),
+);
 const PushLocale = Schema.String.check(Schema.isMaxLength(35));
 
 // The relay rejects a whole batch over one malformed delivery, so tokens and ids match its patterns.
