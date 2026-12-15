@@ -12,6 +12,7 @@ import {
   RunId,
   ThreadId,
 } from "@ankielcode/contracts";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -32,6 +33,7 @@ const instanceId = ProviderInstanceId.make("codex");
 const runId = RunId.make("run:1");
 const goalPhone = "a".repeat(64);
 const runPhone = "b".repeat(64);
+const messagePhone = "c".repeat(64);
 
 function makeThread(id: string): AgentAwarenessThread {
   const threadId = ThreadId.make(id);
@@ -107,13 +109,16 @@ const runCompleted = (threadId: string) =>
 interface Sent {
   readonly threadId: string;
   readonly kind: PushAlertKind;
-  readonly locKey: string;
+  readonly locKey?: string;
+  readonly title?: string;
+  readonly body?: string;
   readonly tokens: ReadonlyArray<string>;
 }
 
 function setup() {
   return Effect.gen(function* () {
     yield* TestClock.setTime(NOW);
+    const relayState = { configured: true, connected: true };
     const threads = new Map<string, AgentAwarenessThread>();
     const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
     const sent = yield* Queue.unbounded<Sent>();
@@ -141,24 +146,39 @@ function setup() {
             listActive: Effect.succeed([
               registration(goalPhone, ["completed", "goal_completed", "goal_blocked"]),
               registration(runPhone, ["completed", "failed"]),
+              registration(messagePhone, ["agent_message"]),
             ]),
             forgetTokens: () => Effect.void,
           }),
           Layer.mock(RelayTunnelService.RelayTunnelService)({
-            pushState: Effect.succeed({
-              availability: { apns: true, fcm: false },
-              readyAt: NOW - 1_000,
-            }),
+            getStatus: Effect.sync(() => ({
+              ...relayState,
+              relayOrigin: null,
+              routingMode: null,
+              hostId: null,
+              publicBaseUrl: null,
+              hasSecret: relayState.configured,
+              source: "file" as const,
+              lastError: null,
+            })),
+            pushState: Effect.sync(() =>
+              relayState.connected
+                ? { availability: { apns: true, fcm: false }, readyAt: NOW - 1_000 }
+                : null,
+            ),
             sendPush: (message: RelayPushMessage) => {
               const deliveries = message.deliveries as ReadonlyArray<RelayApnsPushDelivery>;
               const payload = deliveries[0]!.payload as {
-                aps: { alert: { "loc-key": string } };
+                aps: { alert: { "loc-key"?: string; title: string; body?: string } };
                 body: { threadId: string; kind: PushAlertKind };
               };
+              const { alert } = payload.aps;
               return Queue.offer(sent, {
                 threadId: payload.body.threadId,
                 kind: payload.body.kind,
-                locKey: payload.aps.alert["loc-key"],
+                ...(alert["loc-key"] === undefined
+                  ? { title: alert.title, body: alert.body! }
+                  : { locKey: alert["loc-key"] }),
                 tokens: deliveries.map((delivery) => delivery.token),
               }).pipe(
                 Effect.as({
@@ -183,7 +203,7 @@ function setup() {
         ),
       ),
     );
-    yield* Layer.build(layer);
+    const context = yield* Layer.build(layer);
     const emit = (...batch: ReadonlyArray<OrchestrationV2DomainEvent>) =>
       Queue.offerAll(events, batch);
     threads.set("sentinel", makeThread("sentinel"));
@@ -193,7 +213,8 @@ function setup() {
       yield* emit(goalEvent("sentinel", { status: "complete" }));
       assert.equal((yield* Queue.take(sent)).threadId, "sentinel");
     });
-    return { threads, emit, sent, expectNothingYet };
+    const push = Context.get(context, AgentAlertPush.AgentAlertPush);
+    return { threads, emit, sent, expectNothingYet, relayState, push };
   });
 }
 
@@ -293,6 +314,84 @@ it.effect("a run without a goal change still alerts every phone that wants compl
       kind: "completed",
       locKey: "ANKIEL_PUSH_COMPLETED",
       tokens: [goalPhone, runPhone],
+    });
+  }).pipe(Effect.scoped),
+);
+
+it.effect("an agent's message reaches only phones that take it, on the thread a tap opens", () =>
+  Effect.gen(function* () {
+    const { threads, sent, push } = yield* setup();
+    threads.set("t1", makeThread("t1"));
+    const child = makeThread("child");
+    threads.set("child", {
+      ...child,
+      lineage: {
+        ...child.lineage,
+        parentThreadId: ThreadId.make("t1"),
+        relationshipToParent: "subagent",
+      },
+    });
+    // A snooze holds back status alerts, not a message the user asked for.
+    threads.set("t1", {
+      ...makeThread("t1"),
+      snoozedUntil: DateTime.makeUnsafe(NOW + 60_000),
+      snoozedAt: DateTime.makeUnsafe(NOW),
+    });
+
+    assert.deepEqual(yield* push.sendMessage(ThreadId.make("child"), "Build finished"), {
+      sent: true,
+      delivered: 1,
+    });
+    assert.deepEqual(yield* Queue.take(sent), {
+      threadId: "t1",
+      kind: "agent_message",
+      title: "Title t1",
+      body: "Build finished",
+      tokens: [messagePhone],
+    });
+  }).pipe(Effect.scoped),
+);
+
+it.effect("an agent's message waits 30 seconds per thread and skips archived threads", () =>
+  Effect.gen(function* () {
+    const { threads, sent, push } = yield* setup();
+    threads.set("t1", makeThread("t1"));
+    threads.set("t2", makeThread("t2"));
+    assert.isTrue((yield* push.sendMessage(ThreadId.make("t1"), "one")).sent);
+    yield* Queue.take(sent);
+    assert.deepEqual(yield* push.sendMessage(ThreadId.make("t1"), "two"), {
+      sent: false,
+      reason: "rate_limited",
+      retryAfterSeconds: 30,
+    });
+    assert.isTrue((yield* push.sendMessage(ThreadId.make("t2"), "other thread")).sent);
+    yield* Queue.take(sent);
+    yield* TestClock.adjust("30 seconds");
+    assert.isTrue((yield* push.sendMessage(ThreadId.make("t1"), "three")).sent);
+    assert.equal((yield* Queue.take(sent)).body, "three");
+
+    threads.set("t2", { ...makeThread("t2"), archivedAt: DateTime.makeUnsafe(NOW) });
+    yield* TestClock.adjust("30 seconds");
+    assert.deepEqual(yield* push.sendMessage(ThreadId.make("t2"), "late"), {
+      sent: false,
+      reason: "thread_archived",
+    });
+  }).pipe(Effect.scoped),
+);
+
+it.effect("an agent's message says why the relay could not take it", () =>
+  Effect.gen(function* () {
+    const { threads, relayState, push } = yield* setup();
+    threads.set("t1", makeThread("t1"));
+    relayState.connected = false;
+    assert.deepEqual(yield* push.sendMessage(ThreadId.make("t1"), "hi"), {
+      sent: false,
+      reason: "relay_disconnected",
+    });
+    relayState.configured = false;
+    assert.deepEqual(yield* push.sendMessage(ThreadId.make("t1"), "hi"), {
+      sent: false,
+      reason: "relay_not_configured",
     });
   }).pipe(Effect.scoped),
 );

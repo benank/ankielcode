@@ -704,6 +704,7 @@ function summaryActionPriority(action: ToolGroupAction | AnkielMcpToolSummaryAct
     case "attachment-prepare":
     case "attachment-discard":
     case "attachment-send":
+    case "push-notification":
       return 0;
     case "other":
     case "update":

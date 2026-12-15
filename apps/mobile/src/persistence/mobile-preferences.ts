@@ -112,6 +112,8 @@ export interface Preferences {
   readonly pushNotificationsEnabled?: boolean;
   /** Alert kinds to push. Unset means the defaults, which leave out "completed". */
   readonly pushNotificationKinds?: readonly PushAlertKind[];
+  /** Pushes agents send when asked; kept apart from the list so older lists keep them on. Unset means on. */
+  readonly pushAgentMessagesEnabled?: boolean;
   readonly collapsedProjectGroups?: readonly string[];
   readonly dismissedDatabaseStorageNotices?: readonly string[];
   /** Hardware-keyboard Return behavior in the composer. */
@@ -199,6 +201,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     streamHapticsEnabled?: boolean;
     pushNotificationsEnabled?: boolean;
     pushNotificationKinds?: readonly PushAlertKind[];
+    pushAgentMessagesEnabled?: boolean;
     collapsedProjectGroups?: readonly string[];
     dismissedDatabaseStorageNotices?: readonly string[];
     composerEnterBehavior?: ComposerEnterBehavior;
@@ -281,6 +284,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (Array.isArray(parsed.pushNotificationKinds)) {
     preferences.pushNotificationKinds = parsed.pushNotificationKinds.filter(isPushAlertKind);
+  }
+  if (typeof parsed.pushAgentMessagesEnabled === "boolean") {
+    preferences.pushAgentMessagesEnabled = parsed.pushAgentMessagesEnabled;
   }
   if (Array.isArray(parsed.collapsedProjectGroups)) {
     preferences.collapsedProjectGroups = parsed.collapsedProjectGroups.filter(

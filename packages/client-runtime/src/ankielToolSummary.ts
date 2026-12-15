@@ -610,6 +610,23 @@ export function summarizeAnkielToolCalls(
           );
       break;
     }
+    case "push-notification": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg(
+              "{count, plural, one {Sent {count} push notification} other {Sent {count} push notifications}}",
+              { count },
+            ),
+          )
+        : resolve(
+            msg(
+              "{count, plural, one {Tried to send {count} push notification} other {Tried to send {count} push notifications}}",
+              { count },
+            ),
+          );
+      break;
+    }
     case "thread-list": {
       const count = selected.length;
       label = done

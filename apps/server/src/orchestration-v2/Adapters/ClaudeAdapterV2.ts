@@ -2832,6 +2832,7 @@ export const CLAUDE_READ_ONLY_ANKIEL_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = 
   "mcp__ankiel-code__html_preview",
   "mcp__ankiel-code__html_render",
   "mcp__ankiel-code__send_to_user",
+  "mcp__ankiel-code__send_push_notification",
   "mcp__ankiel-code__ankiel_submit_output",
 ];
 

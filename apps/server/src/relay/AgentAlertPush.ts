@@ -56,14 +56,43 @@ const COLLAPSE_PATTERN = /^[\x21-\x7e]{1,64}$/;
 const APNS_MAX_PAYLOAD_BYTES = 4096;
 /** A run can end moments before a queued follow-up or wake starts, so a completion waits this long. */
 const COMPLETION_CONFIRM_DELAY = "5 seconds";
+/** An agent's own pushes to one thread are spaced at least this far apart. */
+const AGENT_MESSAGE_INTERVAL_MS = 30_000;
 
-/** Pushes attention transitions (finished, failed, approval, input, goals) to registered phones. */
+/** Why `sendMessage` pushed nothing; the agent relays it to the user. */
+export type AgentMessageSkipReason =
+  | "relay_not_configured"
+  | "relay_disconnected"
+  | "push_unavailable"
+  | "no_registered_phone"
+  | "rate_limited"
+  | "thread_archived"
+  | "thread_not_found"
+  | "delivery_failed";
+
+export type AgentMessagePushResult =
+  | { readonly sent: true; readonly delivered: number }
+  | {
+      readonly sent: false;
+      readonly reason: AgentMessageSkipReason;
+      readonly retryAfterSeconds?: number;
+    };
+
+/** Pushes attention transitions (finished, failed, approval, input, goals) and agents' own messages to registered phones. */
 export class AgentAlertPush extends Context.Service<
   AgentAlertPush,
   {
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
     /** Waits until every thread queued so far has been checked and its pushes answered. */
     readonly drain: Effect.Effect<void>;
+    /**
+     * Pushes an agent's own message to phones that take `agent_message`, on the listed thread a
+     * tap opens. The user asked for it, so a snooze does not hold it back.
+     */
+    readonly sendMessage: (
+      threadId: ThreadId,
+      message: string,
+    ) => Effect.Effect<AgentMessagePushResult>;
   }
 >()("@ankielcode/server/relay/AgentAlertPush") {}
 
@@ -193,12 +222,16 @@ function apnsPayload(input: {
   readonly threadId: ThreadId;
   readonly title: string;
   readonly kind: PushAlertKind;
+  readonly message: string | null;
   readonly action: AlertAction | null;
 }) {
-  const { environmentId, threadId, title, kind, action } = input;
+  const { environmentId, threadId, title, kind, message, action } = input;
   return {
     aps: {
-      alert: { title, "loc-key": `ANKIEL_PUSH_${kind.toUpperCase()}` },
+      alert:
+        message === null
+          ? { title, "loc-key": `ANKIEL_PUSH_${kind.toUpperCase()}` }
+          : { title, body: message },
       sound: "default",
       "thread-id": `${environmentId}/${threadId}`,
       // The app has no time-sensitive entitlement, so every alert is "active".
@@ -214,11 +247,22 @@ function apnsPayload(input: {
   };
 }
 
+/** Cuts the agent's message until the whole payload fits, since titles and ids also take room. */
+function fittedApnsPayload(input: Parameters<typeof apnsPayload>[0]) {
+  let payload = apnsPayload(input);
+  const codePoints = Array.from(input.message ?? "");
+  let keep = codePoints.length;
+  while (utf8Length(JSON.stringify(payload)) > APNS_MAX_PAYLOAD_BYTES && keep > 0) {
+    keep = Math.floor(keep * 0.9);
+    payload = apnsPayload({ ...input, message: `${codePoints.slice(0, keep).join("")}…` });
+  }
+  return payload;
+}
+
 /**
- * The phone localizes the body; the app must define these APNs `loc-key`s: ANKIEL_PUSH_COMPLETED,
- * ANKIEL_PUSH_FAILED, ANKIEL_PUSH_APPROVAL, ANKIEL_PUSH_INPUT, ANKIEL_PUSH_GOAL_COMPLETED,
- * ANKIEL_PUSH_GOAL_BLOCKED. The tap handler's ids sit under `body` on iOS, the only part of a
- * remote push expo-notifications exposes as `data`.
+ * Agent messages carry their own body; for other kinds the app defines the `ANKIEL_PUSH_<KIND>`
+ * APNs `loc-key` the phone localizes. The tap handler's ids sit under `body` on iOS, the only part
+ * of a remote push expo-notifications exposes as `data`.
  */
 function buildPushDelivery(input: {
   readonly registration: PushRegistry.PushRegistration;
@@ -226,11 +270,14 @@ function buildPushDelivery(input: {
   readonly threadId: ThreadId;
   readonly title: string;
   readonly kind: PushAlertKind;
+  readonly message: string | null;
   readonly action: AlertAction | null;
 }): RelayPushDelivery {
-  const { registration, environmentId, threadId, kind } = input;
+  const { registration, environmentId, threadId, kind, message } = input;
   const title = truncateTitle(input.title);
-  const collapse = COLLAPSE_PATTERN.test(threadId) ? threadId : undefined;
+  // An agent's message stays on the lock screen; the thread's later alerts must not replace it.
+  const collapse =
+    kind !== "agent_message" && COLLAPSE_PATTERN.test(threadId) ? threadId : undefined;
   const urgent = kind === "approval" || kind === "input";
   if (registration.platform === "ios") {
     const actionable = input.action ? apnsPayload({ ...input, title }) : null;
@@ -244,7 +291,7 @@ function buildPushDelivery(input: {
       token: registration.token,
       topic: registration.appId,
       environment: registration.apnsEnvironment ?? "production",
-      payload: actionablePayload ?? apnsPayload({ ...input, title, action: null }),
+      payload: actionablePayload ?? fittedApnsPayload({ ...input, title, action: null }),
       pushType: "alert",
       priority: 10,
       ...(collapse ? { collapseId: collapse } : {}),
@@ -253,7 +300,7 @@ function buildPushDelivery(input: {
   return {
     platform: "fcm",
     token: registration.token,
-    data: { kind, title, environmentId, threadId },
+    data: { kind, title, environmentId, threadId, ...(message === null ? {} : { message }) },
     priority: urgent ? "high" : "normal",
     ...(collapse ? { collapseKey: collapse } : {}),
   };
@@ -292,6 +339,7 @@ const make = Effect.gen(function* () {
   const heldCompletions = new Set<ThreadId>();
   const confirming = new Map<ThreadId, PendingConfirmation>();
   const queued = new Set<ThreadId>();
+  const lastAgentMessageAt = new Map<ThreadId, number>();
   let pushSequence = 0;
 
   const usablePushState = relay.pushState.pipe(
@@ -405,6 +453,40 @@ const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => null),
   );
 
+  /** Hands deliveries to the relay in batches; null when the tunnel dropped before any answer. */
+  const sendDeliveries = Effect.fnUntraced(function* (
+    kind: PushAlertKind,
+    deliveries: ReadonlyArray<RelayPushDelivery>,
+  ) {
+    let delivered: number | null = null;
+    for (let offset = 0; offset < deliveries.length; offset += RELAY_PUSH_BATCH_SIZE) {
+      const pushId = `alert-${startedAt}-${++pushSequence}`;
+      const result = yield* relay.sendPush({
+        type: "push",
+        pushId,
+        deliveries: deliveries.slice(offset, offset + RELAY_PUSH_BATCH_SIZE),
+      });
+      if (result === null) {
+        yield* Effect.logInfo("agent alert push dropped; relay tunnel unavailable", { pushId });
+        return delivered;
+      }
+      const unregistered = result.results.flatMap((entry) =>
+        entry.unregistered === true ? [entry.token] : [],
+      );
+      yield* registry.forgetTokens(unregistered);
+      const summary = summarizeResult(result);
+      delivered = (delivered ?? 0) + summary.delivered;
+      yield* Effect.logInfo("agent alert push answered", {
+        kind,
+        unregistered: unregistered.length,
+        ...summary,
+      });
+      // Later batches would meet the same refusal.
+      if (result.error !== undefined) return delivered;
+    }
+    return delivered;
+  });
+
   const dispatch = Effect.fn("AgentAlertPush.dispatch")(function* (
     alert: Alert,
     availability: RelayPushAvailability,
@@ -435,39 +517,20 @@ const make = Effect.gen(function* () {
       alert.request !== null && recipients.some((registration) => registration.platform === "ios")
         ? yield* readAlertAction(alert.request)
         : null;
-    const deliveries = recipients.map((registration) =>
-      buildPushDelivery({
-        registration,
-        environmentId,
-        threadId: alert.target.id,
-        title: alert.target.title,
-        kind: alert.kind,
-        action,
-      }),
+    yield* sendDeliveries(
+      alert.kind,
+      recipients.map((registration) =>
+        buildPushDelivery({
+          registration,
+          environmentId,
+          threadId: alert.target.id,
+          title: alert.target.title,
+          kind: alert.kind,
+          message: null,
+          action,
+        }),
+      ),
     );
-    for (let offset = 0; offset < deliveries.length; offset += RELAY_PUSH_BATCH_SIZE) {
-      const pushId = `alert-${startedAt}-${++pushSequence}`;
-      const result = yield* relay.sendPush({
-        type: "push",
-        pushId,
-        deliveries: deliveries.slice(offset, offset + RELAY_PUSH_BATCH_SIZE),
-      });
-      if (result === null) {
-        yield* Effect.logInfo("agent alert push dropped; relay tunnel unavailable", { pushId });
-        return;
-      }
-      const unregistered = result.results.flatMap((entry) =>
-        entry.unregistered === true ? [entry.token] : [],
-      );
-      yield* registry.forgetTokens(unregistered);
-      yield* Effect.logInfo("agent alert push answered", {
-        kind: alert.kind,
-        unregistered: unregistered.length,
-        ...summarizeResult(result),
-      });
-      // Later batches would meet the same refusal.
-      if (result.error !== undefined) return;
-    }
   });
 
   // Annotated: the worker below calls back into this, which inference cannot follow.
@@ -578,6 +641,7 @@ const make = Effect.gen(function* () {
       heldCompletions.delete(event.threadId);
       goalAlertedRun.delete(event.threadId);
       pendingGoals.delete(event.threadId);
+      lastAgentMessageAt.delete(event.threadId);
       if (event.type === "thread.deleted") goalStates.delete(event.threadId);
       return Effect.void;
     }
@@ -605,7 +669,75 @@ const make = Effect.gen(function* () {
     );
   });
 
-  return AgentAlertPush.of({ start, drain: worker.drain });
+  const sendMessage = Effect.fn("AgentAlertPush.sendMessage")(
+    function* (threadId: ThreadId, message: string) {
+      const caller = yield* readThread(threadId);
+      if (caller === null) return { sent: false, reason: "thread_not_found" } as const;
+      const target = isListedThreadLineage(caller.lineage)
+        ? caller
+        : yield* findListedAncestor(caller);
+      if (target === null) return { sent: false, reason: "thread_not_found" } as const;
+      if (target.archivedAt !== null) return { sent: false, reason: "thread_archived" } as const;
+      const push = yield* usablePushState;
+      if (push === null) {
+        const status = yield* relay.getStatus;
+        const reason = !status.configured
+          ? "relay_not_configured"
+          : !status.connected
+            ? "relay_disconnected"
+            : "push_unavailable";
+        return { sent: false, reason } as const;
+      }
+      const seenTokens = new Set<string>();
+      const recipients = (yield* registry.listActive).filter((registration) => {
+        const available =
+          registration.platform === "ios" ? push.availability.apns : push.availability.fcm;
+        if (!available || !registration.kinds.includes("agent_message")) return false;
+        if (seenTokens.has(registration.token)) return false;
+        seenTokens.add(registration.token);
+        return true;
+      });
+      if (recipients.length === 0) return { sent: false, reason: "no_registered_phone" } as const;
+      const now = yield* Clock.currentTimeMillis;
+      const last = lastAgentMessageAt.get(target.id);
+      if (last !== undefined && now - last < AGENT_MESSAGE_INTERVAL_MS) {
+        return {
+          sent: false,
+          reason: "rate_limited",
+          retryAfterSeconds: Math.ceil((last + AGENT_MESSAGE_INTERVAL_MS - now) / 1000),
+        } as const;
+      }
+      lastAgentMessageAt.set(target.id, now);
+      const delivered = yield* sendDeliveries(
+        "agent_message",
+        recipients.map((registration) =>
+          buildPushDelivery({
+            registration,
+            environmentId,
+            threadId: target.id,
+            title: target.title,
+            kind: "agent_message",
+            message,
+            action: null,
+          }),
+        ),
+      );
+      if (delivered !== null && delivered > 0) return { sent: true, delivered } as const;
+      // Nothing reached a phone, so a retry should not wait out the interval.
+      lastAgentMessageAt.delete(target.id);
+      return delivered === null
+        ? ({ sent: false, reason: "relay_disconnected" } as const)
+        : ({ sent: false, reason: "delivery_failed" } as const);
+    },
+    (effect) =>
+      Effect.catch(effect, (error) =>
+        Effect.logWarning("agent message push failed", { error: error._tag }).pipe(
+          Effect.as({ sent: false, reason: "delivery_failed" } as const),
+        ),
+      ),
+  );
+
+  return AgentAlertPush.of({ start, drain: worker.drain, sendMessage });
 });
 
 export const layer = Layer.effect(

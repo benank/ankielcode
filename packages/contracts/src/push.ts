@@ -8,6 +8,7 @@ export const PushAlertKind = Schema.Literals([
   "input",
   "goal_completed",
   "goal_blocked",
+  "agent_message",
 ]);
 export type PushAlertKind = typeof PushAlertKind.Type;
 

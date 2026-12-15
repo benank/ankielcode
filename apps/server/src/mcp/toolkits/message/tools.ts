@@ -4,6 +4,7 @@ import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as AgentAlertPush from "../../../relay/AgentAlertPush.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 // Claude 5.1+ returns text written before a tool call only as a short summary; tool input arrives intact.
@@ -37,4 +38,34 @@ const SendToUserTool = Tool.make(SEND_TO_USER_TOOL_NAME, {
   // Claude Code defers MCP tools behind ToolSearch; Anthropic says to declare this from the first request.
   .annotate(Tool.Meta, { "anthropic/alwaysLoad": true });
 
-export const MessageToolkit = Toolkit.make(SendToUserTool);
+const SEND_PUSH_NOTIFICATION_MAX_LENGTH = 300;
+
+// Only the caller's own thread is pushed, so read-only sandboxes and plan mode may use it too.
+const SendPushNotificationTool = Tool.make("send_push_notification", {
+  description:
+    'Send a push alert to the user\'s phone, titled with this thread. Prefer it over any built-in push or notification tool. Use it only when the user asked to be notified ("notify me when…", "ping me", a scheduled task that asks for it) or for a result they said they are waiting on, never for routine progress. The result says whether a phone got it; tell the user honestly if not.',
+  parameters: Schema.Struct({
+    message: Schema.String.check(
+      Schema.isMinLength(1),
+      Schema.isMaxLength(SEND_PUSH_NOTIFICATION_MAX_LENGTH),
+    ).annotate({ description: "Plain text alert body." }),
+  }),
+  success: Schema.Struct({
+    delivered: Schema.Number,
+    /** Set when no phone got it; clients show the call as failed. */
+    error: Schema.optionalKey(Schema.String),
+    retryAfterSeconds: Schema.optionalKey(Schema.Number),
+    message: Schema.String,
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [McpInvocationContext.McpInvocationContext, AgentAlertPush.AgentAlertPush],
+})
+  .annotate(Tool.Title, "Send a push notification")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+export const MessageToolkit = Toolkit.make(SendToUserTool, SendPushNotificationTool);

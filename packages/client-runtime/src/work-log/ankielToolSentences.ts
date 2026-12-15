@@ -696,4 +696,12 @@ const ANKIEL_TOOL_SENTENCES: ReadonlyMap<string, AnkielToolSentence> = new Map<
       ),
     },
   ],
+  [
+    "Send\nSending\nSent\na push notification",
+    {
+      detail: msg(
+        "{status, select, inProgress {Sending a push notification} completed {Sent a push notification} failed {Failed to send a push notification} declined {Declined to send a push notification} stopped {Stopped sending a push notification} other {Sending a push notification}}",
+      ),
+    },
+  ],
 ]);

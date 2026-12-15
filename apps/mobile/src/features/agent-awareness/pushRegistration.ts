@@ -138,15 +138,17 @@ export function installPushRegistration(): () => void {
     const locale = getActiveLocale();
     const configs = appAtomRegistry.get(environmentServerConfigsAtom);
     const connected = new Set(appAtomRegistry.get(connectedEnvironmentIdsAtom));
-    // A config that has not loaded yet leaves "goal" out; its arrival changes the target.
-    const due = state.take(connected, (environmentId) =>
-      pushTarget({
+    // A config that has not loaded yet leaves newer kinds out; its arrival changes the target.
+    const due = state.take(connected, (environmentId) => {
+      const capabilities = configs.get(environmentId)?.environment.capabilities;
+      return pushTarget({
         preferenceKey,
         device,
         locale,
-        goalAlerts: configs.get(environmentId)?.environment.capabilities.pushGoalAlerts === true,
-      }),
-    );
+        goalAlerts: capabilities?.pushGoalAlerts === true,
+        agentMessages: capabilities?.pushAgentMessages === true,
+      });
+    });
     for (const { environmentId, target } of due) {
       void send(environmentId, target.key, target.input);
     }

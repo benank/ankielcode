@@ -9,13 +9,17 @@ import {
 import { routeAgentNotificationResponseOnce, threadDeepLinkOnScreen } from "./notificationPayload";
 import { consumeLastAgentNotificationResponse } from "./notificationResponseConsumer";
 
+let threadOnScreen: string | null = null;
+
 /** Called with the workspace pathname on every root navigation state change. */
 export function setAgentNotificationPathname(pathname: string): void {
-  setAndroidThreadOnScreen(threadDeepLinkOnScreen(pathname));
+  threadOnScreen = threadDeepLinkOnScreen(pathname);
+  setAndroidThreadOnScreen(threadOnScreen);
 }
 
 /**
- * App-lifetime notification routing: agent alerts stay quiet in the foreground, and taps
+ * App-lifetime notification routing: agent alerts stay quiet in the foreground (an agent's own
+ * message only on its thread), and taps
  * (including the cold-start tap) open the notification's deep link through `navigate`. A button
  * (Approve, Deny, Reply) opens the same thread and then sends its answer there.
  */
@@ -23,7 +27,7 @@ export function installAgentNotificationNavigation(navigate: (href: string) => v
   const handledResponseIds = new Set<string>();
   Notifications.setNotificationHandler({
     handleNotification: (notification) =>
-      Promise.resolve(foregroundNotificationBehavior(notification)),
+      Promise.resolve(foregroundNotificationBehavior(notification, threadOnScreen)),
   });
 
   const disposeCategories = installAgentNotificationCategories();

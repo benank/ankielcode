@@ -61,7 +61,8 @@ export type AnkielMcpToolSummaryAction =
   | "device"
   | "html-preview"
   | "html-render"
-  | "send-to-user";
+  | "send-to-user"
+  | "push-notification";
 
 export interface AnkielMcpToolDefinition {
   readonly displayName: string;
@@ -349,6 +350,10 @@ const ANKIEL_MCP_TOOLS: Readonly<Record<string, AnkielMcpToolDefinition>> = {
   html_preview: tool(["Preview", "Previewing", "Previewed", "an HTML page"], "html-preview"),
   html_render: tool(["Render", "Rendering", "Rendered", "an HTML page"], "html-render"),
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
+  send_push_notification: tool(
+    ["Send", "Sending", "Sent", "a push notification"],
+    "push-notification",
+  ),
 };
 
 export const ANKIEL_MCP_TOOL_NAMES: ReadonlySet<string> = new Set(Object.keys(ANKIEL_MCP_TOOLS));

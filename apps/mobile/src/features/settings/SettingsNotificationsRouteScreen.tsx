@@ -31,6 +31,12 @@ import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 
 const KIND_ROWS: Readonly<Record<PushAlertKind, { label: string; subtitle: string }>> = {
+  agent_message: {
+    label: msg("Agent messages", {
+      $context: "push alert kind: a message an agent sends when asked",
+    }),
+    subtitle: msg("When you ask an agent to notify you."),
+  },
   approval: {
     label: msg("Needs approval", { $context: "push alert kind" }),
     subtitle: msg("An agent wants to run an action."),
@@ -130,9 +136,15 @@ function PushSettings() {
   };
 
   const setKind = (kind: PushAlertKind, on: boolean) => {
+    if (kind === "agent_message") {
+      void savePreferences({ pushAgentMessagesEnabled: on });
+      return;
+    }
     const next = on ? [...kinds, kind] : kinds.filter((candidate) => candidate !== kind);
     void savePreferences({
-      pushNotificationKinds: PUSH_ALERT_KINDS.filter((value) => next.includes(value)),
+      pushNotificationKinds: PUSH_ALERT_KINDS.filter(
+        (value) => value !== "agent_message" && next.includes(value),
+      ),
     });
   };
 

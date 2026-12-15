@@ -187,6 +187,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   issueLinkedThreads: Schema.optionalKey(Schema.Boolean),
   /** Accepts the `goal_completed` and `goal_blocked` push alert kinds; older servers reject a registration naming either. */
   pushGoalAlerts: Schema.optionalKey(Schema.Boolean),
+  /** Accepts the `agent_message` push alert kind, which agents send with `send_push_notification`. */
+  pushAgentMessages: Schema.optionalKey(Schema.Boolean),
 });
 export type ExecutionEnvironmentCapabilities = typeof ExecutionEnvironmentCapabilities.Type;
 

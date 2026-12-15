@@ -4,6 +4,7 @@ import type { Preferences } from "../../persistence/mobile-preferences";
 
 /** Every kind, in the order Settings lists them. */
 export const PUSH_ALERT_KINDS: readonly PushAlertKind[] = [
+  "agent_message",
   "approval",
   "input",
   "goal_blocked",
@@ -22,11 +23,17 @@ const DEFAULT_PUSH_ALERT_KINDS: readonly PushAlertKind[] = PUSH_ALERT_KINDS.filt
 /** The server caps the locale at 35 characters. */
 const MAX_LOCALE_LENGTH = 35;
 
+/**
+ * Agents send these only when asked, so they stay on unless turned off, including for a saved
+ * list that predates them.
+ */
 export function pushAlertKinds(preferences: Preferences): readonly PushAlertKind[] {
-  const chosen = preferences.pushNotificationKinds;
-  return chosen === undefined
-    ? DEFAULT_PUSH_ALERT_KINDS
-    : PUSH_ALERT_KINDS.filter((kind) => chosen.includes(kind));
+  const chosen = preferences.pushNotificationKinds ?? DEFAULT_PUSH_ALERT_KINDS;
+  return PUSH_ALERT_KINDS.filter((kind) =>
+    kind === "agent_message"
+      ? preferences.pushAgentMessagesEnabled !== false
+      : chosen.includes(kind),
+  );
 }
 
 /**
@@ -57,6 +64,8 @@ export function pushTarget(input: {
   readonly locale: string;
   /** The server's `pushGoalAlerts` capability; older servers reject a registration naming a goal kind. */
   readonly goalAlerts: boolean;
+  /** The server's `pushAgentMessages` capability, likewise for `agent_message`. */
+  readonly agentMessages: boolean;
 }): PushTarget | null {
   const { preferenceKey, device } = input;
   if (preferenceKey === "unset") return null;
@@ -67,7 +76,8 @@ export function pushTarget(input: {
     .slice("on:".length)
     .split(",")
     .filter(isPushAlertKind)
-    .filter((kind) => input.goalAlerts || !GOAL_ALERT_KINDS.includes(kind));
+    .filter((kind) => input.goalAlerts || !GOAL_ALERT_KINDS.includes(kind))
+    .filter((kind) => input.agentMessages || kind !== "agent_message");
   const locale = input.locale.slice(0, MAX_LOCALE_LENGTH);
   return {
     key: [device.token, device.apnsEnvironment, kinds.join(","), locale].join("|"),

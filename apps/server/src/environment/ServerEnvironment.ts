@@ -228,6 +228,7 @@ export const make = Effect.gen(function* () {
       linkedThreadRefreshes: true,
       issueLinkedThreads: true,
       pushGoalAlerts: true,
+      pushAgentMessages: true,
       sideChats: true,
       vcsBranchStatus: true,
       inlineMessageContext: true,

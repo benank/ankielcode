@@ -62,7 +62,7 @@ function encodeThreadDeepLink(input: {
   }
 }
 
-function normalizeThreadDeepLink(value: string): string | null {
+export function normalizeThreadDeepLink(value: string): string | null {
   if (
     value.trim() !== value ||
     value.startsWith("//") ||
@@ -93,6 +93,12 @@ export function threadDeepLinkOnScreen(pathname: string): string | null {
     return null;
   }
   return `/threads/${match[1]}/${match[2]}`;
+}
+
+/** The alert kind the server sent, such as `agent_message`. */
+export function extractAgentNotificationKind(response: unknown): string | null {
+  const kind = dataFromNotificationResponse(response)?.kind;
+  return typeof kind === "string" ? kind : null;
 }
 
 export function extractAgentNotificationDeepLink(response: unknown): string | null {
