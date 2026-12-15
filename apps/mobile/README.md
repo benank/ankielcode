@@ -94,6 +94,16 @@ Build and install a self-contained Release app that does not need Metro:
 vp run ios:release
 ```
 
+With a paid Apple Developer team, set `ANKIEL_APPLE_TEAM_ID` and, since the shipped bundle
+identifiers belong to another team, a bundle identifier your team can register. Unlike a Personal
+Team build, this keeps push notifications, widgets and the share extension:
+
+```bash
+ANKIEL_APPLE_TEAM_ID=ABCDE12345 \
+ANKIEL_IOS_BUNDLE_ID=com.example.ankielcode \
+vp run ios:release
+```
+
 The Personal Team equivalent also needs a unique bundle identifier:
 
 ```bash

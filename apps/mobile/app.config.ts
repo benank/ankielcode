@@ -23,6 +23,8 @@ const easOwner = repoEnv.ANKIEL_EAS_OWNER?.trim() || undefined;
 const appleTeamId = repoEnv.ANKIEL_APPLE_TEAM_ID?.trim() || undefined;
 
 const personalTeamBundleIdentifier = repoEnv.ANKIEL_IOS_PERSONAL_TEAM_BUNDLE_ID?.trim();
+// A paid team can't register the shipped bundle ids, so it signs its full-capability build under its own.
+const customBundleIdentifier = repoEnv.ANKIEL_IOS_BUNDLE_ID?.trim() || undefined;
 const IOS_BUNDLE_IDENTIFIER_PATTERN = /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
 
 const fromRepoRoot = (relativePath: string) => `../../${relativePath}`;
@@ -35,6 +37,12 @@ if (
 ) {
   throw new Error(
     "ANKIEL_IOS_PERSONAL_TEAM_BUNDLE_ID must be a reverse-DNS identifier such as com.example.ankielcode when ANKIEL_IOS_PERSONAL_TEAM=1.",
+  );
+}
+
+if (customBundleIdentifier && !IOS_BUNDLE_IDENTIFIER_PATTERN.test(customBundleIdentifier)) {
+  throw new Error(
+    "ANKIEL_IOS_BUNDLE_ID must be a reverse-DNS identifier such as com.example.ankielcode.",
   );
 }
 
@@ -111,7 +119,7 @@ function resolveAppVariant(value: string | undefined): AppVariant {
 const variant = VARIANT_CONFIG[APP_VARIANT];
 const iosBundleIdentifier = isIosPersonalTeamBuild
   ? personalTeamBundleIdentifier!
-  : variant.iosBundleIdentifier;
+  : (customBundleIdentifier ?? variant.iosBundleIdentifier);
 
 const geistFonts = {
   regular: "@expo-google-fonts/geist/400Regular/Geist_400Regular.ttf",
