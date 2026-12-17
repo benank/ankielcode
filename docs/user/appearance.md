@@ -31,8 +31,9 @@ applies to the desktop client.
 
 ## Math
 
-Turn on **Render math** in **Settings → Appearance** to typeset LaTeX in messages and Markdown
-previews on desktop and mobile. It reads `$…$`, `$$…$$`, `\(…\)`, and `\[…\]`, outside of code.
+Desktop and mobile typeset LaTeX in messages and Markdown previews by default. To see the source,
+turn off **Render math** in **Settings → Appearance**. Outside code, use
+`$…$`, `$$…$$`, `\(…\)`, and `\[…\]`.
 Fenced `math` blocks also render. Formulas work in tables, including absolute-value bars.
 Dollar amounts such as `$5 and $10` stay text; write `\$` to keep any other dollar sign literal.
 Wide formulas scroll horizontally while the surrounding text wraps. Copying a formula or
