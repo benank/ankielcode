@@ -1,3 +1,7 @@
+// @effect-diagnostics nodeBuiltinImport:off -- the test reads the stored upload directly.
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+
 import { expect, it } from "@effect/vitest";
 import { describe, vi } from "vite-plus/test";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -12,6 +16,7 @@ import * as Path from "effect/Path";
 import { Etag, HttpClient, HttpClientRequest, HttpRouter, HttpServerResponse } from "effect/http";
 import { openMediaFile } from "./assets/MediaFile.ts";
 import {
+  ATTACHMENT_UPLOAD_CHUNK_BYTES,
   EnvironmentHttpApi,
   EnvironmentId,
   ORCHESTRATION_PROTOCOL_HEADER,
@@ -28,6 +33,9 @@ import {
 } from "@ankielcode/shared/desktopReadinessProof";
 
 import * as ServerConfig from "./config.ts";
+import * as AssetSigner from "./assets/AssetSigner.ts";
+import { issueAttachmentUploadUrl } from "./assets/AttachmentUpload.ts";
+import * as DocumentText from "./provider/DocumentText.ts";
 
 import { assetResponseHeaders, assetFileResponse, downloadContentDisposition } from "./http.ts";
 import * as ServerHttp from "./http.ts";
@@ -298,6 +306,121 @@ describe("video asset byte ranges", () => {
       expect(response.headers.get("cache-control")).toBe("private, no-store");
       expect(response.headers.get("accept-ranges")).toBe("bytes");
     }).pipe(Effect.provide(layerFileResponse)),
+  );
+});
+
+describe("attachment upload route", () => {
+  const buildUploadServices = Layer.build(
+    AssetSigner.layer.pipe(
+      Layer.provideMerge(ServerSecretStore.layer),
+      Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "ankiel-upload-route-" })),
+      Layer.provideMerge(DocumentText.layer),
+      Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    ),
+  );
+  it.live("answers a stale 8 MiB chunk over a real socket without reading it", () =>
+    Effect.gen(function* () {
+      const context = yield* buildUploadServices;
+      const services = yield* Layer.build(
+        HttpRouter.serve(
+          ServerHttp.layerAttachmentUploadRoute.pipe(
+            Layer.provideMerge(Layer.succeedContext(context)),
+          ),
+          { disableListenLog: true, disableLogger: true },
+        ).pipe(
+          Layer.provideMerge(NodeHttpServer.layerTest),
+          Layer.provide(Layer.succeedContext(context)),
+        ),
+      );
+      const client = Context.get(services, HttpClient.HttpClient);
+      const chunk = new Uint8Array(ATTACHMENT_UPLOAD_CHUNK_BYTES);
+      const issued = yield* issueAttachmentUploadUrl({
+        type: "file",
+        name: "clip.mp4",
+        mimeType: "video/mp4",
+        sizeBytes: chunk.byteLength * 2,
+      }).pipe(Effect.provide(context));
+      const post = Effect.fnUntraced(function* (offset: number) {
+        const response = yield* client.execute(
+          HttpClientRequest.post(`${issued.relativeUrl}?offset=${offset}`).pipe(
+            HttpClientRequest.bodyUint8Array(chunk),
+          ),
+        );
+        return {
+          status: response.status,
+          body: response.status === 204 ? null : yield* response.json,
+        };
+      });
+
+      expect(yield* post(0)).toEqual({ status: 200, body: { offset: chunk.byteLength } });
+      expect(yield* post(0)).toEqual({ status: 409, body: { offset: chunk.byteLength } });
+      expect(yield* post(chunk.byteLength)).toEqual({ status: 204, body: null });
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("uploads in offset-addressed chunks and still accepts one whole-file POST", () =>
+    Effect.gen(function* () {
+      const context = yield* buildUploadServices;
+      const { handler, dispose } = HttpRouter.toWebHandler(
+        // Request handlers read their services from the app's own context.
+        ServerHttp.layerAttachmentUploadRoute.pipe(
+          Layer.provideMerge(Layer.succeedContext(context)),
+        ),
+        { disableLogger: true },
+      );
+      yield* Effect.addFinalizer(() => Effect.promise(dispose));
+      const issue = (sizeBytes: number) =>
+        issueAttachmentUploadUrl({
+          type: "file",
+          name: "clip.mp4",
+          mimeType: "video/mp4",
+          sizeBytes,
+        }).pipe(Effect.provide(context));
+      const post = (url: string, bytes: Uint8Array, contentLength = bytes.byteLength) =>
+        Effect.promise(async () => {
+          const response = await handler(
+            new Request(`http://127.0.0.1${url}`, {
+              method: "POST",
+              headers: { "content-length": String(contentLength) },
+              body: bytes,
+            }),
+          );
+          const isJson = response.headers.get("content-type")?.includes("json") === true;
+          return {
+            status: response.status,
+            body: isJson ? ((await response.json()) as unknown) : null,
+          };
+        });
+
+      const chunked = yield* issue(5);
+      expect(yield* post(`${chunked.relativeUrl}?offset=0`, new Uint8Array(3))).toEqual({
+        status: 200,
+        body: { offset: 3 },
+      });
+      expect(yield* post(`${chunked.relativeUrl}?offset=0`, new Uint8Array(2))).toEqual({
+        status: 409,
+        body: { offset: 3 },
+      });
+      expect((yield* post(`${chunked.relativeUrl}?offset=3`, new Uint8Array(2), 3)).status).toBe(
+        400,
+      );
+      expect((yield* post(`${chunked.relativeUrl}?offset=-1`, new Uint8Array(2))).status).toBe(400);
+      expect(yield* post(`${chunked.relativeUrl}?offset=3`, new Uint8Array(2))).toEqual({
+        status: 204,
+        body: null,
+      });
+      expect(yield* post(`${chunked.relativeUrl}?offset=3`, new Uint8Array(2))).toEqual({
+        status: 409,
+        body: { offset: 5 },
+      });
+
+      const whole = yield* issue(4);
+      expect((yield* post(whole.relativeUrl, new Uint8Array([1, 2, 3, 4]))).status).toBe(204);
+      const config = Context.get(context, ServerConfig.ServerConfig);
+      expect(
+        NodeFS.readFileSync(NodePath.join(config.attachmentsDir, `${whole.attachmentId}.mp4`)),
+      ).toEqual(Buffer.from([1, 2, 3, 4]));
+    }).pipe(Effect.scoped),
   );
 });
 

@@ -9,7 +9,9 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 const { WebSocketServer } = NodeWS;
 
 import {
+  BINARY_FRAME_HTTP_REQ_BODY,
   buildHostTunnelWsUrl,
+  encodeBinaryFrame,
   buildPublicRelayBaseUrl,
   formatRelaySetupString,
   parseRelaySetupString,
@@ -178,9 +180,18 @@ describe("relayProtocol", () => {
     );
 
     // Local target HTTP + WS server (simulates Ankiel Code server on loopback)
+    const localUploads: string[] = [];
     const localServer = NodeHttp.createServer((req, res) => {
       const chunks: Buffer[] = [];
-      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("data", (c: Buffer) => {
+        chunks.push(c);
+        if (req.url === "/upload") localUploads.push("data");
+        notifyWaiters();
+      });
+      req.on("close", () => {
+        if (!req.complete) localUploads.push("aborted");
+        notifyWaiters();
+      });
       req.on("end", () => {
         res.writeHead(200, { "content-type": "application/json" });
         res.end(
@@ -327,6 +338,25 @@ describe("relayProtocol", () => {
       };
       expect(bodyJson.url).toBe("/api/test?a=1");
       expect(bodyJson.trustedPrefix).toBe(`/h/${identity.hostId}`);
+
+      // An upload chunk the relay abandons ends locally instead of waiting for more body.
+      const uploadId = crypto.randomUUID();
+      hostSocket!.send(
+        JSON.stringify({
+          type: "http_request",
+          reqId: uploadId,
+          method: "POST",
+          path: "/upload",
+          headers: [],
+          hasBody: true,
+        }),
+      );
+      hostSocket!.send(
+        encodeBinaryFrame(BINARY_FRAME_HTTP_REQ_BODY, uploadId, new Uint8Array([1, 2, 3])),
+      );
+      await waitForCondition(() => localUploads.includes("data"));
+      hostSocket!.send(JSON.stringify({ type: "http_request_abort", reqId: uploadId }));
+      await waitForCondition(() => localUploads.includes("aborted"));
 
       // Trigger tunneled WS message
       const connId = crypto.randomUUID();

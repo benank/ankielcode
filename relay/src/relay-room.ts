@@ -55,14 +55,16 @@ type SocketAttachment =
 interface PendingHttpRequest {
   readonly reqId: string;
   readonly resolveResponse: (response: Response) => void;
-  readonly timer: ReturnType<typeof setTimeout>;
+  timer: ReturnType<typeof setTimeout> | null;
   resolved: boolean;
   bodyController: ReadableStreamDefaultController<Uint8Array> | null;
 }
 
 const AUTH_TIMEOUT_MS = 15_000;
 const HTTP_RESPONSE_START_TIMEOUT_MS = 30_000;
+const HTTP_REQUEST_BODY_IDLE_TIMEOUT_MS = 60_000;
 const HTTP_CHUNK_BYTES = 64 * 1024;
+// Must stay at or above the 8 MiB chunk clients upload attachments in (ATTACHMENT_UPLOAD_CHUNK_BYTES).
 const MAX_HTTP_REQUEST_BODY_BYTES = 50 * 1024 * 1024;
 const MAX_PENDING_HTTP_REQUESTS = 64;
 const MAX_PENDING_HOST_SOCKETS = 4;
@@ -302,30 +304,16 @@ export class RelayRoom extends DurableObject<RelayEnv> {
     const hasBody = method !== "GET" && method !== "HEAD" && request.body !== null;
 
     const responsePromise = new Promise<Response>((resolve) => {
-      const timer = setTimeout(() => {
-        const entry = this.pendingHttp.get(reqId);
-        if (!entry) return;
-        this.pendingHttp.delete(reqId);
-        if (!entry.resolved) {
-          entry.resolved = true;
-          resolve(Response.json({ error: "host_timeout", reqId }, { status: 504 }));
-        } else if (entry.bodyController) {
-          try {
-            entry.bodyController.error(new Error("Host response stream timed out"));
-          } catch {
-            // Stream already closed.
-          }
-        }
-      }, HTTP_RESPONSE_START_TIMEOUT_MS);
-
       this.pendingHttp.set(reqId, {
         reqId,
         resolveResponse: resolve,
-        timer,
+        timer: null,
         resolved: false,
         bodyController: null,
       });
     });
+    // A slow upload is not a slow host, so the wait starts once the body is forwarded.
+    if (!hasBody) this.startResponseTimeout(reqId);
 
     try {
       sendHostJson(host, {
@@ -340,14 +328,29 @@ export class RelayRoom extends DurableObject<RelayEnv> {
       if (hasBody && request.body) {
         const reader = request.body.getReader();
         let totalBytes = 0;
+        let stalled = false;
+        let idleTimer: ReturnType<typeof setTimeout> | undefined;
+        // A body that stops arriving would otherwise hold its pending slot forever.
+        const armIdleTimer = () => {
+          clearTimeout(idleTimer);
+          idleTimer = setTimeout(() => {
+            stalled = true;
+            reader.cancel().catch(() => {});
+            this.failPendingHttp(reqId, 504, "Request body stalled.");
+            this.abortHostRequest(reqId);
+          }, HTTP_REQUEST_BODY_IDLE_TIMEOUT_MS);
+        };
         while (true) {
-          const { done, value } = await reader.read();
+          armIdleTimer();
+          const { done, value } = await reader.read().finally(() => clearTimeout(idleTimer));
+          if (stalled) return responsePromise;
           if (done) break;
           if (!value || value.byteLength === 0) continue;
           totalBytes += value.byteLength;
           if (totalBytes > MAX_HTTP_REQUEST_BODY_BYTES) {
             await reader.cancel();
             this.failPendingHttp(reqId, 413, "Request body exceeded limit.");
+            this.abortHostRequest(reqId);
             return responsePromise;
           }
           for (let offset = 0; offset < value.byteLength; offset += HTTP_CHUNK_BYTES) {
@@ -359,12 +362,32 @@ export class RelayRoom extends DurableObject<RelayEnv> {
           }
         }
         sendHostJson(host, { type: "http_request_end", reqId });
+        this.startResponseTimeout(reqId);
       }
     } catch {
       this.failPendingHttp(reqId, 502, "Failed to forward request to host.");
+      this.abortHostRequest(reqId);
     }
 
     return responsePromise;
+  }
+
+  private startResponseTimeout(reqId: string): void {
+    const entry = this.pendingHttp.get(reqId);
+    // The host may answer before the body is fully forwarded, e.g. rejecting an upload chunk.
+    if (!entry || entry.resolved || entry.timer !== null) return;
+    entry.timer = setTimeout(() => {
+      if (this.pendingHttp.get(reqId) !== entry) return;
+      this.pendingHttp.delete(reqId);
+      entry.resolved = true;
+      entry.resolveResponse(Response.json({ error: "host_timeout", reqId }, { status: 504 }));
+      this.abortHostRequest(reqId);
+    }, HTTP_RESPONSE_START_TIMEOUT_MS);
+  }
+
+  private abortHostRequest(reqId: string): void {
+    const host = this.getAuthenticatedHost();
+    if (host) sendHostJson(host, { type: "http_request_abort", reqId });
   }
 
   private startPendingHttpResponse(
@@ -376,7 +399,7 @@ export class RelayRoom extends DurableObject<RelayEnv> {
     const entry = this.pendingHttp.get(reqId);
     if (!entry || entry.resolved) return;
 
-    clearTimeout(entry.timer);
+    clearTimeout(entry.timer ?? undefined);
     entry.resolved = true;
 
     const responseHeaders = buildResponseHeaders(headers);
@@ -399,6 +422,8 @@ export class RelayRoom extends DurableObject<RelayEnv> {
       },
       cancel: () => {
         this.pendingHttp.delete(reqId);
+        // Stops the host streaming the rest of a response nobody reads, like a seeked-away video.
+        this.abortHostRequest(reqId);
       },
     });
 
@@ -425,7 +450,7 @@ export class RelayRoom extends DurableObject<RelayEnv> {
   private finishPendingHttp(reqId: string): void {
     const entry = this.pendingHttp.get(reqId);
     if (!entry) return;
-    clearTimeout(entry.timer);
+    clearTimeout(entry.timer ?? undefined);
     this.pendingHttp.delete(reqId);
     if (!entry.resolved) {
       entry.resolved = true;
@@ -444,7 +469,7 @@ export class RelayRoom extends DurableObject<RelayEnv> {
   private failPendingHttp(reqId: string, status: number, message: string): void {
     const entry = this.pendingHttp.get(reqId);
     if (!entry) return;
-    clearTimeout(entry.timer);
+    clearTimeout(entry.timer ?? undefined);
     this.pendingHttp.delete(reqId);
     if (!entry.resolved) {
       entry.resolved = true;

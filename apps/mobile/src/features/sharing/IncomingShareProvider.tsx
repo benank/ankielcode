@@ -3,7 +3,7 @@ import * as Dialog from "../../components/ui/Dialog";
 import { m } from "../../i18n/messages";
 import Constants from "expo-constants";
 import * as Crypto from "expo-crypto";
-import { EnvironmentId, PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@ankielcode/contracts";
+import { EnvironmentId, FILE_ATTACHMENT_MAX_BYTES } from "@ankielcode/contracts";
 import {
   clearSharedPayloads,
   getResolvedSharedPayloadsAsync,
@@ -177,7 +177,7 @@ const incomingShareInbox = new IncomingShareInbox({
           const persistedUri = await persistComposerAttachmentFile(
             uri,
             name,
-            PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+            FILE_ATTACHMENT_MAX_BYTES,
           );
           persistedUris.add(persistedUri);
           return persistedUri;

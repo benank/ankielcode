@@ -1,5 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- exclusive copy and streaming hashes are filesystem boundaries missing from Effect's API.
-import * as NodeCrypto from "node:crypto";
+// @effect-diagnostics nodeBuiltinImport:off -- exclusive copy is a filesystem boundary missing from Effect's API.
 import * as NodeFSP from "node:fs/promises";
 import {
   ATTACHMENT_UPLOAD_URL_TTL_MS,
@@ -8,22 +7,23 @@ import {
 } from "@ankielcode/contracts";
 import { isSvgAttachment } from "@ankielcode/shared/image";
 import * as Clock from "effect/Clock";
-import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import type * as HttpServerRequest from "effect/http/HttpServerRequest";
 
 import {
   attachmentFileExtension,
+  attachmentPathCandidatesById,
   createPendingAttachmentId,
+  PARTIAL_UPLOAD_MAX_AGE_MS,
   parseThreadSegmentFromAttachmentId,
   PENDING_ATTACHMENT_THREAD_SEGMENT,
-  resolveAttachmentPathById,
   sweepStalePendingAttachments,
 } from "../attachmentStore.ts";
 import { resolveAttachmentRelativePath } from "../attachmentPaths.ts";
@@ -37,6 +37,29 @@ export const ATTACHMENT_UPLOAD_ROUTE_PREFIX = "/api/attachments/upload";
 
 const PENDING_ATTACHMENT_SWEEP_INTERVAL_MS = 15 * 60_000;
 const lastPendingSweepByDirectory = new Map<string, number>();
+
+const uploadLocks = new Map<string, { readonly semaphore: Semaphore.Semaphore; holders: number }>();
+
+const withUploadLock =
+  (attachmentId: string) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => {
+        const lock = uploadLocks.get(attachmentId) ?? {
+          semaphore: Semaphore.makeUnsafe(1),
+          holders: 0,
+        };
+        lock.holders += 1;
+        uploadLocks.set(attachmentId, lock);
+        return lock;
+      }),
+      (lock) => lock.semaphore.withPermit(effect),
+      (lock) =>
+        Effect.sync(() => {
+          lock.holders -= 1;
+          if (lock.holders === 0) uploadLocks.delete(attachmentId);
+        }),
+    );
 
 const AttachmentUploadClaims = Schema.Struct({
   version: Schema.Literal(1),
@@ -78,6 +101,7 @@ export const issueAttachmentUploadUrl = Effect.fn("AttachmentUpload.issueUrl")(f
     const swept = sweepStalePendingAttachments({
       attachmentsDir: config.attachmentsDir,
       nowMs,
+      isUploading: (attachmentId) => uploadLocks.has(attachmentId),
     });
     if (swept.deleted > 0) {
       yield* Effect.logInfo("Removed expired attachment uploads.", { deleted: swept.deleted });
@@ -117,6 +141,7 @@ export const issueAttachmentUploadUrl = Effect.fn("AttachmentUpload.issueUrl")(f
   };
 });
 
+/** Expiry is enforced by `storeAttachmentUpload`, so an upload that has started can finish. */
 export const validateAttachmentUploadToken = Effect.fn("AttachmentUpload.validateToken")(function* (
   token: string,
 ) {
@@ -132,33 +157,32 @@ export const validateAttachmentUploadToken = Effect.fn("AttachmentUpload.validat
     ),
     Effect.orElseSucceed(() => false),
   );
-  if (!verified) {
-    return null;
-  }
-
-  const claims = decodeClaims(encodedPayload);
-  if (!claims || claims.expiresAt <= (yield* Clock.currentTimeMillis)) {
-    return null;
-  }
-  return claims;
+  return verified ? decodeClaims(encodedPayload) : null;
 });
 
 export type StoreAttachmentUploadResult =
-  | { readonly ok: true }
-  | { readonly ok: false; readonly status: number; readonly detail: string };
+  | { readonly _tag: "Complete" }
+  | { readonly _tag: "Progress"; readonly offset: number }
+  | { readonly _tag: "OffsetMismatch"; readonly offset: number }
+  | { readonly _tag: "Rejected"; readonly status: number; readonly detail: string };
+
+const fileSizeOrNull = (fileSystem: FileSystem.FileSystem, filePath: string) =>
+  fileSystem.stat(filePath).pipe(
+    Effect.map((info) => Number(info.size)),
+    Effect.catchIf(
+      (error) => error.reason._tag === "NotFound",
+      () => Effect.succeed(null),
+    ),
+  );
+
+// A stalled connection would otherwise hold the attachment's lock until the socket times out.
+const UPLOAD_BODY_IDLE_TIMEOUT = "60 seconds";
 
 export const storeAttachmentUpload = Effect.fn("AttachmentUpload.store")(function* (
   claims: AttachmentUploadClaims,
+  offset: number,
   body: Uint8Array | HttpServerRequest.HttpServerRequest["stream"],
 ) {
-  if (body instanceof Uint8Array && body.byteLength !== claims.sizeBytes) {
-    return {
-      ok: false,
-      status: 400,
-      detail: `Body was ${body.byteLength} bytes, expected ${claims.sizeBytes}.`,
-    } satisfies StoreAttachmentUploadResult;
-  }
-
   const config = yield* ServerConfig.ServerConfig;
   const extension =
     claims.type === "file"
@@ -169,38 +193,22 @@ export const storeAttachmentUpload = Effect.fn("AttachmentUpload.store")(functio
     attachmentsDir: config.attachmentsDir,
     relativePath,
   });
-  const random = yield* SecureRandom.SecureRandom;
-  const partId = yield* random.uuidV4();
   const partPath = resolveAttachmentRelativePath({
     attachmentsDir: config.attachmentsDir,
-    relativePath: `${relativePath}.${partId}.part`,
+    relativePath: `${relativePath}.part`,
   });
   if (!finalPath || !partPath) {
-    return { ok: false, status: 500, detail: "Failed to resolve attachment path." };
+    return {
+      _tag: "Rejected",
+      status: 500,
+      detail: "Failed to resolve attachment path.",
+    } satisfies StoreAttachmentUploadResult;
   }
 
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  let receivedBytes = 0;
-  const bodyStream = body instanceof Uint8Array ? Stream.make(body) : body;
-  return yield* Effect.gen(function* () {
-    yield* fileSystem.makeDirectory(path.dirname(finalPath), { recursive: true });
-    yield* Stream.run(
-      bodyStream.pipe(
-        Stream.takeWhile((chunk) => {
-          receivedBytes += chunk.byteLength;
-          return receivedBytes <= claims.sizeBytes;
-        }),
-      ),
-      fileSystem.sink(partPath),
-    );
-    if (receivedBytes !== claims.sizeBytes) {
-      return {
-        ok: false,
-        status: 400,
-        detail: `Body was ${receivedBytes} bytes, expected ${claims.sizeBytes}.`,
-      } satisfies StoreAttachmentUploadResult;
-    }
+  // Untraced: it runs inside the store operation's span.
+  const publish = Effect.fnUntraced(function* (done: StoreAttachmentUploadResult) {
     // Publishing without replacement keeps an upload and its cached text immutable.
     const published = yield* fileSystem.link(partPath, finalPath).pipe(
       Effect.as(true),
@@ -228,26 +236,115 @@ export const storeAttachmentUpload = Effect.fn("AttachmentUpload.store")(functio
         );
       }),
     );
+    yield* fileSystem.remove(partPath, { force: true });
     if (!published) {
-      if (Number((yield* fileSystem.stat(finalPath)).size) !== receivedBytes) {
-        return { ok: false, status: 409, detail: "Attachment already uploaded." };
-      }
-      const hashes = yield* Effect.forEach([partPath, finalPath], (file) =>
-        fileSystem.stream(file).pipe(
-          Stream.runFold(
-            () => NodeCrypto.createHash("sha256"),
-            (hash, chunk) => hash.update(chunk),
-          ),
-          Effect.map((hash) => hash.digest("hex")),
-        ),
-      );
-      if (hashes[0] !== hashes[1]) {
-        return { ok: false, status: 409, detail: "Attachment already uploaded." };
-      }
+      return {
+        _tag: "Rejected",
+        status: 409,
+        detail: "Attachment already uploaded.",
+      } satisfies StoreAttachmentUploadResult;
     }
     const documents = yield* DocumentText.DocumentText;
     yield* documents.ensure(finalPath);
-    return { ok: true } satisfies StoreAttachmentUploadResult;
+    return done;
+  });
+  return yield* Effect.gen(function* () {
+    const finalSize = yield* fileSizeOrNull(fileSystem, finalPath);
+    if (finalSize === claims.sizeBytes) {
+      return {
+        _tag: "OffsetMismatch",
+        offset: claims.sizeBytes,
+      } satisfies StoreAttachmentUploadResult;
+    }
+    if (finalSize !== null) {
+      return {
+        _tag: "Rejected",
+        status: 409,
+        detail: "Attachment already uploaded.",
+      } satisfies StoreAttachmentUploadResult;
+    }
+    const nowMs = yield* Clock.currentTimeMillis;
+    const partInfo = yield* fileSystem.stat(partPath).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.succeed(null),
+      ),
+    );
+    // A part idle past the sweep's cutoff is gone whether or not the sweep has run yet.
+    const partStale =
+      partInfo !== null &&
+      Option.exists(partInfo.mtime, (mtime) => nowMs - mtime.getTime() > PARTIAL_UPLOAD_MAX_AGE_MS);
+    if (partStale) yield* fileSystem.remove(partPath, { force: true });
+    const current = partInfo === null || partStale ? null : Number(partInfo.size);
+    // A part that filled up but was never published (interrupted, or a crash) publishes now.
+    if (current === claims.sizeBytes) {
+      return yield* publish({ _tag: "OffsetMismatch", offset: claims.sizeBytes });
+    }
+    if (current === null && claims.expiresAt <= nowMs) {
+      return {
+        _tag: "Rejected",
+        status: 404,
+        detail: "Not Found",
+      } satisfies StoreAttachmentUploadResult;
+    }
+    if (offset !== (current ?? 0)) {
+      return { _tag: "OffsetMismatch", offset: current ?? 0 } satisfies StoreAttachmentUploadResult;
+    }
+
+    const remaining = claims.sizeBytes - offset;
+    let accepted = 0;
+    let received = 0;
+    let overflowed = false;
+    yield* fileSystem.makeDirectory(path.dirname(finalPath), { recursive: true });
+    const openedSize = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const file = yield* fileSystem.open(partPath, { flag: "a" });
+        // The part can vanish between the size check and the open, and appending would then
+        // publish a file missing its prefix.
+        const openedSize = Number((yield* file.stat).size);
+        if (openedSize !== offset) return openedSize;
+        const bodyStream = body instanceof Uint8Array ? Stream.make(body) : body;
+        yield* bodyStream.pipe(
+          // A dropped client ends the chunk early; the bytes written so far are kept.
+          Stream.catch(() => Stream.empty),
+          Stream.timeout(UPLOAD_BODY_IDLE_TIMEOUT),
+          Stream.takeWhile((chunk) => {
+            accepted += chunk.byteLength;
+            overflowed = accepted > remaining;
+            return !overflowed;
+          }),
+          // Uninterruptible so an abandoned write cannot land after the next chunk reads the size.
+          Stream.runForEach((chunk) =>
+            file.writeAll(chunk).pipe(
+              Effect.map(() => {
+                received += chunk.byteLength;
+              }),
+              Effect.uninterruptible,
+            ),
+          ),
+        );
+        return offset;
+      }),
+    );
+    if (openedSize !== offset) {
+      return { _tag: "OffsetMismatch", offset: openedSize } satisfies StoreAttachmentUploadResult;
+    }
+    if (overflowed) {
+      yield* offset === 0
+        ? fileSystem.remove(partPath, { force: true })
+        : fileSystem.truncate(partPath, offset);
+      return {
+        _tag: "Rejected",
+        status: 400,
+        detail: `Body exceeds the ${claims.sizeBytes}-byte upload.`,
+      } satisfies StoreAttachmentUploadResult;
+    }
+    const size = offset + received;
+    if (size < claims.sizeBytes) {
+      return { _tag: "Progress", offset: size } satisfies StoreAttachmentUploadResult;
+    }
+
+    return yield* publish({ _tag: "Complete" });
   }).pipe(
     Effect.catch((cause) =>
       Effect.logError("Failed to persist attachment upload.", {
@@ -255,15 +352,13 @@ export const storeAttachmentUpload = Effect.fn("AttachmentUpload.store")(functio
         cause,
       }).pipe(
         Effect.as({
-          ok: false,
+          _tag: "Rejected",
           status: 500,
           detail: "Failed to persist upload.",
         } satisfies StoreAttachmentUploadResult),
       ),
     ),
-    Effect.ensuring(
-      fileSystem.remove(partPath, { force: true }).pipe(Effect.orElseSucceed(() => undefined)),
-    ),
+    withUploadLock(claims.attachmentId),
   );
 });
 
@@ -275,15 +370,17 @@ export const deletePendingAttachment = Effect.fn("AttachmentUpload.deletePending
   }
 
   const config = yield* ServerConfig.ServerConfig;
-  const attachmentPath = resolveAttachmentPathById({
+  const fileSystem = yield* FileSystem.FileSystem;
+  // An unfinished upload has only its `.part`, so try every path the id could have.
+  const paths = attachmentPathCandidatesById({
     attachmentsDir: config.attachmentsDir,
     attachmentId,
-  });
-  if (!attachmentPath) {
-    return;
-  }
-
-  const fileSystem = yield* FileSystem.FileSystem;
-  yield* fileSystem.remove(attachmentPath, { force: true }).pipe(Effect.orElseSucceed(() => {}));
-  yield* fileSystem.remove(`${attachmentPath}.txt`, { force: true }).pipe(Effect.ignore);
+  }).flatMap((attachmentPath) => [
+    attachmentPath,
+    `${attachmentPath}.txt`,
+    `${attachmentPath}.part`,
+  ]);
+  yield* Effect.forEach(paths, (filePath) =>
+    fileSystem.remove(filePath, { force: true }).pipe(Effect.ignore),
+  ).pipe(withUploadLock(attachmentId));
 });

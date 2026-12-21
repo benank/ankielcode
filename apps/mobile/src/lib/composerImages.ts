@@ -6,7 +6,7 @@ import { errorDisplayMessage } from "@ankielcode/client-runtime/errors";
 import {
   isProviderSendTurnSupportedImageMimeType,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  FILE_ATTACHMENT_MAX_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   type EnvironmentId,
   type PastedTextAttachmentSource,
@@ -135,7 +135,7 @@ export function composerAttachmentInlineUri(
 }
 
 const OWNED_PASTED_IMAGE_DIRECTORY = "ankiel-composer-paste";
-const ATTACHMENT_COPY_CHUNK_BYTES = 64 * 1024;
+const ATTACHMENT_COPY_CHUNK_BYTES = 4 * 1024 * 1024;
 
 // Android's java.net.URI rejects characters expo-file-system leaves unencoded, such as `[` and `]`.
 function safeComposerAttachmentName(name: string): string {
@@ -347,9 +347,7 @@ export async function pickComposerFiles(input: {
     return { files: [], error: null };
   }
 
-  const maxBytes = clampFileAttachmentUploadBytes(
-    input.maxBytes ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-  );
+  const maxBytes = clampFileAttachmentUploadBytes(input.maxBytes ?? FILE_ATTACHMENT_MAX_BYTES);
   const attachments: DraftComposerAttachment[] = [];
   let error: string | null = null;
   let exceededAttachmentLimit = false;

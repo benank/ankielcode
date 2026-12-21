@@ -548,7 +548,7 @@ describe("push dispatch", () => {
 });
 
 class FakeSocket {
-  readonly sent: string[] = [];
+  readonly sent: Array<string | Uint8Array> = [];
   closed: { code: number; reason: string } | null = null;
   private attachment: unknown = null;
   readonly tags: string[];
@@ -557,8 +557,14 @@ class FakeSocket {
     this.tags = tags;
   }
 
-  send(data: string) {
+  private sendWaiters: Array<() => void> = [];
+
+  send(data: string | Uint8Array) {
     this.sent.push(data);
+    for (const wake of this.sendWaiters.splice(0)) wake();
+  }
+  nextSend() {
+    return new Promise<void>((resolve) => this.sendWaiters.push(resolve));
   }
   close(code: number, reason: string) {
     this.closed = { code, reason };
@@ -570,7 +576,9 @@ class FakeSocket {
     return this.attachment;
   }
   messages() {
-    return this.sent.map((raw) => JSON.parse(raw) as Record<string, unknown>);
+    return this.sent
+      .filter((raw): raw is string => typeof raw === "string")
+      .map((raw) => JSON.parse(raw) as Record<string, unknown>);
   }
 }
 
@@ -670,5 +678,81 @@ describe("RelayRoom push", () => {
       { type: "push_result", pushId: "push-2", results: [], error: "invalid_push" },
     ]);
     NodeAssert.equal(socket.closed, null);
+  });
+});
+
+describe("RelayRoom HTTP tunnel", () => {
+  beforeEach(() => {
+    NodeTest.mock.timers.enable({ apis: ["Date", "setTimeout"], now: NOW });
+  });
+  afterEach(() => {
+    NodeTest.mock.timers.reset();
+  });
+
+  it("waits for the host's response only once a slow upload body is forwarded", async () => {
+    const { room, socket, authenticate } = await makeRoom({});
+    await authenticate();
+    socket.sent.length = 0;
+    let body!: ReadableStreamDefaultController<Uint8Array>;
+    const request = new Request("https://relay.test/tunnel?path=/api/attachments/upload/t", {
+      method: "POST",
+      body: new ReadableStream<Uint8Array>({ start: (controller) => (body = controller) }),
+      duplex: "half",
+    } as RequestInit);
+    const pending = room.fetch(request);
+    const controlMessages = () => socket.messages().map((message) => message.type);
+
+    const forwarded = socket.nextSend();
+    body.enqueue(new Uint8Array(8));
+    await forwarded;
+    NodeTest.mock.timers.tick(59_999);
+    NodeAssert.deepEqual(controlMessages(), ["http_request"]);
+
+    const ended = socket.nextSend();
+    body.close();
+    await ended;
+    NodeTest.mock.timers.tick(29_999);
+    NodeAssert.deepEqual(controlMessages(), ["http_request", "http_request_end"]);
+    NodeTest.mock.timers.tick(1);
+    NodeAssert.equal((await pending).status, 504);
+    NodeAssert.deepEqual(controlMessages(), [
+      "http_request",
+      "http_request_end",
+      "http_request_abort",
+    ]);
+  });
+
+  it("fails an upload whose body stalls mid-stream and frees its pending slot", async () => {
+    const { room, socket, authenticate } = await makeRoom({});
+    await authenticate();
+    socket.sent.length = 0;
+    let body!: ReadableStreamDefaultController<Uint8Array>;
+    const request = new Request("https://relay.test/tunnel?path=/api/attachments/upload/t", {
+      method: "POST",
+      body: new ReadableStream<Uint8Array>({ start: (controller) => (body = controller) }),
+      duplex: "half",
+    } as RequestInit);
+    const started = socket.nextSend();
+    const pending = room.fetch(request);
+    await started;
+    const forwarded = socket.nextSend();
+    body.enqueue(new Uint8Array(8));
+    await forwarded;
+
+    NodeTest.mock.timers.tick(59_999);
+    NodeAssert.deepEqual(
+      socket.messages().map((message) => message.type),
+      ["http_request"],
+    );
+    NodeTest.mock.timers.tick(1);
+    NodeAssert.equal((await pending).status, 504);
+    NodeAssert.deepEqual(
+      socket.messages().map((message) => message.type),
+      ["http_request", "http_request_abort"],
+    );
+    NodeAssert.equal(
+      (room as unknown as { pendingHttp: Map<string, unknown> }).pendingHttp.size,
+      0,
+    );
   });
 });

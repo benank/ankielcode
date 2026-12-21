@@ -1,7 +1,7 @@
 import {
   EnvironmentId,
   ORCHESTRATION_PROTOCOL_VERSION,
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  FILE_ATTACHMENT_MAX_BYTES,
   type ExecutionEnvironmentDescriptor,
 } from "@ankielcode/contracts";
 import * as HostProcess from "@ankielcode/shared/HostProcess";
@@ -223,7 +223,7 @@ export const make = Effect.gen(function* () {
       accessTokenRenewal: true,
       devicePairingInvites: true,
       questionAttachments: true,
-      fileAttachments: { maxUploadBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES },
+      fileAttachments: { maxUploadBytes: FILE_ATTACHMENT_MAX_BYTES },
       issues: true,
       linkedThreadRefreshes: true,
       issueLinkedThreads: true,

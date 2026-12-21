@@ -7,7 +7,7 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { ChatAttachmentId } from "@ankielcode/contracts";
+import { ATTACHMENT_UPLOAD_URL_TTL_MS, ChatAttachmentId } from "@ankielcode/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -16,6 +16,7 @@ import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { base64UrlEncode } from "../auth/utils.ts";
@@ -63,6 +64,17 @@ const encodeLegacyAttachmentUploadClaims = Schema.encodeEffect(
   Schema.fromJsonString(LegacyAttachmentUploadClaims),
 );
 
+const issueClaims = Effect.fn("AttachmentUploadTest.issueClaims")(function* (
+  input: Parameters<typeof issueAttachmentUploadUrl>[0],
+) {
+  const issued = yield* issueAttachmentUploadUrl(input);
+  const claims = yield* validateAttachmentUploadToken(
+    issued.relativeUrl.slice(`${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/`.length),
+  );
+  if (!claims) throw new Error("Expected valid upload claims.");
+  return claims;
+});
+
 describe("AttachmentUpload", () => {
   it.effect.each([false, true])(
     "persists and replays immutable uploads (hard links unsupported: %s)",
@@ -71,7 +83,7 @@ describe("AttachmentUpload", () => {
         const config = yield* ServerConfig.ServerConfig;
         const fileSystem = yield* FileSystem.FileSystem;
         const store = (claims: Parameters<typeof storeAttachmentUpload>[0], bytes: Uint8Array) =>
-          storeAttachmentUpload(claims, bytes).pipe(
+          storeAttachmentUpload(claims, 0, bytes).pipe(
             Effect.provideService(
               FileSystem.FileSystem,
               unsupported
@@ -104,16 +116,19 @@ describe("AttachmentUpload", () => {
           issued.relativeUrl.slice(`${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/`.length),
         );
         if (!claims) throw new Error("Expected upload claims");
-        expect(yield* store(claims, bytes)).toEqual({ ok: true });
-        expect(yield* store(claims, bytes)).toEqual({ ok: true });
+        expect(yield* store(claims, bytes)).toEqual({ _tag: "Complete" });
+        expect(yield* store(claims, bytes)).toEqual({
+          _tag: "OffsetMismatch",
+          offset: bytes.length,
+        });
         const path = NodePath.join(config.attachmentsDir, `${issued.attachmentId}.ipynb`);
         expect(NodeFS.readFileSync(`${path}.txt`, "utf8")).toContain("Violet crates: 19");
         const replacement = new TextEncoder().encode(
           new TextDecoder().decode(bytes).replace("Violet crates: 19", "Violet crates: 28"),
         );
-        expect(yield* store(claims, replacement)).toMatchObject({
-          ok: false,
-          status: 409,
+        expect(yield* store(claims, replacement)).toEqual({
+          _tag: "OffsetMismatch",
+          offset: bytes.length,
         });
         expect(NodeFS.readFileSync(path)).toEqual(Buffer.from(bytes));
         expect(NodeFS.readFileSync(`${path}.txt`, "utf8")).toContain("Violet crates: 19");
@@ -177,27 +192,89 @@ describe("AttachmentUpload", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("stores the expected bytes without leaving temporary files", () =>
+  it.effect("appends chunks at the server's offset and publishes the last one", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
-      const issued = yield* issueAttachmentUploadUrl(uploadInput);
-      const token = issued.relativeUrl.slice(`${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/`.length);
-      const claims = yield* validateAttachmentUploadToken(token);
-      if (!claims) {
-        throw new Error("Expected valid upload claims.");
-      }
+      const claims = yield* issueClaims(uploadInput);
+      const finalPath = NodePath.join(config.attachmentsDir, `${claims.attachmentId}.png`);
 
-      expect(yield* storeAttachmentUpload(claims, new Uint8Array([1, 2, 3]))).toMatchObject({
-        ok: false,
-        status: 400,
+      expect(yield* storeAttachmentUpload(claims, 0, new Uint8Array([1, 2, 3]))).toEqual({
+        _tag: "Progress",
+        offset: 3,
       });
-      expect(yield* storeAttachmentUpload(claims, new Uint8Array(6))).toEqual({ ok: true });
-      expect(
-        NodeFS.existsSync(NodePath.join(config.attachmentsDir, `${issued.attachmentId}.png`)),
-      ).toBe(true);
-      expect(
-        NodeFS.readdirSync(config.attachmentsDir).filter((entry) => entry.endsWith(".part")),
-      ).toEqual([]);
+      expect(yield* storeAttachmentUpload(claims, 0, new Uint8Array([4, 5, 6]))).toEqual({
+        _tag: "OffsetMismatch",
+        offset: 3,
+      });
+      expect(yield* storeAttachmentUpload(claims, 4, new Uint8Array([5, 6]))).toEqual({
+        _tag: "OffsetMismatch",
+        offset: 3,
+      });
+      expect(yield* storeAttachmentUpload(claims, 3, new Uint8Array([4]))).toEqual({
+        _tag: "Progress",
+        offset: 4,
+      });
+      expect(NodeFS.existsSync(finalPath)).toBe(false);
+      expect(yield* storeAttachmentUpload(claims, 4, new Uint8Array([5, 6]))).toEqual({
+        _tag: "Complete",
+      });
+      expect(NodeFS.readFileSync(finalPath)).toEqual(Buffer.from([1, 2, 3, 4, 5, 6]));
+      // A retry whose response was lost learns the upload is already complete.
+      expect(yield* storeAttachmentUpload(claims, 4, new Uint8Array([5, 6]))).toEqual({
+        _tag: "OffsetMismatch",
+        offset: 6,
+      });
+      expect(NodeFS.readdirSync(config.attachmentsDir)).toEqual([`${claims.attachmentId}.png`]);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("enforces token expiry only when an upload starts", () =>
+    Effect.gen(function* () {
+      const fresh = yield* issueClaims(uploadInput);
+      const started = yield* issueClaims(uploadInput);
+      expect(yield* storeAttachmentUpload(started, 0, new Uint8Array(4))).toEqual({
+        _tag: "Progress",
+        offset: 4,
+      });
+      yield* TestClock.adjust(ATTACHMENT_UPLOAD_URL_TTL_MS);
+
+      expect(yield* storeAttachmentUpload(fresh, 0, new Uint8Array(6))).toMatchObject({
+        _tag: "Rejected",
+        status: 404,
+      });
+      expect(yield* storeAttachmentUpload(started, 4, new Uint8Array(2))).toEqual({
+        _tag: "Complete",
+      });
+      expect(yield* storeAttachmentUpload(started, 4, new Uint8Array(2))).toEqual({
+        _tag: "OffsetMismatch",
+        offset: 6,
+      });
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("serializes concurrent chunks for one attachment", () =>
+    Effect.gen(function* () {
+      const claims = yield* issueClaims(uploadInput);
+      const firstStarted = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const first = yield* storeAttachmentUpload(
+        claims,
+        0,
+        Stream.fromEffect(
+          Deferred.succeed(firstStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.as(new Uint8Array([1, 2, 3])),
+          ),
+        ),
+      ).pipe(Effect.forkScoped);
+      yield* Deferred.await(firstStarted);
+      const second = yield* storeAttachmentUpload(claims, 0, new Uint8Array([9, 9, 9])).pipe(
+        Effect.forkScoped,
+      );
+      yield* Deferred.succeed(release, undefined);
+
+      expect(yield* Fiber.join(first)).toEqual({ _tag: "Progress", offset: 3 });
+      expect(yield* Fiber.join(second)).toEqual({ _tag: "OffsetMismatch", offset: 3 });
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -219,9 +296,10 @@ describe("AttachmentUpload", () => {
       expect(
         yield* storeAttachmentUpload(
           claims,
+          0,
           Stream.make(new Uint8Array([1, 2, 3]), new Uint8Array([4, 5, 6])),
         ),
-      ).toEqual({ ok: true });
+      ).toEqual({ _tag: "Complete" });
       expect(issued.attachmentId).toMatch(/-pdf$/);
       expect(
         NodeFS.readFileSync(NodePath.join(config.attachmentsDir, `${issued.attachmentId}.pdf`)),
@@ -248,7 +326,7 @@ describe("AttachmentUpload", () => {
         if (!claims) throw new Error("Expected valid SVG upload claims.");
         expect(claims.name).toBe(`${name}.svg`);
         expect(issued.attachmentId).toMatch(/-svg$/);
-        expect(yield* storeAttachmentUpload(claims, bytes)).toEqual({ ok: true });
+        expect(yield* storeAttachmentUpload(claims, 0, bytes)).toEqual({ _tag: "Complete" });
         expect(
           NodeFS.readFileSync(NodePath.join(config.attachmentsDir, `${issued.attachmentId}.svg`)),
         ).toEqual(Buffer.from(bytes));
@@ -273,33 +351,29 @@ describe("AttachmentUpload", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("removes partial streamed uploads that exceed their signed size", () =>
+  it.effect("discards a chunk that would exceed the signed size", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
-      const issued = yield* issueAttachmentUploadUrl(uploadInput);
-      const token = issued.relativeUrl.slice(`${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/`.length);
-      const claims = yield* validateAttachmentUploadToken(token);
-      if (!claims) {
-        throw new Error("Expected valid upload claims.");
-      }
+      const claims = yield* issueClaims(uploadInput);
+      const partPath = NodePath.join(config.attachmentsDir, `${claims.attachmentId}.png.part`);
 
-      expect(yield* storeAttachmentUpload(claims, Stream.make(new Uint8Array(7)))).toMatchObject({
-        ok: false,
-        status: 400,
-      });
+      expect(yield* storeAttachmentUpload(claims, 0, Stream.make(new Uint8Array(7)))).toMatchObject(
+        { _tag: "Rejected", status: 400 },
+      );
       expect(NodeFS.readdirSync(config.attachmentsDir)).toEqual([]);
+
+      yield* storeAttachmentUpload(claims, 0, new Uint8Array(3));
+      expect(
+        yield* storeAttachmentUpload(claims, 3, Stream.make(new Uint8Array(2), new Uint8Array(2))),
+      ).toMatchObject({ _tag: "Rejected", status: 400 });
+      expect(NodeFS.statSync(partPath).size).toBe(3);
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("removes partial streamed uploads when the upload is interrupted", () =>
+  it.effect("keeps the bytes of an interrupted chunk so the upload resumes", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
-      const issued = yield* issueAttachmentUploadUrl(uploadInput);
-      const token = issued.relativeUrl.slice(`${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/`.length);
-      const claims = yield* validateAttachmentUploadToken(token);
-      if (!claims) {
-        throw new Error("Expected valid upload claims.");
-      }
+      const claims = yield* issueClaims(uploadInput);
 
       const nextChunkRequested = yield* Deferred.make<void>();
       const body = Stream.make(new Uint8Array([1, 2, 3])).pipe(
@@ -309,14 +383,153 @@ describe("AttachmentUpload", () => {
           ),
         ),
       );
-      const upload = yield* storeAttachmentUpload(claims, body).pipe(Effect.forkScoped);
-
+      const upload = yield* storeAttachmentUpload(claims, 0, body).pipe(Effect.forkScoped);
       yield* Deferred.await(nextChunkRequested);
-      expect(
-        NodeFS.readdirSync(config.attachmentsDir).filter((entry) => entry.endsWith(".part")),
-      ).toHaveLength(1);
-
       yield* Fiber.interrupt(upload);
+
+      expect(yield* storeAttachmentUpload(claims, 0, new Uint8Array(6))).toEqual({
+        _tag: "OffsetMismatch",
+        offset: 3,
+      });
+      expect(yield* storeAttachmentUpload(claims, 3, new Uint8Array([4, 5, 6]))).toEqual({
+        _tag: "Complete",
+      });
+      expect(
+        NodeFS.readFileSync(NodePath.join(config.attachmentsDir, `${claims.attachmentId}.png`)),
+      ).toEqual(Buffer.from([1, 2, 3, 4, 5, 6]));
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("publishes a filled part that was never published", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const claims = yield* issueClaims(uploadInput);
+      const finalPath = NodePath.join(config.attachmentsDir, `${claims.attachmentId}.png`);
+      NodeFS.mkdirSync(config.attachmentsDir, { recursive: true });
+      NodeFS.writeFileSync(`${finalPath}.part`, Buffer.from([1, 2, 3, 4, 5, 6]));
+
+      expect(yield* storeAttachmentUpload(claims, 4, new Uint8Array(2))).toEqual({
+        _tag: "OffsetMismatch",
+        offset: 6,
+      });
+      expect(NodeFS.readFileSync(finalPath)).toEqual(Buffer.from([1, 2, 3, 4, 5, 6]));
+      expect(NodeFS.readdirSync(config.attachmentsDir)).toEqual([`${claims.attachmentId}.png`]);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("ends a stalled chunk after the idle timeout and keeps its bytes", () =>
+    Effect.gen(function* () {
+      const claims = yield* issueClaims(uploadInput);
+      const stalled = yield* Deferred.make<void>();
+      const upload = yield* storeAttachmentUpload(
+        claims,
+        0,
+        Stream.make(new Uint8Array([1, 2])).pipe(
+          Stream.concat(
+            Stream.fromEffect(
+              Deferred.succeed(stalled, undefined).pipe(Effect.andThen(Effect.never)),
+            ),
+          ),
+        ),
+      ).pipe(Effect.forkScoped);
+      yield* Deferred.await(stalled);
+      yield* TestClock.adjust("60 seconds");
+
+      expect(yield* Fiber.join(upload)).toEqual({ _tag: "Progress", offset: 2 });
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("re-reads a part that vanished before its append opened", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const claims = yield* issueClaims(uploadInput);
+      yield* storeAttachmentUpload(claims, 0, new Uint8Array([1, 2, 3]));
+
+      expect(
+        yield* storeAttachmentUpload(claims, 3, new Uint8Array([4, 5, 6])).pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fileSystem,
+            open: (path, options) =>
+              fileSystem.remove(path).pipe(Effect.andThen(fileSystem.open(path, options))),
+          }),
+        ),
+      ).toEqual({ _tag: "OffsetMismatch", offset: 0 });
+      expect(yield* storeAttachmentUpload(claims, 0, new Uint8Array([1, 2, 3, 4, 5, 6]))).toEqual({
+        _tag: "Complete",
+      });
+      expect(
+        NodeFS.readFileSync(NodePath.join(config.attachmentsDir, `${claims.attachmentId}.png`)),
+      ).toEqual(Buffer.from([1, 2, 3, 4, 5, 6]));
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("the stale sweep spares a part whose chunk is still being written", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const claims = yield* issueClaims(uploadInput);
+      const partPath = NodePath.join(config.attachmentsDir, `${claims.attachmentId}.png.part`);
+      yield* storeAttachmentUpload(claims, 0, new Uint8Array([1, 2, 3]));
+      yield* TestClock.adjust("2 hours");
+
+      const writing = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const upload = yield* storeAttachmentUpload(
+        claims,
+        3,
+        Stream.fromEffect(
+          Deferred.succeed(writing, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.as(new Uint8Array([4, 5, 6])),
+          ),
+        ),
+      ).pipe(Effect.forkScoped);
+      yield* Deferred.await(writing);
+      NodeFS.utimesSync(partPath, 0, 0);
+      yield* issueAttachmentUploadUrl(uploadInput);
+      yield* Deferred.succeed(release, undefined);
+
+      expect(yield* Fiber.join(upload)).toEqual({ _tag: "Complete" });
+      expect(
+        NodeFS.readFileSync(NodePath.join(config.attachmentsDir, `${claims.attachmentId}.png`)),
+      ).toEqual(Buffer.from([1, 2, 3, 4, 5, 6]));
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("treats a part idle past the sweep cutoff as gone", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const claims = yield* issueClaims(uploadInput);
+      const partPath = NodePath.join(config.attachmentsDir, `${claims.attachmentId}.png.part`);
+      yield* storeAttachmentUpload(claims, 0, new Uint8Array([1, 2, 3]));
+      NodeFS.utimesSync(partPath, 0, 0);
+      yield* TestClock.adjust("2 hours");
+
+      expect(
+        yield* storeAttachmentUpload(
+          { ...claims, expiresAt: Number.MAX_SAFE_INTEGER },
+          3,
+          new Uint8Array([4, 5, 6]),
+        ),
+      ).toEqual({ _tag: "OffsetMismatch", offset: 0 });
+      expect(NodeFS.existsSync(partPath)).toBe(false);
+      expect(yield* storeAttachmentUpload(claims, 3, new Uint8Array([4, 5, 6]))).toMatchObject({
+        _tag: "Rejected",
+        status: 404,
+      });
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("discarding a pending upload removes its unfinished part", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const claims = yield* issueClaims(uploadInput);
+      yield* storeAttachmentUpload(claims, 0, new Uint8Array(3));
+      expect(NodeFS.readdirSync(config.attachmentsDir)).toEqual([
+        `${claims.attachmentId}.png.part`,
+      ]);
+
+      yield* deletePendingAttachment(claims.attachmentId);
       expect(NodeFS.readdirSync(config.attachmentsDir)).toEqual([]);
     }).pipe(Effect.provide(layerTest)),
   );

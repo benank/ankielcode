@@ -30,6 +30,7 @@ import {
   type AssetCreateUrlInput,
   type AssetCreateUrlResult,
   type ChatFileAttachment,
+  type ChatImageAttachment,
   type CommandId,
   type EnvironmentId,
   isProviderDriverKind,
@@ -621,42 +622,56 @@ export async function resolveFileAttachmentUrl(input: {
   return url;
 }
 
+/**
+ * Downloads a reverted message's images for the composer. Its files stay on the server and are
+ * re-sent by id, so a multi-GB file needs no round trip.
+ */
 export async function prepareRevertedMessageAttachments(input: {
   message: ChatMessage;
   environmentId: EnvironmentId;
   httpBaseUrl: string;
   createAssetUrl: Parameters<typeof resolveFileAttachmentUrl>[0]["createAssetUrl"];
-}): Promise<File[]> {
-  return Promise.all(
-    (input.message.attachments ?? []).map(async (attachment) => {
-      if (attachment.type !== "image" && attachment.type !== "file") {
-        throw new Error(m(msg("This message has an attachment that cannot be restored.")));
-      }
-      const result = await input.createAssetUrl({
-        environmentId: input.environmentId,
-        input: {
-          resource: {
-            _tag: "attachment",
-            attachmentId: attachment.id,
-            fileName: attachment.name,
-            mimeType: attachment.mimeType,
-          },
-        },
-      });
-      if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-      const url = resolveAssetUrl(input.httpBaseUrl, result.value.relativeUrl);
-      if (url === null)
-        throw new Error(m(msg("The environment returned an invalid attachment URL.")));
-      const response = await fetch(url, { signal: AbortSignal.timeout(30_000) });
-      if (!response.ok)
-        throw new Error(m(msg("Could not restore attachment: {name}", { name: attachment.name })));
-      const file = new File([await response.blob()], attachment.name, {
-        type: attachment.mimeType,
-      });
-      if (attachment.type === "image") await readComposerImageBytes(file);
-      return file;
-    }),
-  );
+}): Promise<{ images: File[]; files: ChatFileAttachment[] }> {
+  const attachments = input.message.attachments ?? [];
+  if (attachments.some((attachment) => attachment.type !== "image" && attachment.type !== "file")) {
+    throw new Error(m(msg("This message has an attachment that cannot be restored.")));
+  }
+  return {
+    files: attachments.filter(
+      (attachment): attachment is ChatFileAttachment => attachment.type === "file",
+    ),
+    images: await Promise.all(
+      attachments
+        .filter((attachment): attachment is ChatImageAttachment => attachment.type === "image")
+        .map(async (attachment) => {
+          const result = await input.createAssetUrl({
+            environmentId: input.environmentId,
+            input: {
+              resource: {
+                _tag: "attachment",
+                attachmentId: attachment.id,
+                fileName: attachment.name,
+                mimeType: attachment.mimeType,
+              },
+            },
+          });
+          if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+          const url = resolveAssetUrl(input.httpBaseUrl, result.value.relativeUrl);
+          if (url === null)
+            throw new Error(m(msg("The environment returned an invalid attachment URL.")));
+          const response = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+          if (!response.ok)
+            throw new Error(
+              m(msg("Could not restore attachment: {name}", { name: attachment.name })),
+            );
+          const file = new File([await response.blob()], attachment.name, {
+            type: attachment.mimeType,
+          });
+          await readComposerImageBytes(file);
+          return file;
+        }),
+    ),
+  };
 }
 
 export function timelineHasEphemeralPreviewUrls(

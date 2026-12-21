@@ -1,7 +1,7 @@
 import {
   type EnvironmentId,
+  FILE_ATTACHMENT_MAX_BYTES,
   isProviderSendTurnSupportedImageMimeType,
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
 } from "@ankielcode/contracts";
 import {
   clampFileAttachmentUploadBytes,
@@ -197,7 +197,7 @@ export function composerOtherFilesForPresentation(
 
 export function fileAttachmentStagingLimit(input: FileAttachmentCapabilityState): number | null {
   if (!input.attachmentUploadsCapabilityKnown) {
-    return PROVIDER_SEND_TURN_MAX_FILE_BYTES;
+    return FILE_ATTACHMENT_MAX_BYTES;
   }
   if (!input.supportsAttachmentUploads || input.maxFileAttachmentBytes === null) {
     return null;

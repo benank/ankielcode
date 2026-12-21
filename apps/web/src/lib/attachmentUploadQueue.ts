@@ -10,6 +10,13 @@ import { parseScopedThreadKey } from "@ankielcode/client-runtime/environment";
 import { errorDisplayMessage } from "@ankielcode/client-runtime/errors";
 import { resolveAssetUrl } from "@ankielcode/client-runtime/state/assets";
 import {
+  attachmentChunkUrl,
+  isAttachmentChunkRejectedError,
+  parseAttachmentChunkOffset,
+  uploadAttachmentInChunks,
+  type AttachmentChunkResponse,
+} from "@ankielcode/client-runtime/state/attachment-chunk-upload";
+import {
   attachmentUploadError,
   createAttachmentUploadRegistry,
 } from "@ankielcode/client-runtime/state/attachment-uploads";
@@ -41,7 +48,7 @@ import type { AttachmentUploadState, ReadyAttachmentUpload } from "./attachmentU
 import { m } from "../i18n/messages";
 
 const MAX_UPLOADS_PER_ENVIRONMENT = 3;
-const UPLOAD_TIMEOUT_MS = 5 * 60_000;
+const CHUNK_TIMEOUT_MS = 5 * 60_000;
 
 interface AttachmentUploadStore {
   readonly uploadsByImageId: Readonly<Record<string, AttachmentUploadState>>;
@@ -142,36 +149,70 @@ function deletePendingUpload(environmentId: EnvironmentId, attachmentId: string)
   });
 }
 
-function uploadBytes(input: {
+/** Sends one chunk; resolves with any HTTP answer and rejects only when no answer arrives. */
+function sendChunk(input: {
+  readonly url: string;
+  readonly body: Blob;
+  readonly mimeType: string;
+  readonly signal: AbortSignal;
+  readonly onProgress: (sentBytes: number) => void;
+}): Promise<AttachmentChunkResponse> {
+  const xhr = new XMLHttpRequest();
+  const abort = () => xhr.abort();
+  return new Promise<AttachmentChunkResponse>((resolve, reject) => {
+    xhr.open("POST", input.url, true);
+    xhr.timeout = CHUNK_TIMEOUT_MS;
+    xhr.setRequestHeader("Content-Type", input.mimeType);
+    xhr.upload.addEventListener("progress", (event) => input.onProgress(event.loaded));
+    xhr.addEventListener("load", () => {
+      const offset =
+        xhr.status === 200 || xhr.status === 409
+          ? parseAttachmentChunkOffset(xhr.responseText)
+          : undefined;
+      resolve(offset === undefined ? { status: xhr.status } : { status: xhr.status, offset });
+    });
+    xhr.addEventListener("error", () => reject(new Error(m(msg("Upload failed")))));
+    xhr.addEventListener("timeout", () => reject(new Error(m(msg("Upload timed out")))));
+    xhr.addEventListener("abort", () => reject(new Error(m(msg("Upload cancelled")))));
+    if (input.signal.aborted) {
+      reject(new Error(m(msg("Upload cancelled"))));
+      return;
+    }
+    input.signal.addEventListener("abort", abort, { once: true });
+    xhr.send(input.body);
+  }).finally(() => input.signal.removeEventListener("abort", abort));
+}
+
+async function uploadBytes(input: {
   readonly url: string;
   readonly file: File;
   readonly mimeType: string;
   readonly signal: AbortSignal;
   readonly onProgress: (progress: number) => void;
 }): Promise<void> {
-  const xhr = new XMLHttpRequest();
-  return new Promise<void>((resolve, reject) => {
-    xhr.open("POST", input.url, true);
-    xhr.timeout = UPLOAD_TIMEOUT_MS;
-    xhr.setRequestHeader("Content-Type", input.mimeType);
-    xhr.upload.addEventListener("progress", (event) => {
-      if (event.lengthComputable && event.total > 0) {
-        input.onProgress(event.loaded / event.total);
-      }
+  try {
+    await uploadAttachmentInChunks({
+      sizeBytes: input.file.size,
+      signal: input.signal,
+      onProgress: input.onProgress,
+      sendChunk: (offset, length, onChunkProgress) =>
+        sendChunk({
+          url: attachmentChunkUrl(input.url, offset),
+          body: input.file.slice(offset, offset + length),
+          mimeType: input.mimeType,
+          signal: input.signal,
+          onProgress: onChunkProgress,
+        }),
     });
-    xhr.addEventListener("load", () => {
-      if (xhr.status >= 200 && xhr.status < 300) {
-        resolve();
-      } else {
-        reject(new Error(m(msg("Upload rejected ({status})", { status: xhr.status }))));
-      }
-    });
-    xhr.addEventListener("error", () => reject(new Error(m(msg("Upload failed")))));
-    xhr.addEventListener("timeout", () => reject(new Error(m(msg("Upload timed out")))));
-    xhr.addEventListener("abort", () => reject(new Error(m(msg("Upload cancelled")))));
-    input.signal.addEventListener("abort", () => xhr.abort(), { once: true });
-    xhr.send(input.file);
-  });
+  } catch (error) {
+    if (isAttachmentChunkRejectedError(error)) {
+      throw new Error(m(msg("Upload rejected ({status})", { status: error.status })), {
+        cause: error,
+      });
+    }
+    if (input.signal.aborted) throw new Error(m(msg("Upload cancelled")), { cause: error });
+    throw error;
+  }
 }
 
 const canOperate = (environmentId: EnvironmentId) =>
@@ -284,7 +325,7 @@ const uploadJob = Effect.fn("WebAttachmentUploads.upload")(function* (job: Uploa
             mimeType,
             signal,
             onProgress: (progress) => {
-              const step = Math.floor(progress * 20);
+              const step = Math.floor(progress * 100);
               if (step === lastStep || signal.aborted) return;
               lastStep = step;
               setUploadState(job.image.id, {

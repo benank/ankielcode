@@ -19,6 +19,7 @@ import {
 } from "@ankielcode/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 import { appAtomRegistry } from "../state/atom-registry";
 import { assetEnvironment } from "../state/assets";
@@ -34,10 +35,17 @@ import {
 } from "./composerImages";
 import { imageMimeType } from "@ankielcode/shared/image";
 import { uuidv4 } from "./uuid";
+import { sendAttachmentFileChunk } from "./attachmentChunkUpload";
+import {
+  AttachmentChunkRejectedError,
+  uploadAttachmentInChunks,
+} from "@ankielcode/client-runtime/state/attachment-chunk-upload";
 import {
   attachmentUploadError,
   type AttachmentUploadError,
 } from "@ankielcode/client-runtime/state/attachment-uploads";
+
+const isAttachmentChunkRejectedError = Schema.is(AttachmentChunkRejectedError);
 
 export type UploadedMobileAttachment =
   | UploadChatImageAttachment
@@ -213,7 +221,7 @@ async function uploadFileBytes(
   signal: AbortSignal,
   onProgress?: (progress: number) => void,
 ): Promise<void> {
-  const { File, Paths, UploadType } = await import("expo-file-system");
+  const { File, Paths } = await import("expo-file-system");
   if (signal.aborted) throw new Error("Upload cancelled.");
   if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
     throw new Error(m(msg("This connection cannot upload attachments.")));
@@ -227,6 +235,7 @@ async function uploadFileBytes(
     fileUri === undefined
       ? new File(Paths.cache, `ankiel-upload-${uuidv4()}`)
       : new File(resolveOwnedComposerAttachmentFileUri(fileUri, Paths.document.uri) ?? fileUri);
+  const mimeType = composerAttachmentWireMimeType(attachment);
   try {
     if (fileUri === undefined && inlineDataUrl !== undefined) {
       file.create();
@@ -234,31 +243,38 @@ async function uploadFileBytes(
         encoding: "base64",
       });
     }
-    const result = await file.upload(url, {
-      httpMethod: "POST",
-      uploadType: UploadType.BINARY_CONTENT,
-      headers: { "Content-Type": composerAttachmentWireMimeType(attachment) },
+    // The upload was minted for this size; a file that changed since would never complete.
+    if (!file.exists || file.size !== attachment.sizeBytes) {
+      throw new Error(m(msg("This attachment is no longer available. Attach the file again.")));
+    }
+    await uploadAttachmentInChunks({
+      sizeBytes: attachment.sizeBytes,
       signal,
-      ...(onProgress
-        ? {
-            // Native events carry Int64 counts, which expo-modules-jsi delivers as BigInt despite the `number` type.
-            onProgress: ({ bytesSent, totalBytes }) => {
-              const total = Number(totalBytes);
-              if (total > 0) onProgress(Number(bytesSent) / total);
-            },
-          }
-        : {}),
+      ...(onProgress ? { onProgress } : {}),
+      sendChunk: (offset, length, onChunkProgress) =>
+        sendAttachmentFileChunk({
+          source: file,
+          url,
+          offset,
+          length,
+          mimeType,
+          signal,
+          onChunkProgress,
+        }),
     });
-    if (result.status < 200 || result.status >= 300) {
+  } catch (error) {
+    if (isAttachmentChunkRejectedError(error)) {
       throw new Error(
         m(
           msg("Upload failed for ''{name}'' ({status}).", {
             name: attachment.name,
-            status: String(result.status),
+            status: String(error.status),
           }),
         ),
+        { cause: error },
       );
     }
+    throw error;
   } finally {
     if (fileUri === undefined && file.exists) file.delete();
   }

@@ -1,5 +1,5 @@
 import {
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  FILE_ATTACHMENT_MAX_BYTES,
   WS_METHODS,
   type AttachmentCreateUploadUrlInput,
   type AttachmentCreateUploadUrlResult,
@@ -201,18 +201,26 @@ export function runAttachmentUploadCycle<E, RE, TE>(input: {
  * files the send would then refuse.
  */
 export function clampFileAttachmentUploadBytes(advertisedMaxUploadBytes: number): number {
-  return Math.min(advertisedMaxUploadBytes, PROVIDER_SEND_TURN_MAX_FILE_BYTES);
+  return Math.min(advertisedMaxUploadBytes, FILE_ATTACHMENT_MAX_BYTES);
 }
+
+const KIB = 1024;
+const MIB = KIB * 1024;
+const GIB = MIB * 1024;
+const TIB = GIB * 1024;
 
 export function formatAttachmentSize(
   sizeBytes: number,
   resolve: MFunctionType = mFallback,
 ): string {
-  const kilobytes = Math.max(1, Math.ceil(sizeBytes / 1024));
+  const kilobytes = Math.max(1, Math.ceil(sizeBytes / KIB));
   // Pick the unit after rounding, so 1023.5 KB reads "1.0 MB", not "1024 KB".
-  return kilobytes >= 1024
-    ? resolve(msg("{size} MB", { size: (sizeBytes / (1024 * 1024)).toFixed(1) }))
-    : resolve(msg("{size} KB", { size: kilobytes }));
+  if (kilobytes < 1024) return resolve(msg("{size} KB", { size: kilobytes }));
+  const megabytes = (sizeBytes / MIB).toFixed(1);
+  if (Number(megabytes) < 1024) return resolve(msg("{size} MB", { size: megabytes }));
+  const gigabytes = (sizeBytes / GIB).toFixed(1);
+  if (Number(gigabytes) < 1024) return resolve(msg("{size} GB", { size: gigabytes }));
+  return resolve(msg("{size} TB", { size: (sizeBytes / TIB).toFixed(1) }));
 }
 
 export function fileAttachmentTooLargeMessage(
@@ -220,15 +228,19 @@ export function fileAttachmentTooLargeMessage(
   maxUploadBytes: number,
   resolve: MFunctionType = mFallback,
 ): string {
-  const size =
-    maxUploadBytes >= 1024 * 1024 && maxUploadBytes % (1024 * 1024) === 0
-      ? resolve(msg("{count} MB", { count: maxUploadBytes / (1024 * 1024) }))
-      : maxUploadBytes >= 1024 && maxUploadBytes % 1024 === 0
-        ? resolve(msg("{count} KB", { count: maxUploadBytes / 1024 }))
-        : resolve(
-            msg("{count, plural, one {{count} byte} other {{count} bytes}}", {
-              count: maxUploadBytes,
-            }),
-          );
+  const whole = (unit: number) => maxUploadBytes >= unit && maxUploadBytes % unit === 0;
+  const size = whole(TIB)
+    ? resolve(msg("{count} TB", { count: maxUploadBytes / TIB }))
+    : whole(GIB)
+      ? resolve(msg("{count} GB", { count: maxUploadBytes / GIB }))
+      : whole(MIB)
+        ? resolve(msg("{count} MB", { count: maxUploadBytes / MIB }))
+        : whole(KIB)
+          ? resolve(msg("{count} KB", { count: maxUploadBytes / KIB }))
+          : resolve(
+              msg("{count, plural, one {{count} byte} other {{count} bytes}}", {
+                count: maxUploadBytes,
+              }),
+            );
   return resolve(msg("''{name}'' exceeds the {size} attachment limit.", { name, size }));
 }

@@ -443,6 +443,12 @@ export function startRelayTunnelClient(options: RelayTunnelClientOptions): Relay
         }
         return;
       }
+      case "http_request_abort": {
+        // Ends an abandoned upload chunk now instead of when the local socket times out.
+        localHttpRequests.get(msg.reqId)?.destroy();
+        localHttpRequests.delete(msg.reqId);
+        return;
+      }
       case "client_open":
         handleClientWsOpen(msg);
         return;

@@ -63,6 +63,7 @@ export type RelayToHostMessage =
       readonly hasBody: boolean;
     }
   | { readonly type: "http_request_end"; readonly reqId: string }
+  | { readonly type: "http_request_abort"; readonly reqId: string }
   | { readonly type: "error"; readonly code: string; readonly message: string }
   | { readonly type: "pong" };
 

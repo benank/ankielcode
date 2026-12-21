@@ -28,7 +28,7 @@ const ATTACHMENT_ID_PATTERN = new RegExp(
 
 export const PENDING_ATTACHMENT_THREAD_SEGMENT = "pending";
 const PENDING_ATTACHMENT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
-const PARTIAL_UPLOAD_MAX_AGE_MS = 60 * 60 * 1000;
+export const PARTIAL_UPLOAD_MAX_AGE_MS = 60 * 60 * 1000;
 
 export function toSafeThreadAttachmentSegment(threadId: string): string | null {
   const segment = threadId
@@ -189,32 +189,30 @@ export function resolveAttachmentPath(input: {
   });
 }
 
+export function attachmentPathCandidatesById(input: {
+  readonly attachmentsDir: string;
+  readonly attachmentId: string;
+}): string[] {
+  const normalizedId = normalizeAttachmentRelativePath(input.attachmentId);
+  if (!normalizedId || normalizedId.includes("/") || normalizedId.includes(".")) {
+    return [];
+  }
+  const fileExtension = parseAttachmentFileExtension(normalizedId);
+  const extensions = fileExtension ? [`.${fileExtension}`] : ATTACHMENT_FILENAME_EXTENSIONS;
+  return extensions.flatMap((extension) => {
+    const candidate = resolveAttachmentRelativePath({
+      attachmentsDir: input.attachmentsDir,
+      relativePath: `${normalizedId}${extension}`,
+    });
+    return candidate ? [candidate] : [];
+  });
+}
+
 export function resolveAttachmentPathById(input: {
   readonly attachmentsDir: string;
   readonly attachmentId: string;
 }): string | null {
-  const normalizedId = normalizeAttachmentRelativePath(input.attachmentId);
-  if (!normalizedId || normalizedId.includes("/") || normalizedId.includes(".")) {
-    return null;
-  }
-  const fileExtension = parseAttachmentFileExtension(normalizedId);
-  if (fileExtension) {
-    const filePath = resolveAttachmentRelativePath({
-      attachmentsDir: input.attachmentsDir,
-      relativePath: `${normalizedId}.${fileExtension.toLowerCase()}`,
-    });
-    return filePath && NodeFS.existsSync(filePath) ? filePath : null;
-  }
-  for (const extension of ATTACHMENT_FILENAME_EXTENSIONS) {
-    const maybePath = resolveAttachmentRelativePath({
-      attachmentsDir: input.attachmentsDir,
-      relativePath: `${normalizedId}${extension}`,
-    });
-    if (maybePath && NodeFS.existsSync(maybePath)) {
-      return maybePath;
-    }
-  }
-  return null;
+  return attachmentPathCandidatesById(input).find((path) => NodeFS.existsSync(path)) ?? null;
 }
 
 export type AttachmentClaimPlan =
@@ -275,6 +273,7 @@ export function planAttachmentClaim(input: {
 export function sweepStalePendingAttachments(input: {
   readonly attachmentsDir: string;
   readonly nowMs: number;
+  readonly isUploading?: (attachmentId: string) => boolean;
 }): { readonly deleted: number } {
   let entries: string[];
   try {
@@ -286,16 +285,22 @@ export function sweepStalePendingAttachments(input: {
   let deleted = 0;
   for (const entry of entries) {
     const isPartial = entry.endsWith(".part");
-    if (!isPartial) {
-      const attachmentId = parseAttachmentIdFromRelativePath(
-        entry.endsWith(".txt") && entry.slice(0, -4).includes(".") ? entry.slice(0, -4) : entry,
-      );
-      if (
-        !attachmentId ||
-        parseThreadSegmentFromAttachmentId(attachmentId) !== PENDING_ATTACHMENT_THREAD_SEGMENT
-      ) {
-        continue;
-      }
+    const attachmentId = parseAttachmentIdFromRelativePath(
+      isPartial
+        ? entry.slice(0, -".part".length)
+        : entry.endsWith(".txt") && entry.slice(0, -4).includes(".")
+          ? entry.slice(0, -4)
+          : entry,
+    );
+    if (
+      !isPartial &&
+      (!attachmentId ||
+        parseThreadSegmentFromAttachmentId(attachmentId) !== PENDING_ATTACHMENT_THREAD_SEGMENT)
+    ) {
+      continue;
+    }
+    if (attachmentId && input.isUploading?.(attachmentId)) {
+      continue;
     }
 
     const resolved = resolveAttachmentRelativePath({

@@ -201,7 +201,7 @@ export async function rewindToMessage(input: {
     }
     const connection = readPreparedConnection(environmentId);
     if (!connection) throw new Error(m(msg("The environment is not connected.")));
-    const files = await prepareRevertedMessageAttachments({
+    const restored = await prepareRevertedMessageAttachments({
       message,
       environmentId,
       httpBaseUrl: connection.httpBaseUrl,
@@ -210,7 +210,10 @@ export async function rewindToMessage(input: {
     const store = useComposerDraftStore.getState();
     const draft = store.getComposerDraft(draftTarget);
     if (
-      (draft?.images.length ?? 0) + (draft?.files.length ?? 0) + files.length >
+      (draft?.images.length ?? 0) +
+        (draft?.files.length ?? 0) +
+        restored.images.length +
+        restored.files.length >
       PROVIDER_SEND_TURN_MAX_ATTACHMENTS
     ) {
       throw new Error(
@@ -264,22 +267,27 @@ export async function rewindToMessage(input: {
     store.addEnvironmentContexts(draftTarget, mentions.environmentContexts, {
       appendReference: false,
     });
-    const images: ComposerImageAttachment[] = [];
-    const restoredFiles: ComposerFileAttachment[] = [];
-    files.forEach((file, index) => {
-      const attachment = {
-        id: randomUUID(),
-        name: file.name,
-        mimeType: file.type,
-        sizeBytes: file.size,
-        file,
-      };
-      if (message.attachments?.[index]?.type === "image") {
-        images.push({ ...attachment, type: "image", previewUrl: URL.createObjectURL(file) });
-      } else {
-        restoredFiles.push({ ...attachment, type: "file" });
-      }
-    });
+    const images = restored.images.map((file): ComposerImageAttachment => ({
+      type: "image",
+      id: randomUUID(),
+      name: file.name,
+      mimeType: file.type,
+      sizeBytes: file.size,
+      file,
+      previewUrl: URL.createObjectURL(file),
+    }));
+    // The server keeps a reverted message's files and sends non-pending ids as they are.
+    const restoredFiles = restored.files.map((attachment): ComposerFileAttachment => ({
+      type: "file",
+      id: randomUUID(),
+      name: attachment.name,
+      mimeType: attachment.mimeType,
+      sizeBytes: attachment.sizeBytes,
+      ...(attachment.source ? { source: attachment.source } : {}),
+      file: null,
+      uploadedAttachmentId: attachment.id,
+      uploadEnvironmentId: environmentId,
+    }));
     store.addImages(draftTarget, images, { allowDuplicates: true });
     store.addFiles(draftTarget, restoredFiles, { allowDuplicates: true });
     return { error: null, prompt: nextPrompt };

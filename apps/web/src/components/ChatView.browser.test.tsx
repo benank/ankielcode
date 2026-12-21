@@ -47,7 +47,8 @@ function acceptAttachmentUploads(): Disposable {
   const verify = answerRpc(WS_METHODS.assetsCreateUrl, () =>
     Effect.succeed({ relativeUrl: "/upload-1", expiresAt: 0 }),
   );
-  const status = vi.spyOn(XMLHttpRequest.prototype, "status", "get").mockReturnValue(200);
+  // 204 publishes the upload after its only chunk.
+  const status = vi.spyOn(XMLHttpRequest.prototype, "status", "get").mockReturnValue(204);
   const send = vi.spyOn(XMLHttpRequest.prototype, "send").mockImplementation(function (
     this: XMLHttpRequest,
   ) {

@@ -195,6 +195,10 @@
       "types": "./src/state/attachments.ts",
       "default": "./src/state/attachments.ts"
     },
+    "./state/attachment-chunk-upload": {
+      "types": "./src/state/attachmentChunkUpload.ts",
+      "default": "./src/state/attachmentChunkUpload.ts"
+    },
     "./state/attachment-uploads": {
       "types": "./src/state/attachmentUploads.ts",
       "default": "./src/state/attachmentUploads.ts"

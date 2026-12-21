@@ -510,23 +510,41 @@ export const layerAttachmentUploadRoute = HttpRouter.add(
       return HttpServerResponse.text("Not Found", { status: 404 });
     }
 
+    const offsetParam = url.value.searchParams.get("offset");
+    const offset = offsetParam === null ? 0 : /^\d+$/.test(offsetParam) ? Number(offsetParam) : -1;
+    if (!Number.isSafeInteger(offset) || offset < 0) {
+      return HttpServerResponse.text("offset must be a non-negative integer.", { status: 400 });
+    }
     const contentLengthHeader = request.headers["content-length"];
+    const contentLength = Number(contentLengthHeader);
     if (
       contentLengthHeader !== undefined &&
-      (!Number.isInteger(Number(contentLengthHeader)) ||
-        Number(contentLengthHeader) !== claims.sizeBytes)
+      (!Number.isSafeInteger(contentLength) ||
+        contentLength < 1 ||
+        offset + contentLength > claims.sizeBytes)
     ) {
-      return HttpServerResponse.text("Content-Length must match the upload size.", {
+      return HttpServerResponse.text("Content-Length must fit within the upload size.", {
         status: 400,
       });
     }
 
     // Keep the request stream in the route scope until the response is sent.
     const bodyPull = yield* Stream.toPull(request.stream);
-    const stored = yield* storeAttachmentUpload(claims, Stream.fromPull(Effect.succeed(bodyPull)));
-    return stored.ok
-      ? HttpServerResponse.empty({ status: 204 })
-      : HttpServerResponse.text(stored.detail, { status: stored.status });
+    const stored = yield* storeAttachmentUpload(
+      claims,
+      offset,
+      Stream.fromPull(Effect.succeed(bodyPull)),
+    );
+    switch (stored._tag) {
+      case "Complete":
+        return HttpServerResponse.empty({ status: 204 });
+      case "Progress":
+        return HttpServerResponse.jsonUnsafe({ offset: stored.offset }, { status: 200 });
+      case "OffsetMismatch":
+        return HttpServerResponse.jsonUnsafe({ offset: stored.offset }, { status: 409 });
+      case "Rejected":
+        return HttpServerResponse.text(stored.detail, { status: stored.status });
+    }
   }),
   SIGNED_URL_ROUTE_OPTIONS,
 );
