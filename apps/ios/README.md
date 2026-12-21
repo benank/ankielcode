@@ -1,5 +1,9 @@
 # Ankiel Code for iOS (native)
 
+> [!WARNING]
+> **Archived.** This native iOS app is no longer updated and won't get new features or fixes.
+> Use the React Native app in [`apps/mobile`](../mobile) for iOS and Android.
+
 A SwiftUI client for Ankiel Code servers: iOS 26+, Swift 6, no third-party Swift packages (the
 terminal links the prebuilt `GhosttyKit.xcframework` that RN vendors). Bundle id
 `com.ankiel.ankielcode.native` and URL scheme `ankielcode-native`, so it installs next to the RN app.
