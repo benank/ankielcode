@@ -1161,7 +1161,7 @@ export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE,
     registrations,
   }).pipe(Layer.provide(layerMcpAuthMiddleware));
 
-/** Every tool the Ankiel MCP server advertises. AgentContextBudget.test.ts measures this set. */
+/** Every tool the Ankiel MCP server advertises. Agents read these descriptions every turn, so keep them concise. */
 export const layerTools = Layer.mergeAll(
   layerPreviewToolkit,
   layerOrchestratorToolkit,

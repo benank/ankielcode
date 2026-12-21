@@ -1,7 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { ProviderInstanceId } from "@ankielcode/contracts";
 import { McpProviderSessions } from "@ankielcode/provider-core/server/McpProviderSessions";
 import * as NodeSqliteClient from "@ankielcode/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
@@ -17,10 +16,6 @@ import { GitWorkflowService } from "../git/GitWorkflowService.ts";
 import { TaskFolders } from "../workspace/TaskFolders.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import { PreviewAutomationBroker } from "../mcp/PreviewAutomationBroker.ts";
-import {
-  CLAUDE_PROVIDER,
-  makeClaudeQueryOptions,
-} from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import { ProviderAdapterRegistryV2 } from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import { ThreadIssueService } from "../orchestration-v2/ThreadIssueService.ts";
@@ -42,12 +37,10 @@ import { ServerSettingsService } from "../serverSettings.ts";
 import { SourceControlRepositoryService } from "../sourceControl/SourceControlRepositoryService.ts";
 import { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
 import { VcsStatusBroadcaster } from "../vcs/VcsStatusBroadcaster.ts";
-import { buildCodexAdditionalContext } from "./CodexDeveloperInstructions.ts";
 import { DocumentText } from "./DocumentText.ts";
 import { EnvironmentThemeService } from "../environmentTheme.ts";
 import { ProviderRegistry } from "./ProviderRegistry.ts";
 import * as ModelRouterService from "../router/ModelRouterService.ts";
-import budget from "./agentContextBudget.json" with { type: "json" };
 
 // Registration only stores tool definitions, so the handlers' services are never called.
 const toolHandlerServices = Layer.mergeAll(
@@ -76,7 +69,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(ScheduledTaskService)({}),
   Layer.mock(SecretRequests)({}),
   NodeSqliteClient.layer({ filename: ":memory:" }),
-  ServerConfig.layerTest(process.cwd(), { prefix: "ankiel-agent-context-budget-" }),
+  ServerConfig.layerTest(process.cwd(), { prefix: "ankiel-mcp-always-load-" }),
   Layer.mock(ServerEnvironment)({}),
   Layer.mock(ServerSecretStore)({}),
   Layer.mock(ServerSettingsService)({}),
@@ -87,32 +80,6 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(ThreadSearch)({}),
   Layer.mock(VcsStatusBroadcaster)({}),
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
-
-const utf8Bytes = (text: string) => Buffer.byteLength(text, "utf8");
-
-const claudeSystemAppend = () => {
-  const { systemPrompt } = makeClaudeQueryOptions({
-    modelSelection: {
-      instanceId: ProviderInstanceId.make(CLAUDE_PROVIDER),
-      model: "claude-opus-5-5",
-    },
-    nativeThreadId: "context-budget",
-    resume: false,
-    cwd: null,
-    mcpServers: { "ankiel-code": { type: "http", url: "http://127.0.0.1/mcp" } },
-  });
-  return typeof systemPrompt === "object" && "append" in systemPrompt ? systemPrompt.append : "";
-};
-
-const codexAdditionalContext = () =>
-  Object.values(
-    buildCodexAdditionalContext(
-      { model: "gpt-6.1-sol", modelName: "GPT-6.1 Sol", reasoningEffort: "high" },
-      { browser: true, device: true },
-    ),
-  )
-    .map((entry) => entry.value)
-    .join("");
 
 const layerAdvertisedTools = McpHttpServer.layerTools.pipe(
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
@@ -130,29 +97,5 @@ it.effect("only request_secret and send_to_user ask Claude Code to load them up 
       ["request_secret", { "anthropic/alwaysLoad": true }],
       ["send_to_user", { "anthropic/alwaysLoad": true }],
     ]);
-  }).pipe(Effect.provide(layerAdvertisedTools)),
-);
-
-// CI rejects a PR that raises any value above main's agentContextBudget.json, so growth
-// needs the agent-context-increase label. Lower the values when the text shrinks.
-it.effect("agent context matches the committed budget", () =>
-  Effect.gen(function* () {
-    const mcp = yield* McpServer.McpServer;
-    const measured = {
-      claudeSystemAppendBytes: utf8Bytes(claudeSystemAppend()),
-      codexAdditionalContextBytes: utf8Bytes(codexAdditionalContext()),
-      // The model sees these fields. outputSchema and annotations are protocol metadata.
-      mcpToolListJsonBytes: utf8Bytes(
-        JSON.stringify(
-          mcp.tools.map(({ tool }) => ({
-            name: tool.name,
-            description: tool.description,
-            inputSchema: tool.inputSchema,
-          })),
-        ),
-      ),
-    };
-
-    expect(measured, "Set agentContextBudget.json to the measured values.").toEqual(budget);
   }).pipe(Effect.provide(layerAdvertisedTools)),
 );

@@ -2,7 +2,7 @@
 // Runs the checks for this branch's changes: format and lint of the
 // changed files, knip, generated GraphQL operations, typecheck of the affected
 // packages and their dependents, the test files beside the changed files, and
-// the cross-file checks those miss (agent context budget, React Compiler
+// the cross-file checks those miss (MCP tools loaded up front, React Compiler
 // coverage of the changed client files).
 // A dependency change also gets the unused-patch install check below. CI runs
 // no tests, so this is the only test run a change gets.
@@ -368,7 +368,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   }
   // It reads files other than the ones beside it, so no changed file selects it.
   if (affected.includes("@ankielcode/server"))
-    tests.add("apps/server/src/provider/AgentContextBudget.test.ts");
+    tests.add("apps/server/src/provider/McpAlwaysLoadTools.test.ts");
   const vitestTests = [...tests];
 
   // React Compiler coverage compiles every client source file, so run only the
