@@ -1,6 +1,7 @@
 "use strict";
 
-// Expo replaces the empty signing team with appleTeamId. Reverse-ordered mods run after extension creation.
+// Reverse-ordered mods run after extension creation, so this target also gets appleTeamId here: prebuild
+// leaves it unset, and `expo run:ios` then re-signs every target with its cached (often Personal) team.
 
 const fs = require("fs");
 const path = require("path");
@@ -51,7 +52,7 @@ function withDisplayNamePlist(config, displayName) {
   ]);
 }
 
-function withExtensionDisplayNameBuildSetting(config, displayName) {
+function withExtensionBuildSettings(config, displayName, appleTeamId) {
   return withXcodeProject(config, (cfg) => {
     const objects = cfg.modResults.hash.project.objects;
     const targetEntry = findByName(objects.PBXNativeTarget, TARGET_NAME);
@@ -72,6 +73,9 @@ function withExtensionDisplayNameBuildSetting(config, displayName) {
       const buildConfiguration = buildConfigurations[reference.value];
       if (buildConfiguration?.buildSettings) {
         buildConfiguration.buildSettings.INFOPLIST_KEY_CFBundleDisplayName = `"${displayName}"`;
+        if (appleTeamId) {
+          buildConfiguration.buildSettings.DEVELOPMENT_TEAM = appleTeamId;
+        }
       }
     }
     return cfg;
@@ -80,8 +84,9 @@ function withExtensionDisplayNameBuildSetting(config, displayName) {
 
 module.exports = function withShareExtensionDisplayName(config) {
   const displayName = config.name;
-  return withExtensionDisplayNameBuildSetting(
+  return withExtensionBuildSettings(
     withDisplayNamePlist(config, displayName),
     displayName,
+    config.ios?.appleTeamId,
   );
 };
