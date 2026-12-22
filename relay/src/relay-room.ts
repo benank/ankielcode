@@ -329,7 +329,7 @@ export class RelayRoom extends DurableObject<RelayEnv> {
         const reader = request.body.getReader();
         let totalBytes = 0;
         let stalled = false;
-        let idleTimer: ReturnType<typeof setTimeout> | undefined;
+        let idleTimer: ReturnType<typeof setTimeout> | null = null;
         // A body that stops arriving would otherwise hold its pending slot forever.
         const armIdleTimer = () => {
           clearTimeout(idleTimer);
@@ -399,7 +399,7 @@ export class RelayRoom extends DurableObject<RelayEnv> {
     const entry = this.pendingHttp.get(reqId);
     if (!entry || entry.resolved) return;
 
-    clearTimeout(entry.timer ?? undefined);
+    clearTimeout(entry.timer);
     entry.resolved = true;
 
     const responseHeaders = buildResponseHeaders(headers);
@@ -450,7 +450,7 @@ export class RelayRoom extends DurableObject<RelayEnv> {
   private finishPendingHttp(reqId: string): void {
     const entry = this.pendingHttp.get(reqId);
     if (!entry) return;
-    clearTimeout(entry.timer ?? undefined);
+    clearTimeout(entry.timer);
     this.pendingHttp.delete(reqId);
     if (!entry.resolved) {
       entry.resolved = true;
@@ -469,7 +469,7 @@ export class RelayRoom extends DurableObject<RelayEnv> {
   private failPendingHttp(reqId: string, status: number, message: string): void {
     const entry = this.pendingHttp.get(reqId);
     if (!entry) return;
-    clearTimeout(entry.timer ?? undefined);
+    clearTimeout(entry.timer);
     this.pendingHttp.delete(reqId);
     if (!entry.resolved) {
       entry.resolved = true;
