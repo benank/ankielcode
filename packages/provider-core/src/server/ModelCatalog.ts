@@ -77,38 +77,6 @@ function classifyCatalogModels(
   });
 }
 
-function applyCatalogDefault(
-  models: ReadonlyArray<ServerProviderModel>,
-  catalog: ProviderCatalog | undefined,
-  matching?: CatalogMatching,
-): ReadonlyArray<ServerProviderModel> {
-  const requestedSlug = catalog?.defaultChatModel;
-  if (requestedSlug === undefined) return models;
-  const slug =
-    models.find((model) => model.slug === requestedSlug)?.slug ??
-    (matching?.family === undefined
-      ? undefined
-      : models.find(
-          (model) =>
-            !model.isCustom && familyOf(matching, model.slug) === familyOf(matching, requestedSlug),
-        )?.slug);
-  if (slug === undefined) return models;
-  const previous = models.find((model) => model.isDefault && model.slug !== slug);
-  if (!previous) return models;
-  const movedAliases = previous.aliases ?? [];
-  return models.map((model) => {
-    if (model.slug === previous.slug) {
-      const { isDefault: _isDefault, aliases: _aliases, ...rest } = model;
-      return rest;
-    }
-    if (model.slug === slug) {
-      const aliases = [...new Set([...(model.aliases ?? []), ...movedAliases])];
-      return { ...model, isDefault: true, ...(aliases.length > 0 ? { aliases } : {}) };
-    }
-    return model;
-  });
-}
-
 export function applyModelCatalog(
   draft: ServerProviderDraft,
   catalog: ProviderCatalog | undefined,
@@ -117,10 +85,6 @@ export function applyModelCatalog(
   const { updateRequiredModels: _previous, ...rest } = draft;
   return {
     ...rest,
-    models: applyCatalogDefault(
-      classifyCatalogModels(draft.models, catalog, matching),
-      catalog,
-      matching,
-    ),
+    models: classifyCatalogModels(draft.models, catalog, matching),
   };
 }

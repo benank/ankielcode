@@ -678,8 +678,8 @@ const WsServerRefreshProvidersRpc = Rpc.make(WS_METHODS.serverRefreshProviders, 
     /** Bypass model caches; explicit rediscovery may open sessions, background refreshes must not. */
     refreshModels: Schema.optional(Schema.Boolean),
     /**
-     * A model picker opened: refetch a model manifest older than a few minutes and probe providers
-     * only when it changed. The other fields are ignored and the config stream carries the result.
+     * A model picker opened. Refresh provider catalogs and manifest metadata independently.
+     * The other fields are ignored and the config stream carries the result.
      */
     modelCatalogOnly: Schema.optional(Schema.Boolean),
     /**

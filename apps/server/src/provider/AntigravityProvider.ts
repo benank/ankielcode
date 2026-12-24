@@ -43,7 +43,7 @@ import {
 } from "@ankielcode/provider-core/server/snapshotProbe";
 import { resolveUsageLimitsAfterProbe } from "@ankielcode/provider-core/server/usageLimits";
 
-import { antigravityThinkingConfig } from "./acp/AntigravityAcpSupport.ts";
+import { antigravityModelConfig, antigravityThinkingConfig } from "./acp/AntigravityAcpSupport.ts";
 
 const EMPTY_MODEL_CAPABILITIES = createModelCapabilities({ optionDescriptors: [] });
 const MAX_WORKSPACE_SNAPSHOTS = 32;
@@ -78,20 +78,14 @@ function buildAntigravityModelsFromSession(
   setup: SessionSetupResult,
   thinkingLevels: AntigravityThinkingLevels = new Map(),
 ): ReadonlyArray<ServerProviderModel> {
-  const config = setup.configOptions?.find(
-    (option) => option.id === "model" || option.category === "model",
-  );
-  const currentValue =
-    config?.type === "select" ? config.currentValue : setup.models?.currentModelId;
-  const entries =
-    config?.type === "select"
-      ? config.options.flatMap((entry) => ("value" in entry ? [entry] : entry.options))
-      : config === undefined
-        ? (setup.models?.availableModels.map((model) => ({
-            value: model.modelId,
-            name: model.name,
-          })) ?? [])
-        : [];
+  const config = antigravityModelConfig(setup.configOptions);
+  const currentValue = config?.currentValue ?? setup.models?.currentModelId;
+  const entries = config
+    ? config.options.flatMap((entry) => ("value" in entry ? [entry] : entry.options))
+    : (setup.models?.availableModels.map((model) => ({
+        value: model.modelId,
+        name: model.name,
+      })) ?? []);
   const currentThinking = antigravityThinkingConfig(setup.configOptions);
   const seen = new Set<string>();
   // The agent can list two IDs under one name; label the later ones so the picker tells them apart.
@@ -343,10 +337,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const observeThinkingLevels = (
     configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption> | null | undefined,
   ) => {
-    const model = configOptions?.find(
-      (option) => option.id === "model" || option.category === "model",
-    );
-    if (model?.type === "select" && model.currentValue) {
+    const model = antigravityModelConfig(configOptions);
+    if (model?.currentValue) {
       thinkingLevels.set(model.currentValue, antigravityThinkingConfig(configOptions) ?? null);
     }
   };
@@ -630,6 +622,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const onConfigOptionsUpdated = Effect.fn("AntigravityProvider.onConfigOptionsUpdated")(function* (
     configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
   ) {
+    if (!antigravityModelConfig(configOptions)) return;
     observeThinkingLevels(configOptions);
     const models = buildAntigravityModelsFromSession({ configOptions }, thinkingLevels);
     yield* SubscriptionRef.update(metadata, (state) => {

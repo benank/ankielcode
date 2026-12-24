@@ -36,6 +36,7 @@ import { refreshPathFromLoginShell, refreshWindowsPath } from "../os-jank.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMutator.ts";
 import {
+  appendRetainedModels,
   hydrateCachedProvider,
   isCachedProviderCorrelated,
   orderProviderSnapshots,
@@ -101,10 +102,7 @@ export class ProviderRegistry extends Context.Service<
       readonly fresh?: boolean | undefined;
     }) => Effect.Effect<void>;
 
-    /**
-     * For an opened model picker: refetch a model manifest older than a few
-     * minutes. When it changed, recheck latest CLI versions and probe providers.
-     */
+    /** Opening the picker refreshes provider catalogs independently of manifest updates. */
     readonly refreshModelCatalog: Effect.Effect<void>;
 
     readonly getProviderMaintenanceCapabilitiesForInstance: (
@@ -287,9 +285,8 @@ const mergeProviderModels = (
       capabilities: previousModel.capabilities,
     };
   });
-  const nextSlugs = new Set(nextModels.map((model) => model.slug));
   return shouldRetainMissingModels
-    ? [...mergedModels, ...retainablePreviousModels.filter((model) => !nextSlugs.has(model.slug))]
+    ? appendRetainedModels(mergedModels, retainablePreviousModels)
     : mergedModels;
 };
 
@@ -1356,8 +1353,23 @@ export const layer = Layer.effect(
       );
     });
 
+    // Every client can open the picker repeatedly. Share passive probes across opens and
+    // start them without waiting for GitHub, even when manifest downloads are disabled.
+    const refreshPickerProviders = yield* Effect.gen(function* () {
+      const inFlight = yield* Ref.get(refreshAllInFlightRef);
+      if (Option.isSome(inFlight)) return yield* Deferred.await(inFlight.value).pipe(Effect.asVoid);
+      const instances = yield* instanceRegistry.listInstances;
+      yield* Effect.forEach(
+        instances.filter((instance) => instance.enabled),
+        refreshOneSource,
+        { concurrency: "unbounded", discard: true },
+      );
+    }).pipe(Effect.cachedWithTTL(Duration.minutes(1)));
     const refreshModelCatalog = Effect.fn("ProviderRegistry.refreshModelCatalog")(function* () {
-      const { updatedAt } = yield* manifestService.refreshOnDemand;
+      const [{ updatedAt }] = yield* Effect.all(
+        [manifestService.refreshOnDemand, refreshPickerProviders],
+        { concurrency: "unbounded" },
+      );
       // The first pass can be one that started before the fetch, so allow one more.
       for (let pass = 0; pass < 2; pass++) {
         if ((yield* Ref.get(probedManifestUpdatedAt)) === updatedAt) return;

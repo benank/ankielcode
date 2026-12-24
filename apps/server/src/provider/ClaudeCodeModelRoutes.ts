@@ -1,3 +1,4 @@
+import type { CustomModelSetting } from "@ankielcode/contracts";
 import {
   type ModelInfo as ClaudeModelInfo,
   resolveSettings as resolveClaudeSettings,
@@ -71,8 +72,6 @@ export const resolveClaudeModelSettingsKey = Effect.fn("resolveClaudeModelSettin
   );
 });
 
-type ReportedModel = Pick<ClaudeModelInfo, "value" | "resolvedModel">;
-
 /**
  * Claude Code's reported model ids, applied to a turn only where its cwd resolves model settings
  * as the probe's cwd did. `settle` releases turns waiting for the first probe, whatever its outcome.
@@ -80,15 +79,16 @@ type ReportedModel = Pick<ClaudeModelInfo, "value" | "resolvedModel">;
 export const makeClaudeCodeModelRoutes = Effect.fn("makeClaudeCodeModelRoutes")(function* (
   settingsKey: (cwd: string | null) => Effect.Effect<string | undefined>,
   probeCwd: string,
+  customModels: ReadonlyArray<CustomModelSetting>,
 ) {
   const firstProbeSettled = yield* Deferred.make<void>();
   const reported = yield* Ref.make<{
-    readonly models: ReadonlyArray<ReportedModel>;
+    readonly models: ReadonlyArray<ClaudeModelInfo>;
     readonly settingsKey: string | undefined;
   }>({ models: [], settingsKey: undefined });
   return {
     record: Effect.fn("ClaudeCodeModelRoutes.record")(function* (
-      models: ReadonlyArray<ReportedModel>,
+      models: ReadonlyArray<ClaudeModelInfo>,
     ) {
       yield* Ref.set(reported, { models, settingsKey: yield* settingsKey(probeCwd) });
     }),
@@ -106,7 +106,7 @@ export const makeClaudeCodeModelRoutes = Effect.fn("makeClaudeCodeModelRoutes")(
       );
       if (claudeModelSettingsKey(launchSettings ?? {}) !== NO_MODEL_SETTINGS_KEY) return base;
       const { models, settingsKey: probeKey } = yield* Ref.get(reported);
-      const routed = withClaudeCodeModelRoutes(base, models);
+      const routed = withClaudeCodeModelRoutes(base, models, customModels);
       // Project settings can point an alias at another model, so routes hold only where the
       // cwd resolves the same model settings as the probe's.
       if (routed === base || probeKey === undefined) return base;

@@ -15,17 +15,32 @@ const decodeProviderStatusCache = Schema.decodeUnknownEffect(
   Schema.fromJsonString(ServerProviderSchema),
 );
 
-const mergeProviderModels = (
-  fallbackModels: ReadonlyArray<ServerProvider["models"][number]>,
-  cachedModels: ReadonlyArray<ServerProvider["models"][number]>,
-): ReadonlyArray<ServerProvider["models"][number]> => {
-  const fallbackSlugs = new Set(fallbackModels.map((model) => model.slug));
-  // Settings already supply current custom models; cached rows could resurrect removed ones.
-  return [
-    ...fallbackModels,
-    ...cachedModels.filter((model) => !model.isCustom && !fallbackSlugs.has(model.slug)),
-  ];
-};
+/** Keep missing model ids during partial probes without reviving a moved alias or default. */
+export function appendRetainedModels(
+  current: ServerProvider["models"],
+  previous: ServerProvider["models"],
+): ServerProvider["models"] {
+  if (!previous.length) return current;
+  const slugs = new Set(current.map((model) => model.slug));
+  const aliases = new Set(
+    current.flatMap((model) => model.aliases ?? []).map((alias) => alias.toLowerCase()),
+  );
+  const hasDefault = current.some((model) => model.isDefault);
+  const models = [...current];
+  for (const model of previous) {
+    if (model.isCustom || slugs.has(model.slug) || aliases.has(model.slug.toLowerCase())) continue;
+    const { aliases: oldAliases, isDefault, ...rest } = model;
+    const remaining = oldAliases?.filter(
+      (alias) => !aliases.has(alias.toLowerCase()) && !slugs.has(alias),
+    );
+    models.push({
+      ...rest,
+      ...(remaining?.length ? { aliases: remaining } : {}),
+      ...(isDefault && !hasDefault ? { isDefault: true } : {}),
+    });
+  }
+  return models;
+}
 
 const BUILT_IN_DRIVER_ORDER: ReadonlyArray<string> = [
   "codex",
@@ -79,7 +94,7 @@ export const hydrateCachedProvider = (input: {
   const { message: _fallbackMessage, ...fallbackWithoutMessage } = input.fallbackProvider;
   const hydratedProvider: ServerProvider = {
     ...fallbackWithoutMessage,
-    models: mergeProviderModels(input.fallbackProvider.models, input.cachedProvider.models),
+    models: appendRetainedModels(input.fallbackProvider.models, input.cachedProvider.models),
     installed: input.cachedProvider.installed,
     version: input.cachedProvider.version,
     status: input.cachedProvider.status,

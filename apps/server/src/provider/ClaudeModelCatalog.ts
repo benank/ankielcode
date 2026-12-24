@@ -3,12 +3,14 @@ import {
   type ModelCapabilities,
   type ModelSelection,
   ProviderDriverKind,
+  type ProviderOptionDescriptor,
   type ServerProviderModel,
   type ServerProviderUpdateRequiredModel,
 } from "@ankielcode/contracts";
 import type { ModelInfo as ClaudeModelInfo } from "@anthropic-ai/claude-agent-sdk";
 import * as Option from "effect/Option";
 import {
+  formatModelSlugName,
   getModelSelectionStringOptionValue,
   getProviderOptionCurrentValue,
   getProviderOptionDescriptors,
@@ -175,52 +177,34 @@ function stripClaudeContextWindowSuffix(value: string): string {
   return value.replace(/\[[^\]]*\]$/, "").trim();
 }
 
-export function claudeReportedModels(
-  catalog: ClaudeModelCatalog,
-  customModels: ReadonlyArray<CustomModelSetting>,
-  reported: ReadonlyArray<ClaudeModelInfo> | undefined,
-): ReadonlyArray<ServerProviderModel> {
-  if (!reported?.length) return [];
-  const known = new Set(
-    [
-      ...catalog.models.flatMap(({ model }) => [model.slug, ...(model.aliases ?? [])]),
-      ...readCustomModelEntries(customModels).map((entry) => entry.slug),
-    ].map((id) => stripClaudeContextWindowSuffix(id).toLowerCase()),
-  );
-  const models: Array<ServerProviderModel> = [];
-  for (const info of reported) {
-    const slug = info.value.trim();
-    // `default` is Claude Code's pointer at its own default model, not a model.
-    if (!slug || slug === "default") continue;
-    const ids = [slug, info.resolvedModel ?? ""]
-      .map((id) => stripClaudeContextWindowSuffix(id).toLowerCase())
-      .filter((id) => id.length > 0);
-    if (ids.some((id) => known.has(id))) continue;
-    for (const id of ids) known.add(id);
-    const efforts = info.supportsEffort ? (info.supportedEffortLevels ?? []) : [];
-    models.push({
-      slug,
-      name: info.displayName.trim() || slug,
-      isCustom: false,
-      capabilities: {
-        optionDescriptors: efforts.length
-          ? [
-              {
-                id: "effort",
-                label: "Reasoning",
-                type: "select",
-                // `default` is not an effort, so choosing it sends none and Claude Code picks.
-                options: [
-                  { id: "default", label: "Default", isDefault: true },
-                  ...efforts.map((id) => ({ id, label: CLAUDE_EFFORT_LABELS[id] ?? id })),
-                ],
-              },
-            ]
-          : [],
-      },
+function discoveredClaudeModel(slug: string, info: ClaudeModelInfo): ClaudeCatalogModel {
+  const efforts = info.supportsEffort ? (info.supportedEffortLevels ?? []) : [];
+  const optionDescriptors: ProviderOptionDescriptor[] = [];
+  if (efforts.length) {
+    optionDescriptors.push({
+      id: "effort",
+      label: "Reasoning",
+      type: "select",
+      options: [
+        { id: "default", label: "Default", isDefault: true },
+        ...efforts.map((id) => ({ id, label: CLAUDE_EFFORT_LABELS[id] ?? id })),
+      ],
     });
   }
-  return models;
+  if (info.supportsFastMode) {
+    optionDescriptors.push({ id: "fastMode", label: "Fast Mode", type: "boolean" });
+  }
+  const name = formatModelSlugName(slug);
+  return {
+    model: {
+      slug,
+      name: name !== slug || info.value === "default" ? name : info.displayName.trim() || slug,
+      isCustom: false,
+      capabilities: { optionDescriptors },
+    },
+    runtime: { effortMap: { default: null } },
+    compatibility: {},
+  };
 }
 
 export function resolveClaudeCatalogModel(
@@ -240,39 +224,77 @@ export function resolveClaudeCatalogModel(
 // Cloud backends decorate first-party ids: Bedrock adds a region prefix and a
 // version ("us.anthropic.claude-opus-4-6-v1"), Vertex adds "@<date>".
 function stripClaudeBackendDecoration(wireModel: string): string {
-  return wireModel
-    .replace(/^(?:[a-z-]+\.)?anthropic\./, "")
-    .replace(/-v\d+(?::\d+)?$/, "")
-    .replace(/@[^@]*$/, "");
+  const unprefixed = wireModel.replace(/^(?:[a-z-]+\.)?anthropic\./, "");
+  if (!unprefixed.startsWith("claude-")) return wireModel;
+  return unprefixed.replace(/-v\d+(?::\d+)?$/, "").replace(/@[^@]*$/, "");
 }
 
-/**
- * On Bedrock, Vertex and similar backends Claude Code does not accept the first-party slug: it
- * either sends it verbatim or, when `availableModels` excludes it, silently runs the default
- * model instead. Its model list names the id that does work, often a family alias that
- * `ANTHROPIC_DEFAULT_*_MODEL` points at a backend id.
- */
+/** A family alias can move before the manifest updates. Pin selections to the resolved id. */
 export function withClaudeCodeModelRoutes(
   catalog: ClaudeModelCatalog,
-  reportedModels: ReadonlyArray<Pick<ClaudeModelInfo, "value" | "resolvedModel">>,
+  reportedModels: ReadonlyArray<ClaudeModelInfo>,
+  customModels: ReadonlyArray<CustomModelSetting> = [],
 ): ClaudeModelCatalog {
+  if (!reportedModels.length) return catalog;
+  const custom = new Set(
+    readCustomModelEntries(customModels).map(({ slug }) => slug.toLowerCase()),
+  );
+  const discovered = new Map<string, ClaudeCatalogModel>();
+  const aliases = new Map<string, string>();
   const apiModels = new Map<string, string>();
-  for (const reported of reportedModels) {
-    if (reported.value === "default") continue;
-    const wireModel = stripClaudeContextWindowSuffix(reported.resolvedModel ?? reported.value);
-    const firstPartyModel = stripClaudeBackendDecoration(wireModel);
-    if (firstPartyModel === wireModel) continue;
-    const entry = resolveClaudeCatalogModel(catalog, firstPartyModel);
-    if (!entry || apiModels.has(entry.model.slug)) continue;
-    apiModels.set(entry.model.slug, stripClaudeContextWindowSuffix(reported.value));
+  let defaultSlug: string | undefined;
+  // Prefer the model's own name and options over the generic "Default (recommended)" row.
+  const rows = reportedModels.toSorted(
+    (a, b) => Number(a.value === "default") - Number(b.value === "default"),
+  );
+  for (const info of rows) {
+    const raw = info.value.trim();
+    const value = stripClaudeContextWindowSuffix(raw);
+    const resolved = stripClaudeContextWindowSuffix(info.resolvedModel?.trim() ?? "");
+    const isDefault = value === "default";
+    if (!value || (isDefault && !resolved) || resolved === "default") continue;
+    const wire = resolved || value;
+    const id = stripClaudeBackendDecoration(wire);
+    const known = resolveClaudeCatalogModel(catalog, id);
+    const slug = known?.model.slug ?? id;
+    if (!slug || custom.has(slug.toLowerCase()) || known?.model.isCustom) continue;
+    if (!known && !discovered.has(slug)) {
+      discovered.set(slug, discoveredClaudeModel(slug, info));
+      if (raw !== value && !isDefault) apiModels.set(slug, raw);
+      if (isDefault && wire !== id) apiModels.set(slug, wire);
+    }
+    if (isDefault) {
+      defaultSlug = slug;
+      continue;
+    }
+    if (resolved && value !== slug && !custom.has(value.toLowerCase())) {
+      aliases.set(value.toLowerCase(), slug);
+    }
+    // Bedrock and Vertex require the CLI's advertised value instead of the first-party slug.
+    if (wire !== id && !apiModels.has(slug)) apiModels.set(slug, value);
   }
-  if (apiModels.size === 0) return catalog;
-  return {
-    models: catalog.models.map((entry) => {
-      const apiModel = apiModels.get(entry.model.slug);
-      return apiModel ? { ...entry, apiModel } : entry;
-    }),
-  };
+
+  const bySlug = Map.groupBy(aliases, ([, target]) => target);
+  const models = [...discovered.values(), ...catalog.models].map((entry) => {
+    const { slug, aliases: previous = [], isDefault, ...rest } = entry.model;
+    const next = previous.filter(
+      (alias) => !aliases.has(alias.toLowerCase()) && !custom.has(alias.toLowerCase()),
+    );
+    for (const [alias] of bySlug.get(slug) ?? []) next.push(alias);
+    const apiModel = apiModels.get(slug);
+    const selected = defaultSlug === undefined ? isDefault : defaultSlug === slug;
+    return {
+      ...entry,
+      model: {
+        ...rest,
+        slug,
+        ...(next.length ? { aliases: next } : {}),
+        ...(selected ? { isDefault: true } : {}),
+      },
+      ...(apiModel ? { apiModel } : {}),
+    };
+  });
+  return { models };
 }
 
 export function resolveClaudeModelSlug(catalog: ClaudeModelCatalog, slugOrAlias: string): string {
