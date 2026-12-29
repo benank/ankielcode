@@ -1,6 +1,6 @@
 import {
   pickComposerFiles,
-  pickComposerMedia,
+  pickComposerImages,
   type DraftComposerAttachment,
 } from "../lib/composerImages";
 import { startComposerDraftOperation } from "./composerDraftOperations";
@@ -98,12 +98,11 @@ export async function pickQuestionAttachments(
             maxBytes: input.maxUploadBytes,
             acceptSelection,
           })
-        : await pickComposerMedia({
+        : await pickComposerImages({
             existingCount,
-            maxVideoBytes: input.maxUploadBytes,
             acceptSelection,
           });
-    const attachments = "files" in result ? result.files : result.attachments;
+    const attachments = "files" in result ? result.files : result.images;
     return await preparation.complete({ attachments, error: result.error }, input);
   } finally {
     preparation.finish();

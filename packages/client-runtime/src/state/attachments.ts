@@ -21,6 +21,10 @@ import {
   type AtomCommand,
 } from "./runtime.ts";
 
+export const videoPathMessage = msg(
+  "Videos stay local. Paste the video’s path on the computer running the agent.",
+);
+
 export function createAttachmentEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
 ) {

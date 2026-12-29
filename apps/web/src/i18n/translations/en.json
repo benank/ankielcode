@@ -418,6 +418,7 @@
   "56b4ff3993c93eca": "{host} sent an incompatible server configuration.",
   "368c4d4f99c66bfb": "Update the client and server to compatible versions.",
   "e5fd422e445391fc": "Upload failed. Tap to retry.",
+  "232a28493591d53f": "Videos stay local. Paste the video’s path on the computer running the agent.",
   "88f84178edbb7f57": "{size} KB",
   "b2bc6bd92ea24e5c": "{size} MB",
   "f74a82f2e1bfff13": "{size} GB",

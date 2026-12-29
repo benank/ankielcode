@@ -4,7 +4,9 @@ import {
   ATTACHMENT_UPLOAD_URL_TTL_MS,
   type AttachmentCreateUploadUrlInput,
   AttachmentUploadSigningKeyError,
+  VideoUploadUnsupportedError,
 } from "@ankielcode/contracts";
+import { isVideoFile } from "@ankielcode/shared/video";
 import { isSvgAttachment } from "@ankielcode/shared/image";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -90,6 +92,7 @@ function decodeClaims(encodedPayload: string): AttachmentUploadClaims | null {
 export const issueAttachmentUploadUrl = Effect.fn("AttachmentUpload.issueUrl")(function* (
   input: AttachmentCreateUploadUrlInput,
 ) {
+  if (isVideoFile(input)) return yield* new VideoUploadUnsupportedError();
   const config = yield* ServerConfig.ServerConfig;
   const nowMs = yield* Clock.currentTimeMillis;
   const previousSweep = lastPendingSweepByDirectory.get(config.attachmentsDir);
@@ -157,7 +160,8 @@ export const validateAttachmentUploadToken = Effect.fn("AttachmentUpload.validat
     ),
     Effect.orElseSucceed(() => false),
   );
-  return verified ? decodeClaims(encodedPayload) : null;
+  const claims = verified ? decodeClaims(encodedPayload) : null;
+  return claims && !isVideoFile(claims) ? claims : null;
 });
 
 export type StoreAttachmentUploadResult =

@@ -13,6 +13,7 @@ import type { ComposerFileAttachment, ComposerImageAttachment } from "../../comp
 import { m, type MessageResolver } from "../../i18n/messages";
 import { isHeicImageFile } from "../../lib/imageCompression";
 import { isVideoAttachment, videoMimeType } from "../../types";
+import { isVideoFile } from "@ankielcode/shared/video";
 import { isSvgAttachment } from "@ankielcode/shared/image";
 import { isWorkspaceImagePreviewPath } from "@ankielcode/shared/mediaPreview";
 
@@ -298,6 +299,9 @@ export function shouldHandleComposerAttachmentPaste(input: {
   // Rich text sources (Word, Pages) add a picture of the text. Copy Image adds the image URL as
   // text beside an <img>, and a Finder copy adds the file names.
   return (
-    hasImage && (input.htmlIsOnlyImage === true || isOnlyFileNames(input.plainText, input.files))
+    (hasImage && input.htmlIsOnlyImage === true) ||
+    ((hasImage ||
+      input.files.some((file) => isVideoFile({ name: file.name, mimeType: file.type }))) &&
+      isOnlyFileNames(input.plainText, input.files))
   );
 }

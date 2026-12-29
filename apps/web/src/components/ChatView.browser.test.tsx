@@ -279,7 +279,12 @@ it("typing a message and pressing Enter sends it on an existing thread", async (
   );
 });
 
-it("drops an oversized local file as a chip and sends its path", async () => {
+it.each([
+  { name: "large file.zip", type: "application/zip", size: 11_000_000 },
+  { name: "S5 CAR.MOV", type: "application/octet-stream", size: 42 },
+  { name: "clip", type: "video/mp4", size: 42, noPath: true },
+  { name: "Finder.mp4", type: "video/mp4", size: 42, paste: true },
+])("handles $name without uploading it", async ({ name, type, size, noPath, paste }) => {
   const thread = threadWithHistory("path-attachment", 1);
   using _environment = installFakeEnvironment([thread], { acceptCommands: true });
   __setClientSettingsForTests({
@@ -298,24 +303,35 @@ it("drops an oversized local file as a chip and sends its path", async () => {
 
   const editor = page.getByTestId("composer-editor");
   const dataTransfer = new DataTransfer();
-  dataTransfer.items.add(
-    new File([new ArrayBuffer(11_000_000)], "S5 CAR.MOV", { type: "video/quicktime" }),
-  );
-  const path = "/Users/benank/Downloads/S5 CAR.MOV";
-  // Supply the native file path only while the drop handler reads it.
+  dataTransfer.items.add(new File([new ArrayBuffer(size)], name, { type }));
+  const path = `/Users/benank/Downloads/${name}`;
+  const mint = vi.fn(() => Effect.die("A path reference must never request an upload"));
+  using _mint = answerRpc(WS_METHODS.attachmentsCreateUploadUrl, mint);
+  if (paste) dataTransfer.setData("text/plain", name);
+  // Supply the native file path only while the composer reads it.
   vi.stubGlobal("desktopBridge", {
-    getPathForFile: () => path,
+    getPathForFile: () => (noPath ? "" : path),
     getLocalEnvironmentEnabled: () => true,
     getLocalEnvironmentBootstraps: () => [],
   });
   try {
+    const options = { bubbles: true, cancelable: true };
     editor
       .element()
-      .dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true, cancelable: true }));
+      .dispatchEvent(
+        paste
+          ? new ClipboardEvent("paste", { ...options, clipboardData: dataTransfer })
+          : new DragEvent("drop", { ...options, dataTransfer }),
+      );
   } finally {
     vi.unstubAllGlobals();
   }
 
+  if (noPath) {
+    await expect.element(page.getByText(/Videos stay local/)).toBeVisible();
+    expect(mint).not.toHaveBeenCalled();
+    return;
+  }
   await expect.element(page.getByRole("button", { name: `Preview ${path}` })).toBeVisible();
   await userEvent.click(editor);
   await userEvent.keyboard("{Enter}");
@@ -325,11 +341,12 @@ it("drops an oversized local file as a chip and sends its path", async () => {
       expect.objectContaining({
         type: "message.dispatch",
         threadId: thread.id,
-        text: "[S5 CAR.MOV](/Users/benank/Downloads/S5%20CAR.MOV)",
+        text: `[${name}](${encodeURI(path)})`,
         attachments: [],
       }),
     ),
   );
+  expect(mint).not.toHaveBeenCalled();
 });
 
 it("picking /clear while editing a queued message does not arm a fresh session", async () => {

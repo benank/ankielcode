@@ -528,16 +528,20 @@ struct ComposerView: View {
 
   private func addFiles(_ urls: [URL]) async {
     for url in urls {
-      let loaded: (Data, String)? = await Task.detached {
+      let mime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+      if ComposerStore.isVideo(name: url.lastPathComponent, mimeType: mime) {
+        show(Self.message(.video))
+        continue
+      }
+      let loaded: Data? = await Task.detached {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= AttachmentLimits.maxFileBytes,
           let data = try? Data(contentsOf: url)
         else { return nil }
-        let mime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
-        return (data, mime)
+        return data
       }.value
-      guard let (data, mime) = loaded else {
+      guard let data = loaded else {
         show(String(localized: "Files can be up to 50 MB."))
         continue
       }
@@ -569,6 +573,7 @@ struct ComposerView: View {
     case .tooLarge(isImage: true): String(localized: "An image exceeds the 10 MB attachment limit.")
     case .tooLarge(isImage: false): String(localized: "Files can be up to 50 MB.")
     case .unreadable: String(localized: "Could not read that file.")
+    case .video: String(localized: "Videos stay local. Paste the video’s path on the computer running the agent.")
     }
   }
 }

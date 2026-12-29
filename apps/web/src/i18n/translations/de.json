@@ -418,6 +418,7 @@
   "56b4ff3993c93eca": "{host} hat eine inkompatible Serverkonfiguration gesendet.",
   "368c4d4f99c66bfb": "Aktualisiere Client und Server auf kompatible Versionen.",
   "e5fd422e445391fc": "Upload fehlgeschlagen. Zum Wiederholen tippen.",
+  "232a28493591d53f": "Videos bleiben lokal. Füge den Pfad zum Video auf dem Computer ein, auf dem der Agent läuft.",
   "88f84178edbb7f57": "{size} KB",
   "b2bc6bd92ea24e5c": "{size} MB",
   "f74a82f2e1bfff13": "{size} GB",

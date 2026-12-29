@@ -1,3 +1,4 @@
+import { isVideoFile } from "@ankielcode/shared/video";
 import { msg } from "gt-react";
 import { m } from "~/i18n/messages";
 import type { ChatComposerProps } from "./ChatComposer";
@@ -39,6 +40,7 @@ import {
 } from "./composerAttachmentFiles";
 import {
   fileAttachmentTooLargeMessage,
+  videoPathMessage,
   formatAttachmentSize,
 } from "@ankielcode/client-runtime/state/attachments";
 import { fileContextReference, imageContextReference } from "~/lib/composerContextRecords";
@@ -177,12 +179,12 @@ export function useComposerAttachmentIntake(input: {
     const acceptedFiles: ComposerFileAttachment[] = [];
     let insertedAny = false;
     let error: string | null = null;
-    const insertFilePath = (file: File) => {
-      if (!tryInsertFilePath(file)) return false;
-      insertedAny = true;
-      return true;
-    };
     for (const file of files) {
+      if (isVideoFile({ name: file.name, mimeType: file.type })) {
+        if (tryInsertFilePath(file)) insertedAny = true;
+        else error = m(videoPathMessage);
+        continue;
+      }
       const attachmentKind = classifyComposerAttachmentFile(file);
       const fileMimeType =
         attachmentKind === "file" ? composerFileAttachmentMimeType(file) : file.type;
@@ -201,43 +203,37 @@ export function useComposerAttachmentIntake(input: {
       if (matchingReattachMarker) {
         replacedReattachMarkerIds.add(matchingReattachMarker.id);
       }
+      let rejection: string | null = null;
       if (!matchingReattachMarker && reservedCount >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
-        if (insertFilePath(file)) continue;
-        error = m(
+        rejection = m(
           msg("You can attach up to {max} files per message.", {
             max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
           }),
         );
-        continue;
-      }
-      if (attachmentKind === "unsupported-image") {
-        if (insertFilePath(file)) continue;
-        error = m(
+      } else if (attachmentKind === "unsupported-image") {
+        rejection = m(
           msg(
             "''{name}'' is not a supported image type. Attach GIF, HEIC, HEIF, JPEG, PNG, or WebP images.",
             { name: file.name },
           ),
         );
+      } else if (attachmentKind === "file") {
+        if (fileStagingLimit === null) {
+          rejection = m(msg("This server does not support file attachments."));
+        } else if (file.size <= 0) {
+          rejection = m(msg("''{name}'' is empty or could not be read.", { name: file.name }));
+        } else if (file.size > fileStagingLimit) {
+          rejection = fileAttachmentTooLargeMessage(file.name, fileStagingLimit, m);
+        }
+      }
+      if (rejection !== null) {
+        if (tryInsertFilePath(file)) insertedAny = true;
+        else error = rejection;
         continue;
       }
       if (attachmentKind === "image") {
         acceptedImages.push({ file: normalizeComposerImageFileMimeType(file), sourceFile: file });
       } else {
-        if (fileStagingLimit === null) {
-          if (insertFilePath(file)) continue;
-          error = m(msg("This server does not support file attachments."));
-          continue;
-        }
-        if (file.size <= 0) {
-          if (insertFilePath(file)) continue;
-          error = m(msg("''{name}'' is empty or could not be read.", { name: file.name }));
-          continue;
-        }
-        if (file.size > fileStagingLimit) {
-          if (insertFilePath(file)) continue;
-          error = fileAttachmentTooLargeMessage(file.name, fileStagingLimit, m);
-          continue;
-        }
         const attachmentFile =
           file.type === fileMimeType
             ? file
@@ -356,8 +352,10 @@ export function useComposerAttachmentIntake(input: {
       if (!isPreparingComposerImage(completionTargetKey, id)) continue;
       const file = compressed.get(id);
       if (!file) {
-        if (joinPreparedImagesToDraft(() => insertFilePath(sourceFile)))
+        if (joinPreparedImagesToDraft(() => tryInsertFilePath(sourceFile))) {
+          insertedAny = true;
           compressionErrors.delete(id);
+        }
         continue;
       }
       const image = {
@@ -369,8 +367,9 @@ export function useComposerAttachmentIntake(input: {
       };
       if (
         getProviderAttachmentLimitError([...attachments, image]) &&
-        joinPreparedImagesToDraft(() => insertFilePath(sourceFile))
+        joinPreparedImagesToDraft(() => tryInsertFilePath(sourceFile))
       ) {
+        insertedAny = true;
         continue;
       }
       attachments.push(image);

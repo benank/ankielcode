@@ -332,13 +332,17 @@ struct ComposerStoreTests {
     #expect(store.send(ref.key, to: ref, delivery: .start, thread: settings) != nil)
   }
 
-  @Test("attachments over the limits are refused")
+  @Test("videos, unreadable files and attachments over the limits are refused")
   func limits() async throws {
     let store = await makeStore(FakeComposerSink(), directory: Self.temporaryDirectory())
     await #expect(throws: ComposerStore.AttachmentError.tooLarge(isImage: true)) {
       try await store.addAttachment(
         Data(count: AttachmentLimits.maxImageBytes + 1), name: "big.png", mimeType: "image/png", kind: .image, to: "k",
         environmentId: nil)
+    }
+    await #expect(throws: ComposerStore.AttachmentError.video) {
+      try await store.addAttachment(
+        Data([1]), name: "clip.MOV", mimeType: "application/octet-stream", kind: .file, to: "k", environmentId: nil)
     }
     await #expect(throws: ComposerStore.AttachmentError.unreadable) {
       try await store.addAttachment(Data(), name: "empty.txt", mimeType: "text/plain", kind: .file, to: "k", environmentId: nil)

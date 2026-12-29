@@ -418,6 +418,7 @@
   "56b4ff3993c93eca": "{host} envió una configuración del servidor incompatible.",
   "368c4d4f99c66bfb": "Actualiza el cliente y el servidor a versiones compatibles.",
   "e5fd422e445391fc": "Error al subir. Toca para reintentar.",
+  "232a28493591d53f": "Los vídeos se quedan en local. Pega la ruta del vídeo en el equipo donde se ejecuta el agente.",
   "88f84178edbb7f57": "{size} KB",
   "b2bc6bd92ea24e5c": "{size} MB",
   "f74a82f2e1bfff13": "{size} GB",

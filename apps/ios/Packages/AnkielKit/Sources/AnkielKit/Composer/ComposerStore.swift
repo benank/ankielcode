@@ -37,6 +37,17 @@ public final class ComposerStore {
     case tooMany
     case tooLarge(isImage: Bool)
     case unreadable
+    case video
+  }
+
+  public static func isVideo(name: String, mimeType: String) -> Bool {
+    let ext = (name as NSString).pathExtension.lowercased()
+    if FileKind(path: name) == .video || ["3g2", "3gp", "asf", "braw", "flv", "m2ts", "m2v", "mpeg", "mpg", "mts", "mxf", "r3d", "vob", "wmv"].contains(ext) {
+      return true
+    }
+    let type = mimeType.lowercased().split(separator: ";").first?.trimmingCharacters(in: .whitespaces) ?? ""
+    if ext == "ts" && (type == "video/mp2t" || type == "video/vnd.dlna.mpeg-tts") { return false }
+    return type.hasPrefix("video/")
   }
 
   /// Where commands go. Set by the app (the registry) or a test.
@@ -178,6 +189,7 @@ public final class ComposerStore {
   public func addAttachment(
     _ data: Data, name: String, mimeType: String, kind: DraftAttachment.Kind, to key: String, environmentId: String?
   ) async throws(AttachmentError) -> DraftAttachment {
+    guard !Self.isVideo(name: name, mimeType: mimeType) else { throw .video }
     let current = draft(key).attachments
     guard current.count < AttachmentLimits.maxAttachments else { throw .tooMany }
     guard !data.isEmpty else { throw .unreadable }
@@ -269,6 +281,10 @@ public final class ComposerStore {
   func upload(_ attachment: DraftAttachment, environmentId: String) async throws(EnvironmentRequestError) -> String {
     if let id = attachment.uploadedId(in: environmentId) { return id }
     let key = Self.uploadKey(environmentId, attachment.id)
+    if Self.isVideo(name: attachment.name, mimeType: attachment.mimeType) {
+      uploads[key] = .failed("")
+      throw .rejected(message: nil)
+    }
     if case .ready(let id)? = uploads[key] { return id }
     guard let sink else { throw .notConnected }
     let task: Task<String, any Error>

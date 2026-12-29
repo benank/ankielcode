@@ -2,6 +2,7 @@ import { errorDisplayMessage } from "@ankielcode/client-runtime/errors";
 import {
   clampFileAttachmentUploadBytes,
   fileAttachmentTooLargeMessage,
+  videoPathMessage,
 } from "@ankielcode/client-runtime/state/attachments";
 import {
   isProviderSendTurnSupportedImageMimeType,
@@ -9,6 +10,7 @@ import {
   FILE_ATTACHMENT_MAX_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
 } from "@ankielcode/contracts";
+import { isVideoFile } from "@ankielcode/shared/video";
 import * as Schema from "effect/Schema";
 import type { ResolvedSharePayload, SharePayload } from "expo-sharing";
 import { msg } from "gt-react-native";
@@ -323,6 +325,11 @@ export async function buildIncomingShareDraft(input: {
           ? payload.originalName
           : undefined;
       const name = resolved?.originalName ?? sharedFileName ?? fallbackName(uri, index, mimeType);
+      if (payload.shareType === "video" || isVideoFile({ name, mimeType })) {
+        warnings.push(m(videoPathMessage));
+        await releaseOwnedFiles(input.fileReader, [uri, payload.value]);
+        continue;
+      }
       if (!uri) {
         warnings.push(m(msg("One shared file could not be read.")));
         continue;

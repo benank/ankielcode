@@ -418,6 +418,7 @@
   "56b4ff3993c93eca": "{host} a envoyé une configuration de serveur incompatible.",
   "368c4d4f99c66bfb": "Mettez à jour le client et le serveur vers des versions compatibles.",
   "e5fd422e445391fc": "Échec de l’envoi. Touchez pour réessayer.",
+  "232a28493591d53f": "Les vidéos restent en local. Collez le chemin de la vidéo sur l’ordinateur où s’exécute l’agent.",
   "88f84178edbb7f57": "{size} Ko",
   "b2bc6bd92ea24e5c": "{size} Mo",
   "f74a82f2e1bfff13": "{size} Go",

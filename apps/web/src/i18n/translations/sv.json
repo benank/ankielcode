@@ -418,6 +418,7 @@
   "56b4ff3993c93eca": "{host} skickade en inkompatibel serverkonfiguration.",
   "368c4d4f99c66bfb": "Uppdatera klienten och servern till kompatibla versioner.",
   "e5fd422e445391fc": "Uppladdningen misslyckades. Tryck för att försöka igen.",
+  "232a28493591d53f": "Videor laddas inte upp. Klistra in sökvägen till videon på datorn där agenten körs.",
   "88f84178edbb7f57": "{size} kB",
   "b2bc6bd92ea24e5c": "{size} MB",
   "f74a82f2e1bfff13": "{size} GB",

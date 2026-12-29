@@ -2,9 +2,11 @@ import { resolveAssetUrl } from "@ankielcode/client-runtime/state/assets";
 import {
   isAssetAttachmentNotFoundFailure,
   runAttachmentUploadCycle,
+  videoPathMessage,
   verifyPersistedAttachmentUpload,
 } from "@ankielcode/client-runtime/state/attachments";
 import { runAtomCommand, squashAtomCommandFailure } from "@ankielcode/client-runtime/state/runtime";
+import { isVideoFile } from "@ankielcode/shared/video";
 import { msg } from "gt-react-native";
 import { m } from "../i18n/messages";
 import type {
@@ -300,6 +302,7 @@ export const uploadComposerAttachment = Effect.fn("uploadComposerAttachment")(fu
     try: () => requireUploadAccess(environmentId),
     catch: attachmentUploadError,
   });
+  if (isVideoFile(attachment)) return yield* attachmentUploadError(new Error(m(videoPathMessage)));
   if (
     attachment.uploadEnvironmentId === environmentId &&
     attachment.uploadedAttachmentId !== undefined

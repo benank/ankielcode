@@ -85629,6 +85629,64 @@
         }
       }
     },
+    "Videos stay local. Paste the video’s path on the computer running the agent." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Videos bleiben lokal. Füge den Pfad zum Video auf dem Computer ein, auf dem der Agent läuft."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los vídeos se quedan en local. Pega la ruta del vídeo en el equipo donde se ejecuta el agente."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les vidéos restent en local. Collez le chemin de la vidéo sur l’ordinateur où s’exécute l’agent."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "動画はアップロードされません。エージェントが動作しているコンピューター上の動画のパスを貼り付けてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "동영상은 업로드되지 않습니다. 에이전트가 실행 중인 컴퓨터의 동영상 경로를 붙여넣으세요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Os vídeos ficam no dispositivo. Cole o caminho do vídeo no computador em que o agente está sendo executado."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Видео остаются на устройстве. Вставьте путь к видео на компьютере, где запущен агент."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Videor laddas inte upp. Klistra in sökvägen till videon på datorn där agenten körs."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "视频仅保留在本地。请粘贴视频在运行智能体的计算机上的路径。"
+          }
+        }
+      }
+    },
     "View" : {
       "localizations" : {
         "de" : {

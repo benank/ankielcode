@@ -151,6 +151,15 @@ export const AttachmentDeleteInput = Schema.Struct({
 });
 export type AttachmentDeleteInput = typeof AttachmentDeleteInput.Type;
 
+export class VideoUploadUnsupportedError extends Schema.TaggedError<VideoUploadUnsupportedError>()(
+  "VideoUploadUnsupportedError",
+  {},
+) {
+  override get message(): string {
+    return "Videos cannot be uploaded. Provide a file path on the agent's computer.";
+  }
+}
+
 export class AttachmentUploadSigningKeyError extends Schema.TaggedError<AttachmentUploadSigningKeyError>()(
   "AttachmentUploadSigningKeyError",
   {

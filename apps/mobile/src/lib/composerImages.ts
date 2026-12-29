@@ -1,6 +1,7 @@
 import {
   clampFileAttachmentUploadBytes,
   fileAttachmentTooLargeMessage,
+  videoPathMessage,
 } from "@ankielcode/client-runtime/state/attachments";
 import { errorDisplayMessage } from "@ankielcode/client-runtime/errors";
 import {
@@ -23,7 +24,7 @@ import {
   resolveOwnedComposerAttachmentFileUri,
 } from "./composerAttachmentFiles";
 import { imageMimeType } from "@ankielcode/shared/image";
-import { videoMimeType } from "@ankielcode/shared/video";
+import { isVideoFile, videoMimeType } from "@ankielcode/shared/video";
 import { fitComposerImage, renderPhoto } from "./composerImageFit";
 import { beginForegroundHandoff } from "./foreground-handoff";
 import { uuidv4 } from "./uuid";
@@ -282,6 +283,7 @@ export async function createComposerFileAttachment(input: {
   readonly sizeBytes: number | null;
   readonly maxBytes: number;
 }): Promise<DraftComposerFileAttachment> {
+  if (isVideoFile(input)) throw new Error(m(videoPathMessage));
   if (input.sizeBytes !== null && input.sizeBytes > input.maxBytes) {
     throw new Error(fileAttachmentTooLargeMessage(input.name, input.maxBytes, m));
   }
@@ -417,29 +419,17 @@ async function loadImagePicker() {
   }
 }
 
-export async function pickComposerImages(input: { readonly existingCount: number }): Promise<{
-  readonly images: ReadonlyArray<DraftComposerImageAttachment>;
-  readonly error: string | null;
-}> {
-  const result = await pickComposerMedia(input);
-  return {
-    images: result.attachments.filter((attachment) => attachment.type === "image"),
-    error: result.error,
-  };
-}
-
-export async function pickComposerMedia(input: {
+export async function pickComposerImages(input: {
   readonly existingCount: number;
-  readonly maxVideoBytes?: number;
   readonly acceptSelection?: () => boolean;
 }): Promise<{
-  readonly attachments: ReadonlyArray<DraftComposerAttachment>;
+  readonly images: ReadonlyArray<DraftComposerImageAttachment>;
   readonly error: string | null;
 }> {
   const remainingSlots = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - input.existingCount;
   if (remainingSlots <= 0) {
     return {
-      attachments: [],
+      images: [],
       error: m(
         msg("You can attach up to {max} attachments per message.", {
           max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -453,7 +443,7 @@ export async function pickComposerMedia(input: {
     imagePicker = await loadImagePicker();
   } catch (error) {
     return {
-      attachments: [],
+      images: [],
       error: errorDisplayMessage(error, m) ?? m(msg("The photo library is unavailable right now.")),
     };
   }
@@ -463,7 +453,7 @@ export async function pickComposerMedia(input: {
   let result: Awaited<ReturnType<typeof imagePicker.launchImageLibraryAsync>>;
   try {
     result = await imagePicker.launchImageLibraryAsync({
-      mediaTypes: input.maxVideoBytes === undefined ? ["images"] : ["images", "videos"],
+      mediaTypes: ["images"],
       allowsMultipleSelection: true,
       selectionLimit: remainingSlots,
       // Base64 makes iOS decode all full-size photos and stalls JS with large strings; read bytes only as needed.
@@ -473,7 +463,7 @@ export async function pickComposerMedia(input: {
     });
   } catch (error) {
     return {
-      attachments: [],
+      images: [],
       error: errorDisplayMessage(error, m) ?? m(msg("Could not open the photo library.")),
     };
   } finally {
@@ -482,16 +472,16 @@ export async function pickComposerMedia(input: {
 
   if (result.canceled || input.acceptSelection?.() === false) {
     return {
-      attachments: [],
+      images: [],
       error: null,
     };
   }
 
-  const attachments: DraftComposerAttachment[] = [];
+  const images: DraftComposerImageAttachment[] = [];
   let error: string | null = null;
 
   for (const asset of result.assets) {
-    if (attachments.length >= remainingSlots) {
+    if (images.length >= remainingSlots) {
       error = m(
         msg("You can attach up to {max} attachments per message.", {
           max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -500,28 +490,11 @@ export async function pickComposerMedia(input: {
       break;
     }
     const mimeType = asset.mimeType?.toLowerCase();
-    if (asset.type === "video" || mimeType?.startsWith("video/")) {
-      if (input.maxVideoBytes === undefined) {
-        error = m(msg("Video attachments are unavailable here."));
-        continue;
-      }
-      try {
-        const { File } = await import("expo-file-system");
-        const file = new File(asset.uri);
-        attachments.push(
-          await createComposerFileAttachment({
-            uri: asset.uri,
-            name: asset.fileName?.trim() || file.name || "video",
-            mimeType: mimeType || file.type || "application/octet-stream",
-            sizeBytes: asset.fileSize ?? null,
-            maxBytes: clampFileAttachmentUploadBytes(input.maxVideoBytes),
-          }),
-        );
-      } catch (cause) {
-        error =
-          errorDisplayMessage(cause, m) ??
-          m(msg("Could not read ''{name}''.", { name: asset.fileName ?? "video" }));
-      }
+    if (
+      asset.type === "video" ||
+      isVideoFile({ name: asset.fileName ?? asset.uri, mimeType: mimeType ?? "" })
+    ) {
+      error = m(videoPathMessage);
       continue;
     }
     if (asset.type !== "image" && !mimeType?.startsWith("image/")) {
@@ -590,7 +563,7 @@ export async function pickComposerMedia(input: {
         image.name,
         PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
       );
-      attachments.push(
+      images.push(
         await ownedComposerImageAttachment({ fileUri, name: image.name, mimeType: image.mimeType }),
       );
     } catch (cause) {
@@ -599,7 +572,7 @@ export async function pickComposerMedia(input: {
   }
 
   return {
-    attachments,
+    images,
     error,
   };
 }

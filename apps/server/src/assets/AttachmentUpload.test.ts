@@ -76,6 +76,20 @@ const issueClaims = Effect.fn("AttachmentUploadTest.issueClaims")(function* (
 });
 
 describe("AttachmentUpload", () => {
+  it.effect("rejects video upload requests by MIME type or filename before signing", () =>
+    Effect.gen(function* () {
+      for (const file of [
+        { name: "capture", mimeType: "video/quicktime" },
+        { name: "capture.MP4", mimeType: "application/octet-stream" },
+      ]) {
+        const error = yield* Effect.flip(
+          issueAttachmentUploadUrl({ type: "file", ...file, sizeBytes: 42 }),
+        );
+        expect(error._tag).toBe("VideoUploadUnsupportedError");
+      }
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect.each([false, true])(
     "persists and replays immutable uploads (hard links unsupported: %s)",
     (unsupported) =>

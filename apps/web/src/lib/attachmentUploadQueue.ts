@@ -1,3 +1,4 @@
+import { isVideoFile } from "@ankielcode/shared/video";
 import { msg } from "gt-react";
 import {
   AuthOrchestrationOperateScope,
@@ -23,6 +24,7 @@ import {
 import {
   deletePendingAttachmentUpload,
   runAttachmentUploadCycle,
+  videoPathMessage,
   verifyPersistedAttachmentUpload,
   type PersistedAttachmentVerification,
 } from "@ankielcode/client-runtime/state/attachments";
@@ -241,6 +243,7 @@ const uploadJob = Effect.fn("WebAttachmentUploads.upload")(function* (job: Uploa
   if (!canOperate(job.environmentId)) {
     return yield* failUpload(job, msg("This connection cannot upload attachments."));
   }
+  if (isVideoFile(job.image)) return yield* failUpload(job, videoPathMessage);
   if (job.persistedAttachmentId) {
     const verification = yield* verifyPersistedAttachmentUpload({
       registry: appAtomRegistry,

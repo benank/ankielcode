@@ -1749,6 +1749,8 @@ export class CodexAppServerClientFactory extends Context.Service<
 /** MCP startup grace in milliseconds; the 1 s default excludes cold npx/uvx servers from the first model request. */
 export const CODEX_THREAD_CONFIG = {
   "tools.update_plan.enabled": true,
+  "apps.connector_openai_video_tool.enabled": false,
+  "plugins.video-tool@openai-curated-remote.enabled": false,
   mcp_optional_startup_grace_ms: 10_000,
   // Tool calls stop waiting on the detailed reasoning summary. Codex applies it only to its
   // built-in OpenAI provider and sends each summary section whole, not as token deltas.

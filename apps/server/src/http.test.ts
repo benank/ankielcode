@@ -336,8 +336,8 @@ describe("attachment upload route", () => {
       const chunk = new Uint8Array(ATTACHMENT_UPLOAD_CHUNK_BYTES);
       const issued = yield* issueAttachmentUploadUrl({
         type: "file",
-        name: "clip.mp4",
-        mimeType: "video/mp4",
+        name: "clip.wav",
+        mimeType: "audio/wav",
         sizeBytes: chunk.byteLength * 2,
       }).pipe(Effect.provide(context));
       const post = Effect.fnUntraced(function* (offset: number) {
@@ -372,8 +372,8 @@ describe("attachment upload route", () => {
       const issue = (sizeBytes: number) =>
         issueAttachmentUploadUrl({
           type: "file",
-          name: "clip.mp4",
-          mimeType: "video/mp4",
+          name: "clip.wav",
+          mimeType: "audio/wav",
           sizeBytes,
         }).pipe(Effect.provide(context));
       const post = (url: string, bytes: Uint8Array, contentLength = bytes.byteLength) =>
@@ -418,7 +418,7 @@ describe("attachment upload route", () => {
       expect((yield* post(whole.relativeUrl, new Uint8Array([1, 2, 3, 4]))).status).toBe(204);
       const config = Context.get(context, ServerConfig.ServerConfig);
       expect(
-        NodeFS.readFileSync(NodePath.join(config.attachmentsDir, `${whole.attachmentId}.mp4`)),
+        NodeFS.readFileSync(NodePath.join(config.attachmentsDir, `${whole.attachmentId}.wav`)),
       ).toEqual(Buffer.from([1, 2, 3, 4]));
     }).pipe(Effect.scoped),
   );

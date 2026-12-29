@@ -11,7 +11,7 @@ import {
   convertPastedImagesToAttachments,
   createPastedTextComposerAttachment,
   pickComposerFiles,
-  pickComposerMedia,
+  pickComposerImages,
   removePersistedComposerAttachmentFile,
   type DraftComposerAttachment,
 } from "../lib/composerImages";
@@ -72,14 +72,13 @@ export function useComposerAttachmentActions(props: {
     if (!key || props.locked) return;
     const insertion = captureComposerDraftInsertion(key);
     await withDraftOperation(key, async (signal) => {
-      const result = await pickComposerMedia({
+      const result = await pickComposerImages({
         existingCount: countComposerDraftAttachmentsAfterSelection(key, insertion),
-        maxVideoBytes: capabilities?.fileAttachments?.maxUploadBytes,
       });
       report(
-        m(msg("Could not attach photo or video")),
+        m(msg("Could not attach photo")),
         result.error,
-        await append(key, signal, result.attachments, insertion),
+        await append(key, signal, result.images, insertion),
       );
     });
   };

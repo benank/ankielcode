@@ -40,13 +40,14 @@ it. Very large code blocks are shown without syntax highlighting.
 ## Attach files
 
 Upload up to 100 files per message. Each image can be up to 10 MiB, with at most
-80 MiB of images in one message. Other files, including large videos, have no
-practical size limit, on the local network and through a relay alike. The agent
-receives them on the environment's machine as a file path. Provider and model
-limits still apply, including images already in the conversation, so the agent
-reads a large file from disk instead of receiving it in the prompt. Only
-[Antigravity](./providers-antigravity.md#skills-and-attachments) sends supported
-videos to Gemini models as video.
+80 MiB of images in one message. Other supported files have no practical
+size limit, on the local network and through a relay alike. Provider and model
+limits still apply.
+
+Videos stay on disk. When the agent runs on your computer, drop, paste or
+choose a video in the desktop composer to insert a link to its original path.
+Keep the file there while the agent works. On mobile or when connected to
+another computer, paste the video's path on the computer running the agent.
 
 On desktop, when a local file can't be uploaded, for example because the
 environment doesn't accept uploads or the message already has 100 files, the
