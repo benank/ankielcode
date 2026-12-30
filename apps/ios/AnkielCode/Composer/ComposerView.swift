@@ -128,7 +128,7 @@ struct ComposerView: View {
     .sheet(isPresented: isPresented(.swarm)) {
       if let swarm = SwarmCommand(draft.text) {
         SwarmSettings(swarm: swarm, groups: ModelCatalog.groups(providers: target.providers, settings: target.settings)) { updated in
-          text.wrappedValue = (updated?.formatted ?? "") + draft.text.dropFirst(swarm.source.count)
+          text.wrappedValue = (draft.text as NSString).replacingCharacters(in: swarm.range, with: updated?.formatted ?? "")
           if updated == nil { picker = nil }
         }
       }

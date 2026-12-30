@@ -290,17 +290,21 @@ export function ComposerEditor({
         </Text>
       ) : null}
       {selected &&
-        selected.start === 0 &&
-        parseSwarmCommand(selected.source) &&
+        parseSwarmCommand(selected.source)?.source === selected.source &&
         !props.readOnly && (
           <SwarmSheet
             source={selected.source}
             models={swarmModels ?? []}
             onClose={() => setSelected(null)}
             onChange={(source) => {
-              if (!props.value.startsWith(selected.source)) return;
-              changeText(source + props.value.slice(selected.end));
-              setSelected(source ? { source, start: 0, end: source.length } : null);
+              const { start, end } = selected;
+              if (props.value.slice(start, end) !== selected.source) return;
+              if (!source) {
+                removeSelected?.();
+                return;
+              }
+              changeText(props.value.slice(0, start) + source + props.value.slice(end));
+              setSelected({ source, start, end: start + source.length });
             }}
           />
         )}

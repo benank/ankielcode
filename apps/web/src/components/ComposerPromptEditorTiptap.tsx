@@ -96,6 +96,7 @@ import {
   serializedMarkdownOffset,
   serializeSelection,
   skillChipReplacements,
+  swarmChipReplacements,
   splitOrLiftListItem,
   surroundSelectionWithMark,
   stepCaretAcrossStyledEdge,
@@ -356,13 +357,23 @@ const ComposerSwarmExtension = Node.create({
     return ReactNodeViewRenderer(ComposerSwarmNodeView);
   },
 });
-function ComposerSwarmNodeView({ node, updateAttributes, deleteNode }: NodeViewProps) {
+function ComposerSwarmNodeView({ node, updateAttributes, editor, getPos }: NodeViewProps) {
   return (
     <NodeViewWrapper as="span" className={CHIP_NODE_SELECTION_CLASS_NAME}>
       <SwarmChip
         source={String(node.attrs.source)}
         onChange={(source) => updateAttributes({ source })}
-        onRemove={deleteNode}
+        onRemove={() => {
+          const from = getPos();
+          if (from === undefined) return;
+          const to = from + node.nodeSize;
+          const { doc } = editor.state;
+          const space =
+            doc.resolve(to).nodeAfter?.text?.startsWith(" ") &&
+            (doc.resolve(from).parentOffset === 0 ||
+              doc.resolve(from).nodeBefore?.text?.endsWith(" "));
+          editor.commands.deleteRange({ from, to: space ? to + 1 : to });
+        }}
       />
     </NodeViewWrapper>
   );
@@ -1103,8 +1114,11 @@ function ComposerPromptEditorTiptapInner(
     onSubmitAndSend: onCitationSubmitAndSend ?? (() => false),
   };
 
-  const handleEditorChange = (updated: TiptapEditor, transaction: Transaction) => {
-    const map = serializeEditorDoc(updated.state.doc);
+  const handleEditorChange = (
+    updated: TiptapEditor,
+    transaction: Transaction,
+    map: ReturnType<typeof serializeEditorDoc>,
+  ) => {
     const contextIds = literalText ? [] : [...map.contextIds];
     const { from, to } = updated.state.selection;
     const fromFlat = pmToFlat(map, from);
@@ -1633,27 +1647,18 @@ function ComposerPromptEditorTiptapInner(
         },
       },
       onUpdate: ({ editor: updated, transaction }) => {
-        if (
-          !literalText &&
-          /^\/swarm(?::\S+)?\s/u.test(updated.state.doc.firstChild?.firstChild?.text ?? "")
-        ) {
-          const changes = skillChipReplacements(
-            updated.state.doc,
-            skillLabelFor,
-            isKnownModel,
-          ).filter(({ node }) => node.type.name === "composer-swarm");
+        const map = serializeEditorDoc(updated.state.doc);
+        if (!literalText && !updated.view.composing) {
+          const changes = swarmChipReplacements(updated.state.doc, map);
           if (changes.length) {
             replaceSkillChips(updated, changes);
             return;
           }
         }
-        // Undo may restore an unavailable model or skill. Moving a swarm away from the
-        // beginning of a prompt turns its command back into ordinary text.
+        // Undo may restore an unavailable model or skill.
         if (
           !literalText &&
           (isHistoryTransaction(transaction) ||
-            (transaction.before.firstChild?.firstChild?.type.name === "composer-swarm" &&
-              updated.state.doc.firstChild?.firstChild?.type.name !== "composer-swarm") ||
             transaction.getMeta("paste") ||
             transaction.getMeta("uiEvent") === "drop")
         ) {
@@ -1667,10 +1672,10 @@ function ComposerPromptEditorTiptapInner(
             return;
           }
         }
-        handleEditorChange(updated, transaction);
+        handleEditorChange(updated, transaction, map);
       },
       onSelectionUpdate: ({ editor: updated, transaction }) => {
-        handleEditorChange(updated, transaction);
+        handleEditorChange(updated, transaction, serializeEditorDoc(updated.state.doc));
       },
     },
     [],

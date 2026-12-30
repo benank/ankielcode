@@ -175,13 +175,13 @@ export function composerContextEditorTokens(
   );
   const swarm = parseSwarmCommand(text);
   return [
-    ...(swarm
+    ...(swarm && !taken.some((range) => swarm.start < range.end && swarm.end > range.start)
       ? [
           {
-            type: "skill" as const,
+            type: "swarm" as const,
             source: swarm.source,
-            start: 0,
-            end: swarm.source.length,
+            start: swarm.start,
+            end: swarm.end,
             value: m(msg("Swarm {count}", { count: swarm.size })),
           },
         ]

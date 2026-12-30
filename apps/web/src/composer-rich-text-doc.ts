@@ -42,6 +42,7 @@ import {
 } from "@tiptap/pm/state";
 import { ReplaceStep } from "@tiptap/pm/transform";
 
+import { parseSwarmCommand } from "@ankielcode/contracts";
 import { splitPromptIntoComposerSegments } from "~/composer-editor-mentions";
 import { nextOrderedMarkerText } from "~/composer-list-continuation";
 import {
@@ -943,17 +944,20 @@ export function buildTiptapContent(
   chunks.push({ text: remainder.slice(offset) });
   // Math stays editable source. Shield its commands and Markdown-like markers
   // from styling and context-chip parsing, then restore ordinary text nodes.
+  const swarm = parseSwarmCommand(value);
+  let chunkOffset = literal.length;
   const text = chunks
-    .map((chunk, chunkIndex) => {
+    .map((chunk) => {
+      const start = chunkOffset;
+      chunkOffset += "source" in chunk ? chunk.source.length : chunk.text.length;
       if ("source" in chunk) {
         atoms.push(textJsonForSpan(chunk.source, []));
         atomSources.push(chunk.source);
         return sentinel;
       }
-      return splitPromptIntoComposerSegments(chunk.text)
+      return splitPromptIntoComposerSegments(chunk.text, swarm, start)
         .map((segment) => {
           if (segment.type === "text") return segment.text;
-          if (segment.type === "swarm" && (chunkIndex !== 0 || literal)) return segment.source;
           const atom = atomJsonForSegment(segment, chips);
           if (!atom) return segment.source;
           atoms.push(atom);
@@ -1799,6 +1803,46 @@ export interface SkillChipReplacement {
   node: ProseMirrorNode;
 }
 
+export function swarmChipReplacements(
+  doc: ProseMirrorNode,
+  map: RichDocMap,
+): SkillChipReplacement[] {
+  if (!/swarm/iu.test(map.value)) return [];
+  const swarm = parseSwarmCommand(map.value);
+  const replacements: SkillChipReplacement[] = [];
+  for (const run of map.runs) {
+    const start = run.mdStart + run.openLen;
+    if (run.nodeName === "composer-swarm") {
+      const node = doc.nodeAt(run.pmPos)!;
+      if (start !== swarm?.start || readAtomSource(node) !== swarm.source) {
+        replacements.push({
+          from: run.pmPos,
+          to: run.pmPos + node.nodeSize,
+          node: doc.type.schema.text(readAtomSource(node), node.marks),
+        });
+      }
+    } else if (
+      swarm &&
+      run.kind === "text" &&
+      run.nodeName !== "codeBlock" &&
+      start <= swarm.start &&
+      swarm.end <= start + run.docLen
+    ) {
+      const from = run.pmPos + swarm.start - start;
+      replacements.push({
+        from,
+        to: from + swarm.source.length,
+        node: doc.type.schema.nodes["composer-swarm"]!.create(
+          { source: swarm.source },
+          null,
+          doc.nodeAt(from)?.marks,
+        ),
+      });
+    }
+  }
+  return replacements.reverse();
+}
+
 function isStaleChip(node: ProseMirrorNode, chips: ChipResolver): boolean {
   const { skillName, instanceId, model } = node.attrs as Record<string, unknown>;
   if (node.type.name === "composer-skill") {
@@ -1821,7 +1865,7 @@ export function skillChipReplacements(
   const schema = doc.type.schema;
   const replacements: SkillChipReplacement[] = [];
   doc.descendants((node, pos) => {
-    if (!(node.type.name === "composer-swarm" && pos !== 1) && !isStaleChip(node, chips)) return;
+    if (!isStaleChip(node, chips)) return;
     replacements.push({
       from: pos,
       to: pos + node.nodeSize,
@@ -1833,7 +1877,7 @@ export function skillChipReplacements(
   for (const segment of splitPromptIntoComposerSegments(map.value)) {
     const start = end;
     end += segment.type === "text" ? segment.text.length : segment.source.length;
-    if (segment.type !== "skill" && segment.type !== "model" && segment.type !== "swarm") continue;
+    if (segment.type !== "skill" && segment.type !== "model") continue;
     const atom = atomJsonForSegment(segment, chips);
     const type = atom && schema.nodes[atom.type];
     if (!atom || !type) continue;

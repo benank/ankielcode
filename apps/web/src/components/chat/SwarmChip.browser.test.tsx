@@ -76,14 +76,32 @@ function Editor({ initial = "/swarm research this" }: { initial?: string }) {
   );
 }
 
-it("turns the typed prefix into a chip and demotes a displaced chip", async () => {
+it("keeps the chip live when text is inserted before it", async () => {
   await using screen = await render(<Editor initial="" />);
   await userEvent.click(screen.getByRole("textbox"));
   await userEvent.keyboard("/swarm research");
   await expect.element(screen.getByRole("button", { name: /Swarm 10/ })).toBeVisible();
   await userEvent.keyboard("{Home}prefix ");
-  await expect.element(screen.getByRole("button", { name: /Swarm 10/ })).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: /Swarm 10/ })).toBeVisible();
   expect(screen.getByRole("status").element().textContent).toBe("prefix /swarm research");
+});
+
+it("chips a standalone word immediately and restores text when the word continues", async () => {
+  await using screen = await render(<Editor initial="" />);
+  await userEvent.click(screen.getByRole("textbox"));
+  await userEvent.keyboard("please swarm");
+  const chip = screen.getByRole("button", { name: /Swarm 10/ });
+  await expect.element(chip).toBeVisible();
+  await userEvent.keyboard("ing");
+  await expect.element(chip).not.toBeInTheDocument();
+  expect(screen.getByRole("status").element().textContent).toBe("please swarming");
+  await userEvent.keyboard(" swarm it");
+  await userEvent.click(chip);
+  await userEvent.click(page.getByRole("slider", { name: "Subagents" }));
+  await userEvent.keyboard("{End}");
+  expect(screen.getByRole("status").element().textContent).toBe("please swarming /swarm:50 it");
+  await userEvent.click(page.getByRole("button", { name: "Remove swarm" }));
+  expect(screen.getByRole("status").element().textContent).toBe("please swarming it");
 });
 
 it("edits a swarm atom without replacing the user's prompt", async () => {

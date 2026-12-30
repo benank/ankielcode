@@ -21,6 +21,8 @@ const contextChipVariants = cva(
         "preview-annotation": "[--context-chip-accent:var(--context-chip-preview-annotation)]",
         "review-comment": "[--context-chip-accent:var(--context-chip-review-comment)]",
         skill: "[--context-chip-accent:var(--context-chip-skill)]",
+        swarm:
+          "[--context-chip-accent:var(--context-chip-swarm)] bg-current/8 px-1 hover:bg-current/12 data-popup-open:bg-current/12",
         model: "[--context-chip-accent:var(--context-chip-model)]",
         thread: "[--context-chip-accent:var(--context-chip-thread)]",
         environment: "[--context-chip-accent:var(--context-chip-environment)]",

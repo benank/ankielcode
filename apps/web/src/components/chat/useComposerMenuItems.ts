@@ -123,17 +123,13 @@ export function useComposerMenuItems({
           label: "/model",
           description: gt("Switch response model for this thread"),
         },
-        ...(composerTrigger.rangeStart === 0
-          ? ([
-              {
-                id: "slash:swarm",
-                type: "slash-command",
-                command: "swarm",
-                label: "/swarm",
-                description: gt("Delegate parallel tasks to DeepSeek via OpenCode"),
-              },
-            ] as const)
-          : []),
+        {
+          id: "slash:swarm",
+          type: "slash-command",
+          command: "swarm",
+          label: "/swarm",
+          description: gt("Delegate parallel tasks to DeepSeek via OpenCode"),
+        },
         ...(sideChatAvailable
           ? ([
               {

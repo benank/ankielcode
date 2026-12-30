@@ -54,8 +54,8 @@ public enum ComposerInlineTokens {
   /// computer lists (`known` holds `<instance>/<slug>`), where they overlap nothing else.
   public static func editorTokens(_ text: String, preserveTrailing: [ComposerInlineToken] = [], knownModels: Set<String>) -> [ComposerInlineToken] {
     var tokens = collect(text, preserveTrailing: preserveTrailing.filter { $0.kind != .model && $0.kind != .swarm })
-    if let swarm = SwarmCommand(text), text.count > swarm.source.count || preserveTrailing.first?.kind == .swarm {
-      tokens.append(ComposerInlineToken(kind: .swarm, value: String(swarm.size), source: swarm.source, start: 0, end: swarm.source.utf16.count))
+    if let swarm = SwarmCommand(text), !tokens.contains(where: { $0.start < NSMaxRange(swarm.range) && swarm.range.location < $0.end }) {
+      tokens.append(ComposerInlineToken(kind: .swarm, value: String(swarm.size), source: swarm.source, start: swarm.range.location, end: NSMaxRange(swarm.range)))
     }
     for occurrence in ComposerModelMentions.collect(text) where knownModels.contains("\(occurrence.instanceId)/\(occurrence.model)") {
       guard !tokens.contains(where: { $0.start < occurrence.end && occurrence.start < $0.end }) else { continue }
@@ -155,6 +155,9 @@ public enum ComposerInlineTokens {
 }
 
 public struct SwarmCommand: Sendable {
+  private static let token = try! NSRegularExpression(
+    pattern: #"`{3}[\s\S]*?(?:`{3}|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]*(?:`|$)|\[[^\[\]\n]*\]\([^()\n]*\)|@"[^"\n]*"|(?:^|\s)(/swarm(?::\d{1,2}(?::[^:\s]+:[^:\s]+?(?::[^:\s]+?)?)?)?|swarm)(?=\s|$|[.,!?;:](?:\s|$))"#, options: .caseInsensitive)
+  public let range: NSRange
   public let source: String
   public var size: Int
   public var instance: String?
@@ -162,10 +165,13 @@ public struct SwarmCommand: Sendable {
   public var effort: String?
 
   public init?(_ text: String) {
-    guard text.hasPrefix("/swarm") else { return nil }
-    source = String(text.prefix { !$0.isWhitespace })
+    guard text.range(of: "swarm", options: .caseInsensitive) != nil,
+      let match = Self.token.matches(in: text, range: NSRange(location: 0, length: text.utf16.count))
+        .first(where: { $0.range(at: 1).location != NSNotFound }) else { return nil }
+    range = match.range(at: 1)
+    source = (text as NSString).substring(with: range)
     let parts = source.components(separatedBy: ":")
-    guard parts.first == "/swarm", [1, 2, 4, 5].contains(parts.count),
+    guard
       let count = Int(parts.count > 1 ? parts[1] : "10"), (5...50).contains(count) else { return nil }
     size = count
     instance = parts.count >= 4 ? parts[2] : nil

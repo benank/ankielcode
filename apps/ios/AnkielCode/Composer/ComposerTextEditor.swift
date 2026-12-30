@@ -41,6 +41,7 @@ struct ComposerTextEditor: UIViewRepresentable {
     let view = ComposerUITextView()
     view.delegate = context.coordinator
     let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.chipTap(_:)))
+    tap.delegate = context.coordinator
     tap.cancelsTouchesInView = false
     view.addGestureRecognizer(tap)
     view.backgroundColor = .clear
@@ -95,17 +96,22 @@ struct ComposerTextEditor: UIViewRepresentable {
   }
 
   @MainActor
-  final class Coordinator: NSObject, UITextViewDelegate {
+  final class Coordinator: NSObject, UITextViewDelegate, UIGestureRecognizerDelegate {
     weak var view: ComposerUITextView?
     var parent: ComposerTextEditor?
     var tokens: [ComposerInlineToken] = []
     var appliedCaret: ComposerCaretRequest?
     private var applying = false
 
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+      guard let view, let swarm = tokens.first(where: { $0.kind == .swarm }),
+        let start = view.position(from: view.beginningOfDocument, offset: view.displayOffset(source: swarm.start)),
+        let end = view.position(from: start, offset: 1),
+        let range = view.textRange(from: start, to: end) else { return false }
+      return view.firstRect(for: range).contains(touch.location(in: view))
+    }
+
     @objc func chipTap(_ tap: UITapGestureRecognizer) {
-      guard let view, tokens.first?.kind == .swarm,
-        let range = view.textRange(from: view.beginningOfDocument, to: view.position(from: view.beginningOfDocument, offset: 1) ?? view.beginningOfDocument),
-        view.firstRect(for: range).contains(tap.location(in: view)) else { return }
       parent?.onSwarm?()
     }
 
@@ -447,7 +453,12 @@ final class ComposerUITextView: UITextView {
     case .model: (label, symbol) = (modelLabels[token.value] ?? token.value, "cpu")
     case .mention: (label, symbol) = (ComposerInlineTokens.displayName(token.value), token.value.hasSuffix("/") ? "folder" : "doc.text")
     }
-    let image = Self.renderChip(label: label, symbol: symbol, font: chipFont, traits: traitCollection, maxWidth: max(120, bounds.width - 8))
+    let purple = traitCollection.userInterfaceStyle == .dark
+      ? UIColor(red: 0.80, green: 0.70, blue: 1, alpha: 1)
+      : UIColor(red: 0.41, green: 0.18, blue: 0.78, alpha: 1)
+    let image = Self.renderChip(
+      label: label, symbol: symbol, font: chipFont, traits: traitCollection, maxWidth: max(120, bounds.width - 8),
+      accent: token.kind == .swarm ? purple : nil)
     let attachment = ComposerChipAttachment(token: token, image: image, baselineOffset: chipFont.descender - 1)
     attachment.accessibilityLabel = label
     let string = NSMutableAttributedString(attachment: attachment)
@@ -455,10 +466,10 @@ final class ComposerUITextView: UITextView {
     return string
   }
 
-  static func renderChip(label: String, symbol: String, font: UIFont, traits: UITraitCollection, maxWidth: CGFloat) -> UIImage {
-    let text = UIColor(Palette.textPrimary).resolvedColor(with: traits)
-    let fill = UIColor(Palette.fill).resolvedColor(with: traits)
-    let iconColor = UIColor(Palette.textSecondary).resolvedColor(with: traits)
+  static func renderChip(label: String, symbol: String, font: UIFont, traits: UITraitCollection, maxWidth: CGFloat, accent: UIColor?) -> UIImage {
+    let text = accent ?? UIColor(Palette.textPrimary).resolvedColor(with: traits)
+    let fill = accent?.withAlphaComponent(0.10) ?? UIColor(Palette.fill).resolvedColor(with: traits)
+    let iconColor = accent ?? UIColor(Palette.textSecondary).resolvedColor(with: traits)
     let paragraph = NSMutableParagraphStyle()
     paragraph.lineBreakMode = .byTruncatingMiddle
     let attributed = NSAttributedString(string: label, attributes: [.font: font, .foregroundColor: text, .paragraphStyle: paragraph])

@@ -211,12 +211,16 @@ export function selectionTouchesMentionBoundary(
   });
 }
 
-export function splitPromptIntoComposerSegments(prompt: string): ComposerPromptSegment[] {
-  const swarm = parseSwarmCommand(prompt);
-  if (swarm)
-    return [
-      { type: "swarm", size: swarm.size, source: swarm.source },
-      ...splitPromptTextIntoComposerSegments(prompt.slice(swarm.source.length)),
-    ];
-  return splitPromptTextIntoComposerSegments(prompt);
+export function splitPromptIntoComposerSegments(
+  prompt: string,
+  swarm = parseSwarmCommand(prompt),
+  offset = 0,
+): ComposerPromptSegment[] {
+  if (!swarm || swarm.start < offset || swarm.end > offset + prompt.length)
+    return splitPromptTextIntoComposerSegments(prompt);
+  return [
+    ...splitPromptTextIntoComposerSegments(prompt.slice(0, swarm.start - offset)),
+    { type: "swarm", size: swarm.size, source: swarm.source },
+    ...splitPromptTextIntoComposerSegments(prompt.slice(swarm.end - offset)),
+  ];
 }

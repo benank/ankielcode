@@ -35,6 +35,7 @@ const CONTEXT_CHIP_PRESENTATIONS = {
   },
   "review-comment": { accent: "#8a70dd", icon: "message-circle" },
   citation: { accent: "#8a70dd", icon: "message-circle" },
+  swarm: { accent: "#8247ed", icon: "skill" },
   skill: { accent: "#b261be", icon: "skill" },
   thread: {
     accent: "#009c96",

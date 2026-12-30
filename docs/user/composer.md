@@ -319,7 +319,9 @@ and your next message starts the agent again with the new setup.
 Provider commands must start the message to run. Ankiel Code commands such as
 `/model` and skill mentions work on any line.
 
-Start a message with `/swarm` and describe a task to split among agents. Click **Swarm 10**
+Type `swarm` anywhere in your message, as in “please swarm this review”. The first
+standalone occurrence becomes a **Swarm 10** chip. You can also use `/swarm`.
+To mention the word without starting a swarm, wrap it in backticks. Click the chip
 to choose 5–50 workers, an enabled model, and a reasoning level. The defaults are
 DeepSeek V4.1 Flash through OpenCode and High reasoning where supported. Each worker
 uses the selected provider's tools, permissions and usage allowance.

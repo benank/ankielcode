@@ -6,12 +6,21 @@ final class ComposerSlashCommandUITests: HomeUITestCase {
   var field: XCUIElement { app.textViews["composer.field"] }
 
   func open() {
-    launch(["ANKIEL_DEBUG_THREAD": "short", "ANKIEL_DEBUG_COMPOSER": "fake", "ANKIEL_DEBUG_COMPOSER_RESET": "1"])
+    launch(["ANKIEL_DEBUG_SETTINGS": "fixture", "ANKIEL_DEBUG_THREAD": "short", "ANKIEL_DEBUG_COMPOSER": "fake", "ANKIEL_DEBUG_COMPOSER_RESET": "1"])
     XCTAssertTrue(field.waitForExistence(timeout: 8))
     field.tap()
   }
 
   func suggestion(_ label: String) -> XCUIElement { app.buttons["composer.suggestion.\(label)"] }
+
+  func testInlineSwarmDeletesAsOneChip() {
+    open()
+    field.typeText("please swarm it")
+    XCTAssertEqual(field.value as? String, "please swarm it")
+    shot("inline-swarm")
+    field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4))
+    XCTAssertEqual(field.value as? String, "please ")
+  }
 
   func testSlashListsAnkielAndProviderCommandsAndInsertsOne() {
     open()

@@ -34,9 +34,9 @@ struct ComposerSlashMenuTests {
     #expect(build(true, false) == [])
   }
 
-  @Test func modelIsOfferedAnywhereAndTheRestOnlyAtTheStart() {
+  @Test func modelAndSwarmAreOfferedAnywhereAndTheRestOnlyAtTheStart() {
     let codex = provider("codex", commands: [ProviderSlashCommand(name: "review")])
-    #expect(ComposerSlashMenu.slashItems(query: "", atMessageStart: false, context: .init(hasThread: true), provider: codex, cwd: nil).map(\.id) == ["cmd:model"])
+    #expect(ComposerSlashMenu.slashItems(query: "", atMessageStart: false, context: .init(hasThread: true), provider: codex, cwd: nil).map(\.id) == ["cmd:model", "cmd:swarm"])
     let all = ComposerSlashMenu.slashItems(
       query: "", atMessageStart: true, context: .init(hasThread: true, offersFreshSession: true, offersSideChat: true), provider: codex, cwd: nil)
     #expect(all.map(\.id) == ["cmd:model", "cmd:swarm", "cmd:side", "cmd:btw", "cmd:clear", "pcmd:review"])

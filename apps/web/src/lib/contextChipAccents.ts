@@ -7,6 +7,7 @@ export const CONTEXT_CHIP_ACCENTS = {
   element: "oklch(0.62 0.134 70)",
   "preview-annotation": "oklch(0.62 0.134 70)",
   "review-comment": "oklch(0.62 0.16 292)",
+  swarm: "oklch(0.56 0.225 294)",
   skill: "oklch(0.62 0.16 322)",
   model: "oklch(0.62 0.13 105)",
   thread: "oklch(0.62 0.12 190)",

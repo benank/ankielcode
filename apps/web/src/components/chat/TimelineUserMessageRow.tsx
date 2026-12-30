@@ -1300,7 +1300,11 @@ const UserMessageBody = memo(function UserMessageBody(props: {
   return (
     <ChatMarkdown
       text={
-        swarm ? `**${gt("Swarm {count}", { count: swarm.size })}** ${swarm.prompt}` : props.text
+        swarm
+          ? props.text.slice(0, swarm.start) +
+            `**${gt("Swarm {count}", { count: swarm.size })}**` +
+            props.text.slice(swarm.end)
+          : props.text
       }
       cwd={props.markdownCwd}
       threadRef={ctx.threadRef ?? undefined}

@@ -51,8 +51,8 @@ export function SwarmChip({
   const label = gt("Swarm {count}", { count: size });
   return (
     <ContextChipPopover
-      kind="skill"
-      icon={<PixelStatus kind="swarm" />}
+      kind="swarm"
+      icon={<PixelStatus kind="swarm" className="text-current" />}
       label={label}
       accessibleLabel={label}
     >

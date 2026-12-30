@@ -46,11 +46,11 @@ public enum ComposerSlashMenu {
     if "model".contains(query) || query.isEmpty {
       items.append(ComposerMenuItem(id: "cmd:model", label: "/model", detail: labels.model, action: .command("model")))
     }
-    // Providers expand commands only at the start of a message.
-    guard atMessageStart else { return items }
     if query.isEmpty || "swarm".contains(query) {
       items.append(ComposerMenuItem(id: "cmd:swarm", label: "/swarm", detail: labels.swarm, action: .command("swarm")))
     }
+    // Providers expand commands only at the start of a message.
+    guard atMessageStart else { return items }
     if context.offersSideChat {
       for (command, detail) in [("side", labels.side), ("btw", labels.btw)] where query.isEmpty || command.contains(query) {
         items.append(ComposerMenuItem(id: "cmd:\(command)", label: "/\(command)", detail: detail, action: .command(command)))

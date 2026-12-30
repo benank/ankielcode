@@ -1065,7 +1065,7 @@ describe("OrchestratorMcpService provider resolution", () => {
                         {
                           id: messageId,
                           createdBy: "user",
-                          text: "/swarm research",
+                          text: "please swarm this research",
                           attachments: [],
                         },
                       ],

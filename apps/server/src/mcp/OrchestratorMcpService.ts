@@ -3060,7 +3060,10 @@ const make = Effect.gen(function* () {
       const message = messages.find((item) => item.id === messageId);
       const swarm = message?.createdBy === "user" ? parseSwarmCommand(message.text) : null;
       if (!swarm || (!swarm.prompt && !message?.attachments.length)) {
-        return yield* failure("invalid_request", "Only a user /swarm request can launch a swarm.");
+        return yield* failure(
+          "invalid_request",
+          "A user request with a swarm chip or /swarm command is required.",
+        );
       }
       if (
         assignments.length !== swarm.size ||

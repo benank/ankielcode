@@ -100,6 +100,18 @@ struct ComposerFileLinkTests {
 }
 
 struct ComposerInlineTokenTests {
+  @Test func inlineSwarm() throws {
+    let text = "💡 please Swarm it"
+    let tokens = ComposerInlineTokens.editorTokens(text, knownModels: [])
+    #expect(tokens == [ComposerInlineToken(kind: .swarm, value: "10", source: "Swarm", start: 10, end: 15)])
+    var swarm = try #require(SwarmCommand(text))
+    swarm.size = 25
+    let changed = (text as NSString).replacingCharacters(in: swarm.range, with: swarm.formatted)
+    #expect(changed == "💡 please /swarm:25 it")
+    #expect(SwarmCommand(changed)?.size == 25)
+    #expect(SwarmCommand("swarming in `a swarm here`") == nil)
+  }
+
   @Test func collectsLinksMentionsAndSkills() {
     let text = "Use $ui and inspect [Chat.tsx](src/Chat.tsx) with @AGENTS.md please"
     #expect(ComposerInlineTokens.collect(text) == [

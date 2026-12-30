@@ -86,7 +86,7 @@ const DelegateTaskTool = Tool.make("delegate_task", {
 
 const LaunchSwarmTool = Tool.make("launch_swarm", {
   description:
-    "For /swarm only. Launch all requested workers using the user-selected model and reasoning level together. Each assignment needs a short title and distinct self-contained task. No parent history or secrets. Shared checkout.",
+    "Only for a user request with a swarm chip or /swarm command. Launch all requested workers using the user-selected model and reasoning level together. Each assignment needs a short title and distinct self-contained task. No parent history or secrets. Shared checkout.",
   parameters: OrchestratorMcpSwarmInput,
   success: OrchestratorMcpSwarmResult,
   failure: OrchestratorMcpFailure,
