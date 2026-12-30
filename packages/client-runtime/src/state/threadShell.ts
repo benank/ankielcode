@@ -67,6 +67,7 @@ export function isShownUnderParent(lineage: OrchestrationV2ThreadShell["lineage"
 }
 
 export interface ThreadNavigationBranch {
+  readonly swarm?: readonly EnvironmentThreadShell[];
   readonly parentKey: string;
   readonly depth: number;
 }
@@ -160,10 +161,30 @@ export function visibleThreadNavigationTree(
   const overflowRoots = new Set<string>();
   for (const [root, rows] of tree.rowsByRoot) {
     const byKey = new Map(rows.map((row) => [row.key, row]));
+    const swarms = new Map<string, EnvironmentThreadShell[]>();
+    const representative = new Map<string, string>();
+    for (const row of rows) {
+      const swarm = row.thread.lineage.swarm;
+      if (!swarm) continue;
+      const group = swarms.get(swarm.runId);
+      if (group) group.push(row.thread);
+      else {
+        swarms.set(swarm.runId, [row.thread]);
+        representative.set(swarm.runId, row.key);
+      }
+    }
+    for (const group of swarms.values())
+      group.sort((a, b) => (a.lineage.swarm?.index ?? 0) - (b.lineage.swarm?.index ?? 0));
     const keep = new Set<string>();
     const recent: NavigationChild[] = [];
     for (const row of rows) {
       const { key, thread } = row;
+      const swarm = thread.lineage.swarm;
+      if (swarm) {
+        const groupKey = representative.get(swarm.runId);
+        if (groupKey) keep.add(groupKey);
+        continue;
+      }
       const visit = localVisits?.[key];
       const read =
         thread.lastVisitedAt === undefined && visit !== undefined
@@ -195,7 +216,12 @@ export function visibleThreadNavigationTree(
     for (const row of rows) {
       if (!keep.has(row.key)) continue;
       let parent = row.parentKey;
-      while (parent !== root && !keep.has(parent)) parent = byKey.get(parent)?.parentKey ?? root;
+      while (parent !== root && !keep.has(parent)) {
+        const ancestor = byKey.get(parent);
+        const swarmId = ancestor?.thread.lineage.swarm?.runId;
+        const groupKey = swarmId && representative.get(swarmId);
+        parent = groupKey && keep.has(groupKey) ? groupKey : (ancestor?.parentKey ?? root);
+      }
       const siblings = children.get(parent);
       if (siblings) siblings.push(row);
       else children.set(parent, [row]);
@@ -203,7 +229,9 @@ export function visibleThreadNavigationTree(
     const visible: VisibleChild[] = [];
     const append = (parentKey: string, depth: number) => {
       for (const row of children.get(parentKey) ?? []) {
-        visible.push({ ...row, branch: { parentKey, depth } });
+        const swarmId = row.thread.lineage.swarm?.runId;
+        const swarm = swarmId && swarms.get(swarmId);
+        visible.push({ ...row, branch: { parentKey, depth, ...(swarm ? { swarm } : {}) } });
         append(row.key, Math.min(depth + 1, 4));
       }
     };

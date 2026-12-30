@@ -27,9 +27,12 @@ import { ProviderInteractionMode, ProviderRequestKind, RuntimeMode } from "./pro
 import { secretRequestPageUrl } from "./secretRequest.ts";
 import { hasOnlyPairedSurrogates } from "./threadMetadataMcp.ts";
 import { LastThreadTitleRegeneration, ThreadTitleRegeneration } from "./threadTitle.ts";
+import { SWARM_MIN, SWARM_MAX } from "./swarm.ts";
 import {
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
+  SwarmSubscription,
+  OrchestrationV2Subagent,
   OrchestrationV2RunStatus,
   OrchestrationV2TurnItemStatus,
 } from "./orchestrationV2.ts";
@@ -184,6 +187,54 @@ export type OrchestratorMcpDelegateTaskInput = typeof OrchestratorMcpDelegateTas
 // Set only on results for still-running tasks whose completion will wake the parent.
 export const ORCHESTRATOR_MCP_RUNNING_TASK_NEXT =
   "Completion wakes this thread. Do not wait on it or poll it. Continue other work, and end your turn when none is left.";
+export const OrchestratorMcpSwarmInput = Schema.Struct({
+  assignments: Schema.Array(
+    Schema.Struct({
+      title: OrchestratorMcpTitle,
+      task: OrchestratorMcpPrompt,
+    }),
+  ).check(Schema.isMinLength(SWARM_MIN), Schema.isMaxLength(SWARM_MAX)),
+});
+export type OrchestratorMcpSwarmInput = typeof OrchestratorMcpSwarmInput.Type;
+export const OrchestratorMcpSwarmSubscribeInput = Schema.Struct({
+  swarmId: RunId,
+  ...SwarmSubscription.fields,
+});
+export type OrchestratorMcpSwarmSubscribeInput = typeof OrchestratorMcpSwarmSubscribeInput.Type;
+export const OrchestratorMcpSwarmStatusInput = Schema.Struct({
+  swarmId: RunId,
+  worker: Schema.optional(PositiveInt.check(Schema.isLessThanOrEqualTo(SWARM_MAX))),
+});
+export type OrchestratorMcpSwarmStatusInput = typeof OrchestratorMcpSwarmStatusInput.Type;
+export const OrchestratorMcpSwarmStatusResult = Schema.Struct({
+  subscription: Schema.optional(SwarmSubscription),
+  size: PositiveInt,
+  workers: Schema.Array(
+    Schema.Struct({
+      worker: PositiveInt,
+      title: Schema.NullOr(Schema.String),
+      status: OrchestrationV2Subagent.fields.status,
+      taskId: NodeId,
+      childThreadId: Schema.NullOr(ThreadId),
+      activity: Schema.optional(Schema.Array(Schema.String)),
+      result: Schema.NullOr(Schema.String),
+    }),
+  ),
+});
+export type OrchestratorMcpSwarmStatusResult = typeof OrchestratorMcpSwarmStatusResult.Type;
+export const OrchestratorMcpSwarmResult = Schema.Struct({
+  swarmId: RunId,
+  workers: Schema.Array(
+    Schema.Struct({
+      title: Schema.String,
+      taskId: Schema.optional(NodeId),
+      error: Schema.optional(Schema.String),
+    }),
+  ),
+  next: Schema.String,
+});
+export type OrchestratorMcpSwarmResult = typeof OrchestratorMcpSwarmResult.Type;
+
 const OrchestratorMcpRunningTaskNext = Schema.String;
 
 const OrchestratorMcpExecutedModel = Schema.NullOr(Schema.String).annotate({

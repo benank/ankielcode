@@ -1,5 +1,5 @@
 import { collectComposerModelMentions } from "@ankielcode/client-runtime/composer-model-mentions";
-import type { AssistantCitation } from "@ankielcode/contracts";
+import { parseSwarmCommand, type AssistantCitation } from "@ankielcode/contracts";
 import { collectAssistantCitations } from "@ankielcode/shared/assistantCitations";
 import { collectComposerContextReferences } from "@ankielcode/shared/composerContextReferences";
 import {
@@ -10,6 +10,7 @@ import {
 import { markdownMathRanges } from "~/markdown/wordsHast";
 
 export type ComposerPromptSegment =
+  | { type: "swarm"; size: number; source: string }
   | {
       type: "text";
       text: string;
@@ -211,5 +212,11 @@ export function selectionTouchesMentionBoundary(
 }
 
 export function splitPromptIntoComposerSegments(prompt: string): ComposerPromptSegment[] {
+  const swarm = parseSwarmCommand(prompt);
+  if (swarm)
+    return [
+      { type: "swarm", size: swarm.size, source: swarm.source },
+      ...splitPromptTextIntoComposerSegments(prompt.slice(swarm.source.length)),
+    ];
   return splitPromptTextIntoComposerSegments(prompt);
 }

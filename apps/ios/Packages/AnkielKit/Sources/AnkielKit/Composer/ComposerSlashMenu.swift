@@ -28,6 +28,7 @@ public enum ComposerSlashMenu {
   }
 
   public struct Labels: Sendable {
+    public var swarm = "Delegate parallel tasks to DeepSeek via OpenCode"
     public var model = "Switch model"
     public var side = "Ask a side question in a new side chat"
     public var btw = "Same as /side"
@@ -47,6 +48,9 @@ public enum ComposerSlashMenu {
     }
     // Providers expand commands only at the start of a message.
     guard atMessageStart else { return items }
+    if query.isEmpty || "swarm".contains(query) {
+      items.append(ComposerMenuItem(id: "cmd:swarm", label: "/swarm", detail: labels.swarm, action: .command("swarm")))
+    }
     if context.offersSideChat {
       for (command, detail) in [("side", labels.side), ("btw", labels.btw)] where query.isEmpty || command.contains(query) {
         items.append(ComposerMenuItem(id: "cmd:\(command)", label: "/\(command)", detail: detail, action: .command(command)))

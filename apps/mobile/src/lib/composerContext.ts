@@ -13,6 +13,7 @@ import {
   expandAssistantCitationsForProvider,
 } from "@ankielcode/shared/assistantCitations";
 import {
+  parseSwarmCommand,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   COMPOSER_CONTEXT_MAX_RECORDS,
   ComposerContextId,
@@ -172,7 +173,19 @@ export function composerContextEditorTokens(
   const models = modelTokens.filter(
     (mention) => !taken.some((range) => mention.start < range.end && mention.end > range.start),
   );
+  const swarm = parseSwarmCommand(text);
   return [
+    ...(swarm
+      ? [
+          {
+            type: "skill" as const,
+            source: swarm.source,
+            start: 0,
+            end: swarm.source.length,
+            value: m(msg("Swarm {count}", { count: swarm.size })),
+          },
+        ]
+      : []),
     ...inlineTokens,
     ...references.map((ref) => ({
       type: "context" as const,

@@ -153,6 +153,7 @@ function threadRunStatusIsActive(status: ThreadRuntimeSummary["status"]): boolea
 }
 
 export interface EnvironmentThreadShell {
+  readonly swarmActivity?: readonly string[] | undefined;
   readonly environmentId: EnvironmentId;
   readonly id: ThreadId;
   readonly projectId: ProjectId;
@@ -364,8 +365,25 @@ export function presentThreadShell(
             startedAt: iso(thread.titleRegeneration.startedAt),
           },
     deletedAt: nullableIso(thread.deletedAt),
+    swarmActivity: thread.swarmActivity && [...new Set(thread.swarmActivity)],
     source: thread,
   };
+}
+
+export function swarmWorkerStatus<T extends string>(status: T, latestRun: ThreadRunSummary | null) {
+  if (status !== "ready") return status;
+  switch (latestRun?.status) {
+    case "completed":
+      return latestRun.completedAt ? "done" : "waiting";
+    case "interrupted":
+    case "cancelled":
+    case "rolled_back":
+      return "stopped";
+    case "failed":
+      return "failed";
+    default:
+      return "waiting";
+  }
 }
 
 export function scopeThreadShell(

@@ -1055,7 +1055,10 @@ type SidebarFolderThread = SidebarRowStatusInput &
 export function resolveSidebarFolderStatus(input: {
   shownThreads: readonly SidebarFolderThread[];
   hiddenThreads: readonly SidebarFolderThread[];
-  childRowsByRoot: ReadonlyMap<string, readonly { thread: SidebarFolderThread }[]>;
+  childRowsByRoot: ReadonlyMap<
+    string,
+    readonly { thread: SidebarFolderThread; branch?: { swarm?: readonly SidebarFolderThread[] } }[]
+  >;
   localLastVisitedAtById: Readonly<Record<string, string>>;
   now: string;
 }): "working" | "done" | null {
@@ -1069,7 +1072,9 @@ export function resolveSidebarFolderStatus(input: {
     roots.some(
       (thread) =>
         matches(thread) ||
-        childRowsByRoot.get(threadKey(thread))?.some((row) => matches(row.thread)),
+        childRowsByRoot
+          .get(threadKey(thread))
+          ?.some((row) => row.branch?.swarm?.some(matches) ?? matches(row.thread)),
     );
   const isWorking = (thread: SidebarFolderThread) => {
     const status = resolveSidebarThreadStatus(thread);

@@ -130,6 +130,8 @@ import { WorkspaceEntryTooltip } from "./chat/WorkspaceEntryIcon";
 import { FileTagChipContent } from "./chat/FileTagChip";
 import { SkillChipPopover, skillPopoverDescription } from "./chat/SkillInlineText";
 import { AssistantCitationChip } from "./chat/AssistantCitationChip";
+
+import { SwarmChip, SwarmCatalogContext, type SwarmCatalog } from "./chat/SwarmChip";
 import { ModelMentionChip, modelMentionKey, modelMentionKeysAtom } from "./chat/ModelMentionChip";
 import { getTimelinePageScrollKey } from "./chat/pageScrollController";
 import { ContextChip } from "./ContextChip";
@@ -172,6 +174,7 @@ export interface ComposerPromptEditorHandle {
 }
 
 export interface ComposerPromptEditorProps {
+  swarmCatalog?: SwarmCatalog;
   draftKey?: string;
   value: string;
   cursor: number;
@@ -333,6 +336,34 @@ function ComposerMentionNodeView({ node }: NodeViewProps) {
           />
         </TooltipPopup>
       </Tooltip>
+    </NodeViewWrapper>
+  );
+}
+
+const ComposerSwarmExtension = Node.create({
+  name: "composer-swarm",
+  group: "inline",
+  inline: true,
+  atom: true,
+  selectable: true,
+  addAttributes() {
+    return { source: { default: "/swarm" } };
+  },
+  renderHTML({ HTMLAttributes }) {
+    return ["span", { "data-composer-swarm": "", ...HTMLAttributes }];
+  },
+  addNodeView() {
+    return ReactNodeViewRenderer(ComposerSwarmNodeView);
+  },
+});
+function ComposerSwarmNodeView({ node, updateAttributes, deleteNode }: NodeViewProps) {
+  return (
+    <NodeViewWrapper as="span" className={CHIP_NODE_SELECTION_CLASS_NAME}>
+      <SwarmChip
+        source={String(node.attrs.source)}
+        onChange={(source) => updateAttributes({ source })}
+        onRemove={deleteNode}
+      />
     </NodeViewWrapper>
   );
 }
@@ -887,6 +918,7 @@ function createComposerExtensions(richText: boolean) {
     ComposerUndoGroupingExtension,
     ComposerTextDirectionExtension,
     ComposerMentionExtension,
+    ComposerSwarmExtension,
     ComposerSkillExtension,
     ComposerModelExtension,
     ComposerCitationExtension,
@@ -1601,8 +1633,30 @@ function ComposerPromptEditorTiptapInner(
         },
       },
       onUpdate: ({ editor: updated, transaction }) => {
-        // Undo can restore a chip for a skill or model the environment no longer offers.
-        if (!literalText && isHistoryTransaction(transaction)) {
+        if (
+          !literalText &&
+          /^\/swarm(?::\S+)?\s/u.test(updated.state.doc.firstChild?.firstChild?.text ?? "")
+        ) {
+          const changes = skillChipReplacements(
+            updated.state.doc,
+            skillLabelFor,
+            isKnownModel,
+          ).filter(({ node }) => node.type.name === "composer-swarm");
+          if (changes.length) {
+            replaceSkillChips(updated, changes);
+            return;
+          }
+        }
+        // Undo may restore an unavailable model or skill. Moving a swarm away from the
+        // beginning of a prompt turns its command back into ordinary text.
+        if (
+          !literalText &&
+          (isHistoryTransaction(transaction) ||
+            (transaction.before.firstChild?.firstChild?.type.name === "composer-swarm" &&
+              updated.state.doc.firstChild?.firstChild?.type.name !== "composer-swarm") ||
+            transaction.getMeta("paste") ||
+            transaction.getMeta("uiEvent") === "drop")
+        ) {
           const stale = skillChipReplacements(
             updated.state.doc,
             skillLabelFor,
@@ -1977,74 +2031,76 @@ function ComposerPromptEditorTiptapInner(
   };
 
   return (
-    <RichComposerSkillsContext value={skills}>
-      <ComposerContextRecordsContext value={contextRecords}>
-        <ComposerCitationCommentContext value={citationCommentActions}>
-          <div
-            className={cn(
-              "relative grid grid-cols-[minmax(0,1fr)] font-(family-name:--font-composer,var(--font-sans)) text-(length:--font-size-prompt,var(--text-sm)) max-sm:pointer-coarse:text-(length:--font-size-prompt-touch)",
-              containerClassName,
-            )}
-          >
-            <EditorContent
-              editor={editor}
-              className="col-start-1 row-start-1"
-              onKeyDown={(event) => {
-                if (
-                  event.key === "Control" ||
-                  event.key === "Meta" ||
-                  event.key === "Alt" ||
-                  event.key === "Shift"
-                ) {
-                  onPageScrollRelease?.();
-                }
-                if (event.key !== "PageUp" && event.key !== "PageDown") return;
-                const target = event.currentTarget.querySelector(
-                  '[data-testid="composer-editor"]',
-                ) as HTMLElement | null;
-                if (!target) return;
-                const pageScrollKey = getTimelinePageScrollKey({
-                  altKey: event.altKey,
-                  clientHeight: target.clientHeight,
-                  ctrlKey: event.ctrlKey,
-                  defaultPrevented: event.defaultPrevented,
-                  isComposing: event.nativeEvent.isComposing,
-                  key: event.key,
-                  keyCode: event.keyCode,
-                  metaKey: event.metaKey,
-                  scrollHeight: target.scrollHeight,
-                  scrollTop: target.scrollTop,
-                  shiftKey: event.shiftKey,
-                });
-                if (!pageScrollKey) {
-                  onPageScrollRelease?.();
-                  return;
-                }
-                if (!onPageScrollKeyDown) return;
-                event.preventDefault();
-                onPageScrollKeyDown(pageScrollKey);
-              }}
-              onKeyUp={(event) => onPageScrollKeyUp?.(event.key)}
-              onBlur={onPageScrollRelease}
-              onPasteCapture={onPaste}
-              onCopyCapture={(event) => handleCopyCut(event, false)}
-              onCutCapture={(event) => handleCopyCut(event, true)}
-            />
-            {isEmpty && contextRecords.size === 0 && placeholder ? (
-              <div
-                className={cn(
-                  "pointer-events-none relative col-start-1 row-start-1 leading-relaxed text-placeholder",
-                  placeholderClassName,
-                )}
-              >
-                {placeholder}
-                {placeholderSuffix}
-              </div>
-            ) : null}
-          </div>
-        </ComposerCitationCommentContext>
-      </ComposerContextRecordsContext>
-    </RichComposerSkillsContext>
+    <SwarmCatalogContext value={props.swarmCatalog}>
+      <RichComposerSkillsContext value={skills}>
+        <ComposerContextRecordsContext value={contextRecords}>
+          <ComposerCitationCommentContext value={citationCommentActions}>
+            <div
+              className={cn(
+                "relative grid grid-cols-[minmax(0,1fr)] font-(family-name:--font-composer,var(--font-sans)) text-(length:--font-size-prompt,var(--text-sm)) max-sm:pointer-coarse:text-(length:--font-size-prompt-touch)",
+                containerClassName,
+              )}
+            >
+              <EditorContent
+                editor={editor}
+                className="col-start-1 row-start-1"
+                onKeyDown={(event) => {
+                  if (
+                    event.key === "Control" ||
+                    event.key === "Meta" ||
+                    event.key === "Alt" ||
+                    event.key === "Shift"
+                  ) {
+                    onPageScrollRelease?.();
+                  }
+                  if (event.key !== "PageUp" && event.key !== "PageDown") return;
+                  const target = event.currentTarget.querySelector(
+                    '[data-testid="composer-editor"]',
+                  ) as HTMLElement | null;
+                  if (!target) return;
+                  const pageScrollKey = getTimelinePageScrollKey({
+                    altKey: event.altKey,
+                    clientHeight: target.clientHeight,
+                    ctrlKey: event.ctrlKey,
+                    defaultPrevented: event.defaultPrevented,
+                    isComposing: event.nativeEvent.isComposing,
+                    key: event.key,
+                    keyCode: event.keyCode,
+                    metaKey: event.metaKey,
+                    scrollHeight: target.scrollHeight,
+                    scrollTop: target.scrollTop,
+                    shiftKey: event.shiftKey,
+                  });
+                  if (!pageScrollKey) {
+                    onPageScrollRelease?.();
+                    return;
+                  }
+                  if (!onPageScrollKeyDown) return;
+                  event.preventDefault();
+                  onPageScrollKeyDown(pageScrollKey);
+                }}
+                onKeyUp={(event) => onPageScrollKeyUp?.(event.key)}
+                onBlur={onPageScrollRelease}
+                onPasteCapture={onPaste}
+                onCopyCapture={(event) => handleCopyCut(event, false)}
+                onCutCapture={(event) => handleCopyCut(event, true)}
+              />
+              {isEmpty && contextRecords.size === 0 && placeholder ? (
+                <div
+                  className={cn(
+                    "pointer-events-none relative col-start-1 row-start-1 leading-relaxed text-placeholder",
+                    placeholderClassName,
+                  )}
+                >
+                  {placeholder}
+                  {placeholderSuffix}
+                </div>
+              ) : null}
+            </div>
+          </ComposerCitationCommentContext>
+        </ComposerContextRecordsContext>
+      </RichComposerSkillsContext>
+    </SwarmCatalogContext>
   );
 }
 

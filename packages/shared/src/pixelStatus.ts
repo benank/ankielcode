@@ -3,6 +3,7 @@
  * frame, laid out once as a tall sprite strip so playing it only slides the strip.
  */
 export type PixelStatusKind =
+  | "swarm"
   | "working"
   | "thinking"
   | "waiting"
@@ -321,7 +322,19 @@ export interface PixelAnimation {
   readonly determinate?: boolean;
 }
 
+const SWARM = sketch(12, (tick, dot) => {
+  dot(2, 2);
+  for (let wing = 0; wing < 4; wing++) {
+    const phase = Math.min(8, tick - (wing % 2));
+    const [row, col] = OUTER_RING[(wing * 4 + phase + 16) % 16]!;
+    dot(row, col, phase < 8 ? 3 : 2);
+    const [innerRow, innerCol] = INNER_RING[(wing * 2 + 1 + Math.floor((8 - phase) / 2)) % 8]!;
+    dot(innerRow, innerCol, phase < 6 ? 1 : 3);
+  }
+});
+
 export const PIXEL_ANIMATIONS: Record<PixelStatusKind, PixelAnimation> = {
+  swarm: { frames: SWARM, durationMs: 920, iterations: 1, tone: "active" },
   working: { frames: WORKING, durationMs: 1200, iterations: "infinite", tone: "active" },
   thinking: { frames: THINKING, durationMs: 900, iterations: "infinite", tone: "active" },
   waiting: { frames: WAITING, durationMs: 1800, iterations: "infinite", tone: "active", dim: true },

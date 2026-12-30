@@ -110,6 +110,14 @@ function buildComposerSlashCommandItems(
   // Providers expand commands only at the start of a message. Ankiel commands
   // change local state and do not have this restriction, except `/clear`.
   if (!input.atMessageStart) return items;
+  if ("swarm".includes(query))
+    items.push({
+      id: "cmd:swarm",
+      type: "slash-command",
+      command: "swarm",
+      label: "/swarm",
+      description: resolve(msg("Delegate parallel tasks to DeepSeek via OpenCode")),
+    });
   if (input.offersSideChat) {
     for (const [command, description] of [
       ["side", resolve(msg("Ask a side question in a new side chat"))],

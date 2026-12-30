@@ -63,6 +63,35 @@ function task(childThreadId: ThreadId, updatedAt: DateTime.Utc): OrchestrationV2
   };
 }
 
+it("groups all 50 workers by coordinating run, keeping ordinary children separate", () => {
+  const env = EnvironmentId.make("local");
+  const members = Array.from({ length: 50 }, (_, index) => {
+    const thread = child("worker-" + index, index === 24 ? newerTime : olderTime);
+    return {
+      ...thread,
+      lineage: { ...thread.lineage, swarm: { index, size: 50, runId: RunId.make("first") } },
+    };
+  });
+  const another = child("another", olderTime);
+  const tree = buildThreadNavigationTree(
+    [
+      parent,
+      child("plain", olderTime),
+      ...members,
+      {
+        ...another,
+        lineage: { ...another.lineage, swarm: { index: 0, size: 10, runId: RunId.make("second") } },
+      },
+    ].map((t) => presentThreadShell(env, t)),
+    DateTime.toEpochMillis(resumedTime),
+  );
+  const visible = visibleThreadNavigationTree(tree, new Set(), null);
+  const rows = visible.rowsByRoot.get(env + ":" + parent.id);
+  expect(rows).toHaveLength(3);
+  expect(rows?.[0]?.branch.swarm?.map((t) => t.id)).toEqual(members.map((t) => t.id));
+  expect(visible.overflowRoots.size).toBe(0);
+});
+
 it("orders nested subagent threads by their latest activity after a follow-up", () => {
   const older = child("older", olderTime);
   const newer = child("newer", newerTime);

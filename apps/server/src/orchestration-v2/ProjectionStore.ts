@@ -608,10 +608,9 @@ export interface ProjectionStoreV2Shape {
   readonly getShellSnapshot: (
     options?: ShellSnapshotOptions,
   ) => Effect.Effect<OrchestrationV2ThreadShellSnapshot, ProjectionStoreV2Error>;
-  readonly listActiveSubagentThreadIds: () => Effect.Effect<
-    ReadonlyArray<ThreadId>,
-    ProjectionStoreV2Error
-  >;
+  readonly listActiveSubagentThreadIds: (
+    swarmOnly?: boolean,
+  ) => Effect.Effect<ReadonlyArray<ThreadId>, ProjectionStoreV2Error>;
   /** Threads that are not deleted, archived ones included. */
   readonly countThreads: () => Effect.Effect<number, ProjectionStoreV2Error>;
   /** Every active thread, in shell order. */
@@ -1241,6 +1240,7 @@ export type AgentAwarenessThread = ProjectThreadAwarenessV2Input["thread"] &
   >;
 
 type ShellThreadRow = {
+  readonly swarm_activity: string | null;
   readonly thread_id: string;
   readonly payload_json: string;
   readonly forked_from_run_source_thread_id: string | null;
@@ -1915,6 +1915,41 @@ export function threadShellFromProjection(
     // Thread detail owns message bodies. Keeping them out of shell rows makes
     // initial hydration and streaming updates independent of transcript size.
     latestVisibleMessage: null,
+    ...(projection.thread.lineage.swarm
+      ? {
+          swarmActivity: [
+            ...projection.turnItems.filter((item) => item.type === "assistant_message").slice(-2),
+            ...projection.turnItems
+              .filter((item) =>
+                [
+                  "file_change",
+                  "web_search",
+                  "command_execution",
+                  "file_search",
+                  "dynamic_tool",
+                ].includes(item.type),
+              )
+              .slice(-1),
+          ]
+            .sort((a, b) => b.ordinal - a.ordinal)
+            .map((item) =>
+              (item.type === "assistant_message"
+                ? item.text
+                : item.type === "file_change"
+                  ? item.fileName
+                  : item.type === "web_search"
+                    ? (item.patterns?.[0] ?? item.title ?? "Web search")
+                    : item.type === "dynamic_tool"
+                      ? (item.title ?? item.toolName ?? "Tool")
+                      : (item.title ?? item.type)
+              )
+                .slice(0, 144)
+                .replace(/\s+/gu, " ")
+                .trim(),
+            )
+            .filter(Boolean),
+        }
+      : {}),
     latestUserMessageAt: latestUserMessage?.updatedAt ?? null,
     latestUserAuthoredMessageAt,
     hasActionableProposedPlan: projection.plans.some(
@@ -2033,6 +2068,7 @@ function isActivityRunForShell(
 }
 
 type ShellThreadState = {
+  readonly swarmActivity?: readonly string[];
   readonly thread: OrchestrationV2ThreadProjection["thread"];
   readonly latestRunId: RunId | null;
   readonly latestRunStatus: OrchestrationV2ShellThreadStatus;
@@ -2215,6 +2251,7 @@ function shellFromState(input: {
     usageLimitResetAt: input.state.usageLimitResetAt,
     pendingRuntimeRequest: input.state.pendingRuntimeRequest,
     latestVisibleMessage: null,
+    ...(input.state.swarmActivity ? { swarmActivity: input.state.swarmActivity } : {}),
     latestUserMessageAt: input.state.latestUserMessageAt,
     latestUserAuthoredMessageAt: input.state.latestUserAuthoredMessageAt,
     hasActionableProposedPlan: input.state.hasActionableProposedPlan,
@@ -8460,6 +8497,29 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             SELECT
               t.thread_id,
               t.payload_json,
+              CASE WHEN json_extract(t.payload_json, '$.lineage.swarm') IS NOT NULL THEN (
+                SELECT json_group_array(snippet) FILTER (WHERE snippet IS NOT NULL) FROM (
+                  SELECT * FROM (
+                    SELECT item.ordinal, substr(json_extract(item.payload_json, '$.text'),1,144) AS snippet
+                    FROM orchestration_v2_projection_turn_items item
+                    WHERE item.thread_id = t.thread_id AND item.type = 'assistant_message'
+                    ORDER BY item.ordinal DESC, item.turn_item_id DESC LIMIT 2
+                  )
+                  UNION ALL
+                  SELECT * FROM (
+                    SELECT item.ordinal, substr(CASE item.type
+                      WHEN 'file_change' THEN json_extract(item.payload_json, '$.fileName')
+                      WHEN 'web_search' THEN coalesce(json_extract(item.payload_json, '$.patterns[0]'), json_extract(item.payload_json, '$.title'), 'Web search')
+                      WHEN 'dynamic_tool' THEN coalesce(json_extract(item.payload_json, '$.title'), json_extract(item.payload_json, '$.toolName'), 'Tool')
+                      ELSE coalesce(json_extract(item.payload_json, '$.title'), item.type)
+                    END,1,144) AS snippet
+                    FROM orchestration_v2_projection_turn_items item
+                    WHERE item.thread_id = t.thread_id AND item.type IN ('file_change','web_search','command_execution','file_search','dynamic_tool')
+                    ORDER BY item.ordinal DESC, item.turn_item_id DESC LIMIT 1
+                  )
+                  ORDER BY ordinal DESC
+                )
+              ) END AS swarm_activity,
               CASE
                 WHEN json_extract(t.payload_json, '$.forkedFrom.type') = 'run'
                   AND json_extract(t.payload_json, '$.lineage.sideChat') IS NOT 1
@@ -9198,6 +9258,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               ? null
               : DateTime.makeUnsafe(row.latest_user_message_at),
           latestUserAuthoredMessageAt,
+          ...(row.swarm_activity
+            ? {
+                swarmActivity: (JSON.parse(row.swarm_activity) as string[])
+                  .map((text) => text.replace(/\s+/gu, " ").trim())
+                  .filter(Boolean),
+              }
+            : {}),
           hasActionableProposedPlan: row.has_actionable_proposed_plan === 1,
           pendingBackgroundTasks,
           providerInstanceHistory: providerInstanceHistoryForShell({
@@ -9432,13 +9499,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         .pipe(Effect.mapError(shellSnapshotReadError), Effect.flatMap(decodeShellSnapshot));
 
     const listActiveSubagentThreadIds = Effect.fn("ProjectionStore.listActiveSubagentThreadIds")(
-      function* () {
+      function* (swarmOnly = false) {
         const rows = yield* sql<{ readonly thread_id: string }>`
         SELECT thread_id
         FROM orchestration_v2_projection_threads
         WHERE deleted_at IS NULL
           AND archived_at IS NULL
           AND json_extract(payload_json, '$.lineage.relationshipToParent') = 'subagent'
+          ${swarmOnly ? sql`AND json_extract(payload_json, '$.lineage.swarm') IS NOT NULL` : sql``}
       `;
         return rows.map((row) => ThreadId.make(row.thread_id));
       },
@@ -9496,7 +9564,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           -- Only older children with a run need a visit lookup. Native agents without
           -- a run and top-level threads keep the covering index path.
           CASE WHEN ${indexedField("$.lineage.relationshipToParent")} = 'subagent'
-            THEN CASE WHEN t.updated_at > ${cutoff} THEN 1 ELSE EXISTS (
+            THEN CASE WHEN t.updated_at > ${cutoff} OR json_extract(t.payload_json, '$.lineage.swarm') IS NOT NULL THEN 1 ELSE EXISTS (
               SELECT 1 FROM orchestration_v2_projection_runs r
               WHERE r.run_id = ${presentedShellRunId(sql.literal("t.thread_id"))}
                 AND (r.completed_at > ${cutoff} OR r.status = 'failed'

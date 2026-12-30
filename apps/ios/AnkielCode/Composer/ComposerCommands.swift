@@ -4,6 +4,7 @@ import SwiftUI
 extension ComposerSlashMenu.Labels {
   static var localized: ComposerSlashMenu.Labels {
     var labels = ComposerSlashMenu.Labels()
+    labels.swarm = String(localized: "Delegate parallel tasks to DeepSeek via OpenCode")
     labels.model = String(localized: "Switch model")
     labels.side = String(localized: "Ask a side question in a new side chat")
     labels.btw = String(localized: "Same as /side")

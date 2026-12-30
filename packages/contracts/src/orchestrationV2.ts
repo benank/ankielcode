@@ -1,3 +1,4 @@
+import { SWARM_MIN, SWARM_MAX } from "./swarm.ts";
 import { OrchestrationMessageContext } from "./composerContext.ts";
 import { withRecordIdTable } from "./orchestrationV2IdTable.ts";
 import * as DateTime from "effect/DateTime";
@@ -122,10 +123,25 @@ export const OrchestrationV2ProviderRef = Schema.Struct({
 });
 export type OrchestrationV2ProviderRef = typeof OrchestrationV2ProviderRef.Type;
 
+export const SwarmSubscription = Schema.Struct({
+  workers: Schema.Array(PositiveInt.check(Schema.isLessThanOrEqualTo(SWARM_MAX))).check(
+    Schema.isMaxLength(SWARM_MAX),
+  ),
+  percentages: Schema.Array(PositiveInt.check(Schema.isLessThanOrEqualTo(99))).check(
+    Schema.isMaxLength(99),
+  ),
+});
+const SwarmMember = Schema.Struct({
+  runId: RunId,
+  size: Schema.Int.check(Schema.isBetween({ minimum: SWARM_MIN, maximum: SWARM_MAX })),
+  index: NonNegativeInt.check(Schema.isLessThan(SWARM_MAX)),
+});
+
 export const OrchestrationV2AppThreadLineage = Schema.Struct({
   parentThreadId: Schema.NullOr(ThreadId),
   relationshipToParent: Schema.NullOr(Schema.Literals(["fork", "subagent"])),
   rootThreadId: ThreadId,
+  swarm: Schema.optional(SwarmMember),
   sideChat: Schema.optional(Schema.Boolean),
   /** An agent step of a workflow run, which the thread's `workflowRun` names. */
   workflowStep: Schema.optional(Schema.Boolean),
@@ -955,6 +971,9 @@ export const OrchestrationV2Subagent = Schema.Struct({
   model: Schema.NullOr(Schema.String),
   modelSelection: Schema.optional(ModelSelection),
   executedModel: Schema.optional(Schema.String),
+  swarm: Schema.optional(SwarmMember),
+  swarmSubscription: Schema.optional(SwarmSubscription),
+  swarmUpdate: Schema.optional(Schema.String),
   completionWake: Schema.optional(Schema.Literals(["always", "settled_only"])),
   completionDelivery: Schema.optional(OrchestrationV2DelegatedCompletionTaskDelivery),
   // The run whose unfinished task was cancelled, committed with its Stop.
@@ -2325,6 +2344,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   activeProviderThreadId: Schema.NullOr(ProviderThreadId),
   historyOrigin: Schema.optional(OrchestrationV2ThreadHistoryOrigin),
   workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
+  swarmActivity: Schema.optional(Schema.Array(Schema.String)),
   latestRunId: Schema.NullOr(RunId),
   latestRunRequestedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   latestRunStartedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
@@ -3637,6 +3657,7 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("delegated_task.request"),
+    swarm: Schema.optional(SwarmMember),
     ...OrchestrationV2CreationFields,
     commandId: CommandId,
     parentThreadId: ThreadId,
@@ -3654,6 +3675,7 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("delegated_task.wake-policy"),
+    swarmSubscription: Schema.optional(SwarmSubscription),
     commandId: CommandId,
     parentThreadId: ThreadId,
     taskId: NodeId,

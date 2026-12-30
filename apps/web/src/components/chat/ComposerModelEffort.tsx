@@ -1,3 +1,4 @@
+import { ComposerSlider } from "./ComposerSlider";
 import {
   buildTraitsTriggerDisplay,
   getDescriptorStringValue,
@@ -267,16 +268,13 @@ function EffortSlider(props: { control: ColumnControl; traits: TraitsSelection; 
         : "off"
       : traits.selectValue(control.descriptor);
   const last = choices.length - 1;
-  const index = Math.max(
-    0,
-    choices.findIndex((choice) => choice.id === value),
-  );
+  const selectedIndex = choices.findIndex((choice) => choice.id === value);
+  const index = selectedIndex < 0 ? 0 : selectedIndex;
   const label =
     choices[index]?.id === value ? choices[index].label : traits.currentLabel(descriptor);
   const disabled = props.locked || last < 1;
   // A model with one level runs at it, so the bar sits full and grayed out.
   const fixed = !props.locked && last === 0;
-  const position = fixed ? 1 : last > 0 ? index / last : 0;
 
   return (
     <div className="px-3 pb-2">
@@ -286,67 +284,25 @@ function EffortSlider(props: { control: ColumnControl; traits: TraitsSelection; 
         </div>
       ) : null}
       {last >= 0 ? (
-        <>
-          <div className={cn("relative h-9", fixed && "opacity-64")}>
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 top-1/2 h-4 -translate-y-1/2 overflow-hidden rounded-full bg-foreground/20"
-            >
-              <div
-                className="h-full origin-left bg-foreground transition-transform duration-125 ease-out motion-reduce:transition-none"
-                style={{ transform: `scaleX(${position})` }}
-              />
-            </div>
-            {last > 1 ? (
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-x-3 inset-y-0 flex items-center justify-between"
-              >
-                {choices.map((choice, step) => (
-                  <span
-                    key={choice.id}
-                    className={cn(
-                      "size-1 rounded-full bg-foreground/35",
-                      step <= index && "invisible",
-                    )}
-                  />
-                ))}
-              </div>
-            ) : null}
-            {fixed ? null : (
-              <div aria-hidden="true" className="pointer-events-none absolute inset-x-3 top-1/2">
-                <div
-                  className="transition-transform duration-125 ease-out motion-reduce:transition-none"
-                  style={{ transform: `translateX(${position * 100}%)` }}
-                >
-                  <div className="absolute size-6 -translate-x-1/2 -translate-y-1/2 rounded-full bg-foreground shadow-sm" />
-                </div>
-              </div>
-            )}
-            <input
-              type="range"
-              min={0}
-              max={Math.max(1, last)}
-              step={1}
-              value={fixed ? 1 : index}
-              disabled={disabled}
-              aria-label={descriptor.label}
-              aria-valuetext={label ?? undefined}
-              data-effort-slider
-              className="absolute inset-0 block size-full cursor-pointer appearance-none rounded-full bg-transparent outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default [&::-webkit-slider-thumb]:size-6 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:bg-transparent [&::-moz-range-thumb]:size-6 [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-transparent"
-              onChange={(event) => {
-                const choice = choices[event.currentTarget.valueAsNumber];
-                if (!choice || choice.id === value) return;
-                navigator.vibrate?.(8);
-                if (control.kind === "boolean") {
-                  traits.changeBoolean(descriptor.id, choice.id === "on");
-                } else {
-                  traits.changeSelect(control.descriptor, choice.id);
-                }
-              }}
-            />
-          </div>
-        </>
+        <ComposerSlider
+          min={0}
+          max={last}
+          value={index}
+          fixed={fixed}
+          disabled={disabled}
+          label={descriptor.label}
+          valueText={label ?? undefined}
+          onChange={(step) => {
+            const choice = choices[step];
+            if (!choice || choice.id === value) return;
+            navigator.vibrate?.(8);
+            if (control.kind === "boolean") {
+              traits.changeBoolean(descriptor.id, choice.id === "on");
+            } else {
+              traits.changeSelect(control.descriptor, choice.id);
+            }
+          }}
+        />
       ) : null}
     </div>
   );

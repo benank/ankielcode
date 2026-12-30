@@ -803,6 +803,8 @@ function atomJsonForSegment(
   segment: Exclude<ReturnType<typeof splitPromptIntoComposerSegments>[number], { type: "text" }>,
   chips: ChipResolver,
 ): AtomJson | null {
+  if (segment.type === "swarm")
+    return { type: "composer-swarm", attrs: { source: segment.source } };
   if (segment.type === "mention") {
     return {
       type: "composer-mention",
@@ -942,7 +944,7 @@ export function buildTiptapContent(
   // Math stays editable source. Shield its commands and Markdown-like markers
   // from styling and context-chip parsing, then restore ordinary text nodes.
   const text = chunks
-    .map((chunk) => {
+    .map((chunk, chunkIndex) => {
       if ("source" in chunk) {
         atoms.push(textJsonForSpan(chunk.source, []));
         atomSources.push(chunk.source);
@@ -951,6 +953,7 @@ export function buildTiptapContent(
       return splitPromptIntoComposerSegments(chunk.text)
         .map((segment) => {
           if (segment.type === "text") return segment.text;
+          if (segment.type === "swarm" && (chunkIndex !== 0 || literal)) return segment.source;
           const atom = atomJsonForSegment(segment, chips);
           if (!atom) return segment.source;
           atoms.push(atom);
@@ -1202,6 +1205,7 @@ export interface RichDocMap {
 function readAtomSource(node: ProseMirrorNode): string {
   const attrs = node.attrs as Record<string, unknown>;
   switch (node.type.name) {
+    case "composer-swarm":
     case "composer-mention":
     case "composer-model":
     case "composer-citation":
@@ -1817,7 +1821,7 @@ export function skillChipReplacements(
   const schema = doc.type.schema;
   const replacements: SkillChipReplacement[] = [];
   doc.descendants((node, pos) => {
-    if (!isStaleChip(node, chips)) return;
+    if (!(node.type.name === "composer-swarm" && pos !== 1) && !isStaleChip(node, chips)) return;
     replacements.push({
       from: pos,
       to: pos + node.nodeSize,
@@ -1829,7 +1833,7 @@ export function skillChipReplacements(
   for (const segment of splitPromptIntoComposerSegments(map.value)) {
     const start = end;
     end += segment.type === "text" ? segment.text.length : segment.source.length;
-    if (segment.type !== "skill" && segment.type !== "model") continue;
+    if (segment.type !== "skill" && segment.type !== "model" && segment.type !== "swarm") continue;
     const atom = atomJsonForSegment(segment, chips);
     const type = atom && schema.nodes[atom.type];
     if (!atom || !type) continue;

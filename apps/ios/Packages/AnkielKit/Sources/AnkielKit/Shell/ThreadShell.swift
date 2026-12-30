@@ -18,6 +18,7 @@ public struct ThreadShell: Sendable, Hashable, Codable, Identifiable {
   public var activeProviderThreadId: String?
   public var historyOrigin: WireEnum<HistoryOrigin>?
   @Tolerant public var workflowRun: WorkflowOrigin?
+  public var swarmActivity: [String]?
   public var latestRunId: String?
   public var latestRunRequestedAt: WireTimestamp?
   public var latestRunStartedAt: WireTimestamp?
@@ -94,6 +95,12 @@ extension ThreadShell {
     public var relationshipToParent: WireEnum<Relationship>?
     public var rootThreadId: String
     public var sideChat: Bool?
+    public struct Swarm: Codable, Hashable, Sendable {
+      public var runId: String
+      public var size: Int
+      public var index: Int
+    }
+    public var swarm: Swarm?
     public var workflowStep: Bool?
 
     public enum Relationship: String, Sendable { case fork, subagent }

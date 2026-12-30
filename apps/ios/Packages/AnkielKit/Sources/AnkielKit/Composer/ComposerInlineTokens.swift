@@ -3,7 +3,7 @@ import Foundation
 /// A mention or skill the composer draws as a chip (`shared/composerInlineTokens.ts`). The draft
 /// stays plain text; tokens are found in it again after every edit. Offsets are UTF-16.
 public struct ComposerInlineToken: Sendable, Hashable {
-  public enum Kind: String, Sendable { case mention, skill, model }
+  public enum Kind: String, Sendable { case mention, skill, model, swarm }
 
   public var kind: Kind
   /// The path for a mention, the name for a skill, `<instance>/<slug>` for a model.
@@ -53,7 +53,10 @@ public enum ComposerInlineTokens {
   /// What the editor draws as chips: mentions and skills, plus `model:` references to models the
   /// computer lists (`known` holds `<instance>/<slug>`), where they overlap nothing else.
   public static func editorTokens(_ text: String, preserveTrailing: [ComposerInlineToken] = [], knownModels: Set<String>) -> [ComposerInlineToken] {
-    var tokens = collect(text, preserveTrailing: preserveTrailing.filter { $0.kind != .model })
+    var tokens = collect(text, preserveTrailing: preserveTrailing.filter { $0.kind != .model && $0.kind != .swarm })
+    if let swarm = SwarmCommand(text), text.count > swarm.source.count || preserveTrailing.first?.kind == .swarm {
+      tokens.append(ComposerInlineToken(kind: .swarm, value: String(swarm.size), source: swarm.source, start: 0, end: swarm.source.utf16.count))
+    }
     for occurrence in ComposerModelMentions.collect(text) where knownModels.contains("\(occurrence.instanceId)/\(occurrence.model)") {
       guard !tokens.contains(where: { $0.start < occurrence.end && occurrence.start < $0.end }) else { continue }
       tokens.append(ComposerInlineToken(
@@ -149,4 +152,32 @@ public enum ComposerInlineTokens {
     pattern: #"(^|\s)\[((?:\\.|[^\]\\]){0,512})\]\(([^)\s]+)\)(?=\s)"#)
   private static let scopedPackage = try! NSRegularExpression(pattern: #"^[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*(?:/[^\s@"]+)*$"#)
   private static let decoratorCall = try! NSRegularExpression(pattern: #"^[\p{ID_Start}_$][\p{ID_Continue}.$\u200c\u200d]*\("#)
+}
+
+public struct SwarmCommand: Sendable {
+  public let source: String
+  public var size: Int
+  public var instance: String?
+  public var model: String
+  public var effort: String?
+
+  public init?(_ text: String) {
+    guard text.hasPrefix("/swarm") else { return nil }
+    source = String(text.prefix { !$0.isWhitespace })
+    let parts = source.components(separatedBy: ":")
+    guard parts.first == "/swarm", [1, 2, 4, 5].contains(parts.count),
+      let count = Int(parts.count > 1 ? parts[1] : "10"), (5...50).contains(count) else { return nil }
+    size = count
+    instance = parts.count >= 4 ? parts[2] : nil
+    model = parts.count >= 4 ? parts[3].removingPercentEncoding ?? parts[3] : "opencode-go/deepseek-v4.1-flash"
+    effort = parts.count == 5 ? parts[4].removingPercentEncoding : nil
+  }
+
+  public var formatted: String {
+    let prefix = "/swarm:\(size)"
+    guard let instance else { return prefix }
+    let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_.~"))
+    return prefix + ":" + instance + ":" + (model.addingPercentEncoding(withAllowedCharacters: allowed) ?? model)
+      + (effort.flatMap { $0.addingPercentEncoding(withAllowedCharacters: allowed) }.map { ":" + $0 } ?? "")
+  }
 }

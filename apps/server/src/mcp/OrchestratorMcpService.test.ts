@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
   CommandId,
+  SWARM_MODEL,
   ContextTransferId,
   EnvironmentId,
   MessageId,
@@ -1020,6 +1021,148 @@ describe("OrchestratorMcpService provider resolution", () => {
         );
       }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
     }),
+  );
+
+  it.effect(
+    "binds swarm dispatches to the requesting run, assignment count, model and effort",
+    () =>
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make("opencode");
+        const parent = parentProjection([]);
+        const messageId = MessageId.make("swarm-message");
+        const tasks = Array.from({ length: 10 }, (_, index) => ({
+          id: NodeId.make("worker-" + index),
+          threadId: parentThreadId,
+          runId: parentRunId,
+          origin: "app_owned",
+          status: "running",
+          result: null,
+          title: "Area " + index,
+          childThreadId,
+          model: SWARM_MODEL,
+          swarm: { runId: parentRunId, size: 10, index },
+          ...(index === 0 ? { swarmSubscription: { workers: [], percentages: [] } } : {}),
+        }));
+        const armed = yield* Ref.make(0);
+        const provider = providerSnapshot({
+          instanceId,
+          driver: ProviderDriverKind.make("opencode"),
+          model: SWARM_MODEL,
+        });
+        const dispatched = yield* Ref.make<readonly CommandId[]>([]);
+        const dependencies = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadRecords: (threadId) =>
+              Effect.succeed(
+                threadId !== parentThreadId
+                  ? childProjection
+                  : ({
+                      ...parentProjection(tasks),
+                      runs: parent.runs.map((run) => ({ ...run, userMessageId: messageId })),
+                      messages: [
+                        {
+                          id: messageId,
+                          createdBy: "user",
+                          text: "/swarm research",
+                          attachments: [],
+                        },
+                      ],
+                    } as unknown as OrchestrationV2ThreadProjection),
+              ),
+            hasReceipt: () => Effect.succeed(false),
+            isProviderInstanceEnabledForProject: () => Effect.succeed(true),
+            dispatch: (command) =>
+              Effect.gen(function* () {
+                if (command.type === "delegated_task.wake-policy") {
+                  yield* Ref.update(armed, (n) => n + 1);
+                  return { sequence: 1, storedEvents: [] };
+                }
+                if (command.type !== "delegated_task.request")
+                  return yield* Effect.die("Unexpected command");
+                assert.deepEqual(command.modelSelection, {
+                  instanceId,
+                  model: SWARM_MODEL,
+                  options: [{ id: "variant", value: "high" }],
+                });
+                assert.equal(command.swarm?.runId, parentRunId);
+                assert.equal(command.swarm?.size, 10);
+                assert.equal(command.completionWake, "settled_only");
+                yield* Ref.update(dispatched, (ids) => [...ids, command.commandId]);
+                return {
+                  sequence: 1,
+                  storedEvents: [
+                    { event: { type: "subagent.updated", payload: tasks[command.swarm!.index] } },
+                  ],
+                } as never;
+              }),
+          }),
+          providerRegistryLayer([
+            {
+              ...provider,
+              models: provider.models.map((model) => ({
+                ...model,
+                capabilities: {
+                  optionDescriptors: [
+                    {
+                      id: "variant",
+                      label: "Reasoning",
+                      type: "select",
+                      options: ["low", "high"].map((id) => ({ id, label: id })),
+                    },
+                  ],
+                },
+              })),
+            },
+          ]),
+          adapterRegistryLayer([codexInstanceId, instanceId]),
+          Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+          ServerSettings.layerTest(),
+        );
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const assignments = Array.from({ length: 10 }, (_, i) => ({
+            title: "Area " + i,
+            task: "Check area " + i,
+          }));
+          const refusal = yield* service
+            .launchSwarm(scope, { assignments: assignments.slice(1) })
+            .pipe(Effect.flip);
+          assert.equal(refusal.code, "invalid_request");
+          yield* service
+            .launchSwarm(scope, { assignments: Array.from({ length: 10 }, () => assignments[0]!) })
+            .pipe(Effect.flip);
+          assert.isEmpty(yield* Ref.get(dispatched));
+          const result = yield* service.launchSwarm(scope, { assignments });
+          assert.lengthOf(result.workers, 10);
+          assert.deepEqual(
+            result.workers.map((w) => w.taskId),
+            tasks.map((t) => t.id),
+          );
+          assert.equal(yield* Ref.get(armed), 1);
+          assert.lengthOf(
+            (yield* service.swarmStatus(scope, { swarmId: result.swarmId })).workers,
+            10,
+          );
+          const watch = yield* service.swarmSubscribe(scope, {
+            swarmId: result.swarmId,
+            workers: [2, 2, 7],
+            percentages: [50, 25],
+          });
+          assert.deepEqual(watch.workers, [2, 7]);
+          assert.deepEqual(watch.percentages, [25, 50]);
+          yield* service
+            .swarmSubscribe(scope, { swarmId: result.swarmId, workers: [11], percentages: [] })
+            .pipe(Effect.flip);
+          yield* service.launchSwarm(scope, { assignments });
+          const ids = yield* Ref.get(dispatched);
+          assert.lengthOf(ids, 20);
+          assert.equal(new Set(ids).size, 10);
+        }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
+      }),
   );
 
   it.effect(

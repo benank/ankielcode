@@ -254,6 +254,7 @@ function omitIdleSubagentShellsWith(
   return threads.filter(
     (thread) =>
       thread.lineage.relationshipToParent !== "subagent" ||
+      thread.lineage.swarm !== undefined ||
       isLiveSubagentShell(thread) ||
       facts.subagentParentIds.has(thread.id) ||
       childThreadActivityMs(thread) > cutoff ||
@@ -535,18 +536,30 @@ export type ShellApplicationEvent =
 export function shouldPublishShellApplicationEvent(
   stored: ApplicationStoredEvent,
   subagentThreadIds: Set<string>,
+  swarmThreadIds?: Set<string>,
 ): boolean {
   if ("aggregateKind" in stored) return true;
   const { event } = stored;
   if (event.type === "thread.created") {
     if (event.payload.lineage.relationshipToParent === "subagent") {
       subagentThreadIds.add(event.threadId);
+      if (event.payload.lineage.swarm) swarmThreadIds?.add(event.threadId);
     }
     return true;
   }
   if (event.type === "thread.deleted") {
     // Replay and the live tail overlap; keep known IDs so late events stay filtered.
     return true;
+  }
+  if (event.type === "turn-item.updated" && swarmThreadIds?.has(event.threadId)) {
+    const item = event.payload;
+    if (item.type === "assistant_message") return !item.streaming;
+    if (
+      ["file_change", "web_search", "command_execution", "file_search", "dynamic_tool"].includes(
+        item.type,
+      )
+    )
+      return true;
   }
   if (event.type === "turn-item.updated" && turnItemCanChangeUserWait(event.payload)) {
     return true;

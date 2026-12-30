@@ -1,3 +1,4 @@
+import { parseSwarmCommand } from "@ankielcode/contracts";
 import type {
   OrchestrationV2ContextHandoff,
   OrchestrationV2ProviderThread,
@@ -19,7 +20,8 @@ const SLASH_COMMAND = /^\s*\/[^\s/]+(?:\s|$)/u;
 export const isSlashCommandMessage = (message: {
   readonly role: string;
   readonly text: string;
-}): boolean => message.role === "user" && SLASH_COMMAND.test(message.text);
+}): boolean =>
+  message.role === "user" && SLASH_COMMAND.test(message.text) && !parseSwarmCommand(message.text);
 
 /** The provider prompt for a turn that carries inline context ahead of the user's text. */
 export const withInlineContext = (context: string, userText: string): string =>

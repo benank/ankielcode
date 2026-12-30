@@ -48,12 +48,16 @@ import {
 } from "../lib/composerContext";
 import { m } from "../i18n/messages";
 
+import { parseSwarmCommand } from "@ankielcode/contracts";
+import type { ModelOption } from "../lib/modelOptions";
+import { SwarmSheet } from "./SwarmSheet";
 export type ComposerEditorProps = NativeComposerEditorProps & {
   readonly draftKey?: string | null;
   readonly hidden?: boolean;
   readonly environmentId?: EnvironmentId;
   readonly onOpenMention?: (path: string) => void;
   readonly onOpenAttachment?: (attachment: ComposerDocumentAttachment) => void;
+  readonly swarmModels?: readonly ModelOption[];
   readonly chipsInert?: boolean;
   readonly onInertChipPress?: () => void;
 };
@@ -65,6 +69,7 @@ export function ComposerEditor({
   onOpenMention,
   onOpenAttachment,
   chipsInert,
+  swarmModels,
   onInertChipPress,
   ...props
 }: ComposerEditorProps) {
@@ -284,6 +289,21 @@ export function ComposerEditor({
           <T>Copying context…</T>
         </Text>
       ) : null}
+      {selected &&
+        selected.start === 0 &&
+        parseSwarmCommand(selected.source) &&
+        !props.readOnly && (
+          <SwarmSheet
+            source={selected.source}
+            models={swarmModels ?? []}
+            onClose={() => setSelected(null)}
+            onChange={(source) => {
+              if (!props.value.startsWith(selected.source)) return;
+              changeText(source + props.value.slice(selected.end));
+              setSelected(source ? { source, start: 0, end: source.length } : null);
+            }}
+          />
+        )}
       {selectedCitation ? (
         <AssistantCitationSheet
           citation={selectedCitation}

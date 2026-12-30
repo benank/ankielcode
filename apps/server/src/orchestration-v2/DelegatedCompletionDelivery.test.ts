@@ -167,9 +167,10 @@ const seedParentWithTerminalTask = (input: {
   readonly completionWake?: "always" | "settled_only";
   readonly deliveryTaskIds?: ReadonlyArray<NodeId>;
   readonly parentRunStatus?: "running" | "completed";
+  readonly swarm?: boolean;
   readonly siblingTasks?: ReadonlyArray<{
     readonly id: NodeId;
-    readonly deliveryState: "delivered" | "claimed";
+    readonly deliveryState: "delivered" | "claimed" | "pending";
   }>;
   readonly now: DateTime.Utc;
 }) =>
@@ -276,7 +277,7 @@ const seedParentWithTerminalTask = (input: {
         ...[
           { id: input.taskId, deliveryState: input.deliveryState },
           ...(input.siblingTasks ?? []),
-        ].map((task) => ({
+        ].map((task, index) => ({
           id: EventId.make(`event:seed-task:${input.threadId}:${task.id}`),
           type: "subagent.updated" as const,
           threadId: input.threadId,
@@ -300,6 +301,7 @@ const seedParentWithTerminalTask = (input: {
             prompt: "Inspect the delivered ownership edge.",
             title: null,
             model: null,
+            ...(input.swarm ? { swarm: { runId: input.runId, size: 5, index } } : {}),
             completionWake: input.completionWake ?? "settled_only",
             completionDelivery: {
               state: task.deliveryState,
@@ -317,6 +319,202 @@ const seedParentWithTerminalTask = (input: {
   });
 
 it.layer(layerTest)("delegated completion delivery repairs", (it) => {
+  it.effect(
+    "holds swarm results, emits only selected progress and claims a single final report",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread:swarm-live");
+        const runId = RunId.make("run:swarm-live");
+        const parentNodeId = NodeId.make("node:swarm-live");
+        yield* seedParentWithTerminalTask({
+          threadId,
+          runId,
+          rootNodeId: parentNodeId,
+          taskId: NodeId.make("seed:swarm-live"),
+          deliveryState: "delivered",
+          projectId: ProjectId.make("project:swarm-live"),
+          now,
+        });
+        yield* sink.write({
+          events: [
+            {
+              type: "node.updated",
+              threadId,
+              runId,
+              nodeId: parentNodeId,
+              id: EventId.make("event:swarm-root"),
+              occurredAt: now,
+              providerInstanceId: modelSelection.instanceId,
+              payload: {
+                id: parentNodeId,
+                threadId,
+                runId,
+                parentNodeId: null,
+                rootNodeId: parentNodeId,
+                kind: "root_turn",
+                status: "running",
+                countsForRun: true,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                runtimeRequestId: null,
+                checkpointScopeId: null,
+                startedAt: now,
+                completedAt: null,
+              },
+            },
+          ],
+        });
+        for (let index = 0; index < 5; index++) {
+          yield* orchestrator.dispatch({
+            type: "delegated_task.request",
+            createdBy: "agent",
+            creationSource: "mcp",
+            commandId: CommandId.make("swarm-live-" + index),
+            parentThreadId: threadId,
+            parentRunId: runId,
+            parentNodeId,
+            task: "Research " + index,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            completionWake: "settled_only",
+            swarm: { index, size: 5, runId },
+          });
+        }
+        const members = (yield* orchestrator.getThreadProjection(threadId)).subagents
+          .filter((t) => t.swarm)
+          .sort((a, b) => a.swarm!.index - b.swarm!.index);
+        assert.lengthOf(members, 5);
+        yield* orchestrator.dispatch({
+          type: "delegated_task.wake-policy",
+          parentThreadId: threadId,
+          taskId: members[0]!.id,
+          completionWake: "always",
+          swarmSubscription: { workers: [1], percentages: [50] },
+          commandId: CommandId.make("swarm-live-arm"),
+        });
+        for (const [index, task] of members.entries()) {
+          const childId = task.childThreadId!;
+          const child = yield* orchestrator.getThreadProjection(childId);
+          assert.deepEqual(child.thread.lineage.swarm, task.swarm);
+          const childRun = child.runs[0]!;
+          if (index === 0) {
+            yield* sink.write({
+              events: [
+                {
+                  type: "turn-item.updated",
+                  threadId: childId,
+                  runId: childRun.id,
+                  id: EventId.make("event:swarm-activity"),
+                  providerInstanceId: modelSelection.instanceId,
+                  occurredAt: now,
+                  payload: {
+                    id: TurnItemId.make("swarm:activity"),
+                    type: "web_search",
+                    threadId: childId,
+                    runId: childRun.id,
+                    nodeId: null,
+                    providerThreadId: null,
+                    providerTurnId: null,
+                    nativeItemRef: null,
+                    parentItemId: null,
+                    ordinal: 2,
+                    status: "completed",
+                    title: "Search",
+                    patterns: ["Ankiel Code"],
+                    startedAt: now,
+                    completedAt: now,
+                    updatedAt: now,
+                  },
+                },
+              ],
+            });
+            assert.deepEqual((yield* orchestrator.getThreadShell(childId))?.swarmActivity, [
+              "Ankiel Code",
+            ]);
+          }
+          const afterSequence = yield* sink.latestSequence();
+          yield* sink.write({
+            events: [
+              {
+                ...runEvent({
+                  threadId: childId,
+                  runId: childRun.id,
+                  ordinal: childRun.ordinal,
+                  status: "completed",
+                  now,
+                }),
+                payload: { ...childRun, status: "completed", completedAt: now },
+              },
+            ],
+          });
+          yield* sink.stream({ afterSequence, eventType: "subagent.updated" }).pipe(
+            Stream.filter(
+              (stored) =>
+                stored.event.type === "subagent.updated" &&
+                stored.event.payload.id === task.id &&
+                stored.event.payload.status === "completed",
+            ),
+            Stream.take(1),
+            Stream.runDrain,
+          );
+          const parent = yield* orchestrator.getThreadProjection(threadId);
+          const result = parent.subagents.find((t) => t.id === task.id)!;
+          assert.equal(
+            result.swarmUpdate,
+            index === 0
+              ? "Swarm 20% (1/5) · #1 completed"
+              : index === 2
+                ? "Swarm 60% (3/5)"
+                : undefined,
+          );
+          const delivery = parent.runs[0]?.delegatedCompletion?.delivery;
+          if (index < 4) assert.isNull(delivery);
+          else
+            assert.deepEqual(
+              delivery?.taskIds,
+              members.map((t) => t.id),
+            );
+        }
+      }),
+  );
+  it.effect("claims all early swarm results in one delivery when registration closes", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("thread:swarm-delivery");
+      const runId = RunId.make("run:swarm-delivery");
+      const ids = Array.from({ length: 5 }, (_, i) => NodeId.make("swarm-" + i));
+      yield* seedParentWithTerminalTask({
+        threadId,
+        projectId: ProjectId.make("project:swarm-delivery"),
+        runId,
+        rootNodeId: NodeId.make("node:swarm-delivery"),
+        taskId: ids[0]!,
+        deliveryState: "pending",
+        swarm: true,
+        siblingTasks: ids.slice(1).map((id) => ({ id, deliveryState: "pending" })),
+        now: yield* DateTime.now,
+      });
+      yield* orchestrator.dispatch({
+        type: "delegated_task.wake-policy",
+        parentThreadId: threadId,
+        taskId: ids[0]!,
+        completionWake: "always",
+        swarmSubscription: { workers: [], percentages: [] },
+        commandId: CommandId.make("command:swarm-delivery"),
+      });
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      assert.deepEqual(projection.runs[0]?.delegatedCompletion?.delivery?.taskIds, ids);
+      assert.deepEqual(
+        projection.subagents.map((t) => t.completionDelivery?.state),
+        ids.map(() => "claimed" as const),
+      );
+    }),
+  );
   it.effect(
     "interrupting a completion wake disposes both cohorts without reviving them on late results",
     () =>

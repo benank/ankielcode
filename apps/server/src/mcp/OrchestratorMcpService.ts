@@ -1,3 +1,4 @@
+import { unsentManualContinuationSource } from "@ankielcode/shared/orchestrationV2ManualContinuation";
 import {
   CommandId,
   type RunId,
@@ -21,6 +22,13 @@ import {
   type OrchestratorMcpCreateThreadsInput,
   type OrchestratorMcpCreateThreadsResult,
   type OrchestratorMcpCreatedThread,
+  type OrchestratorMcpSwarmSubscribeInput,
+  type OrchestratorMcpSwarmStatusInput,
+  type OrchestratorMcpSwarmStatusResult,
+  type OrchestratorMcpSwarmInput,
+  type OrchestratorMcpSwarmResult,
+  swarmReasoning,
+  parseSwarmCommand,
   type OrchestratorMcpDelegateTaskInput,
   type OrchestratorMcpDelegateTaskResult,
   type OrchestratorMcpDeleteScheduledTaskInput,
@@ -162,6 +170,7 @@ const DEFAULT_THREAD_ITEM_MAX_CHARS = 500;
 const THREAD_READ_RESULT_MAX_BYTES = 30_000;
 
 interface ResolvedTarget {
+  readonly provider: ServerProvider;
   readonly modelSelection: ModelSelection;
   readonly supportedRuntimeModes: ReadonlyArray<RuntimeMode> | undefined;
 }
@@ -176,6 +185,18 @@ export interface OrchestratorMcpServiceShape {
     scope: McpInvocationScope,
     input?: OrchestratorMcpCapabilitiesInput,
   ) => Effect.Effect<OrchestratorMcpCapabilitiesResult, OrchestratorMcpFailure>;
+  readonly swarmSubscribe: (
+    scope: McpInvocationScope,
+    input: OrchestratorMcpSwarmSubscribeInput,
+  ) => Effect.Effect<OrchestratorMcpSwarmSubscribeInput, OrchestratorMcpFailure>;
+  readonly swarmStatus: (
+    scope: McpInvocationScope,
+    input: OrchestratorMcpSwarmStatusInput,
+  ) => Effect.Effect<OrchestratorMcpSwarmStatusResult, OrchestratorMcpFailure>;
+  readonly launchSwarm: (
+    scope: McpInvocationScope,
+    input: OrchestratorMcpSwarmInput,
+  ) => Effect.Effect<OrchestratorMcpSwarmResult, OrchestratorMcpFailure>;
   readonly delegateTask: (
     scope: McpInvocationScope,
     input: OrchestratorMcpDelegateTaskInput,
@@ -598,7 +619,7 @@ function hasPendingChildRuns(
 }
 
 function isTerminalTaskStatus(
-  status: OrchestratorMcpDelegateTaskResult["status"],
+  status: OrchestratorMcpDelegateTaskResult["status"] | OrchestrationV2Subagent["status"],
 ): status is TerminalTaskStatus {
   return (
     status === "completed" ||
@@ -1781,6 +1802,7 @@ const make = Effect.gen(function* () {
     }
     return {
       modelSelection: { instanceId, model, ...(options === undefined ? {} : { options }) },
+      provider,
       supportedRuntimeModes: provider.supportedRuntimeModes,
     };
   });
@@ -3014,6 +3036,252 @@ const make = Effect.gen(function* () {
             : restore(readTask(scope, taskId, false, true));
         }),
       );
+    }),
+    launchSwarm: Effect.fn("OrchestratorMcpService.launchSwarm")(function* (
+      callerScope,
+      { assignments },
+    ) {
+      const { scope, parent } = yield* loadThreadCaller(callerScope, "launch_swarm");
+      const run = ThreadManagementService.latestActiveRun(parent);
+      if (!run || run.providerInstanceId !== scope.thread.providerInstanceId) {
+        return yield* failure("parent_not_active", "A swarm requires an active parent run.");
+      }
+      const source =
+        run.manualContinuationOfRunId === undefined
+          ? undefined
+          : unsentManualContinuationSource(
+              run,
+              yield* loadThreadRecords(parent.thread.id, ["runs", "attempts", "providerTurns"]),
+            );
+      const messageId = source?.userMessageId ?? run.userMessageId;
+      const { messages } = yield* loadThreadRecords(parent.thread.id, ["messages"], {
+        messageIds: [messageId],
+      });
+      const message = messages.find((item) => item.id === messageId);
+      const swarm = message?.createdBy === "user" ? parseSwarmCommand(message.text) : null;
+      if (!swarm || (!swarm.prompt && !message?.attachments.length)) {
+        return yield* failure("invalid_request", "Only a user /swarm request can launch a swarm.");
+      }
+      if (
+        assignments.length !== swarm.size ||
+        new Set(assignments.map((a) => a.task.trim().toLowerCase())).size !== swarm.size
+      ) {
+        return yield* failure(
+          "invalid_request",
+          "Supply exactly " + swarm.size + " distinct assignments.",
+        );
+      }
+      const cwd = yield* parentWorkspaceCwd(parent);
+      const providers = withWorkspaceModels(yield* loadProviders, cwd);
+      const candidates = swarm.instanceId
+        ? [swarm.instanceId]
+        : providers
+            .filter((p) => p.driver === "opencode" && providerConstraints(p, true).length === 0)
+            .sort(
+              (a, b) =>
+                Number(!!advertisedModel(b, swarm.model)) -
+                Number(!!advertisedModel(a, swarm.model)),
+            )
+            .map((p) => p.instanceId);
+      let resolved: ResolvedTarget | undefined;
+      for (const providerInstanceId of candidates) {
+        if (
+          !(yield* threadManagement.isProviderInstanceEnabledForProject({
+            projectId: parent.thread.projectId,
+            instanceId: providerInstanceId,
+          }))
+        )
+          continue;
+        const attempt = yield* resolveTargetRechecking({
+          parent,
+          providers,
+          cwd,
+          target: { providerInstanceId, model: swarm.model },
+        }).pipe(Effect.result);
+        if (attempt._tag === "Success") {
+          resolved = attempt.success;
+          break;
+        }
+        if (
+          swarm.instanceId ||
+          (attempt.failure.code !== "model_unavailable" &&
+            attempt.failure.code !== "provider_unavailable")
+        )
+          return yield* attempt.failure;
+      }
+      if (!resolved)
+        return yield* failure(
+          "model_unavailable",
+          "No enabled provider offers the chosen swarm model. Select another model in the swarm menu.",
+        );
+      const { provider, modelSelection } = resolved;
+      const reasoning = swarmReasoning(
+        advertisedModel(provider, modelSelection.model)?.capabilities?.optionDescriptors,
+        swarm.effort,
+      );
+      if (swarm.effort && reasoning?.choice.id !== swarm.effort)
+        return yield* failure(
+          "invalid_request",
+          "The selected swarm reasoning level is unavailable.",
+        );
+      const parentNodeId = run.rootNodeId;
+      if (!parentNodeId)
+        return yield* failure("parent_not_active", "The swarm coordinator is no longer running.");
+      const runtimeMode = yield* resolveRuntimeMode(parent.thread.runtimeMode, undefined, resolved);
+      const interactionMode = yield* resolveInteractionMode(
+        parent.thread.interactionMode,
+        undefined,
+      );
+      const options = reasoning
+        ? yield* validateModelOptions(provider, modelSelection.model, [
+            ...(modelSelection.options ?? []).filter((o) => o.id !== reasoning.id),
+            { id: reasoning.id, value: reasoning.choice.id },
+          ])
+        : modelSelection.options;
+      const selection = { ...modelSelection, ...(options ? { options } : {}) };
+      const workers = yield* Effect.forEach(
+        assignments,
+        ({ title, task }, index) =>
+          threadManagement
+            .dispatch({
+              type: "delegated_task.request",
+              createdBy: "agent",
+              creationSource: "mcp",
+              commandId: CommandId.make("command:swarm:" + stablePart(run.id) + ":" + index),
+              parentThreadId: scope.thread.threadId,
+              parentRunId: run.id,
+              parentNodeId,
+              swarm: { runId: run.id, size: swarm.size, index },
+              completionWake: "settled_only",
+              title,
+              task:
+                task +
+                "\n\nUse available tools, including web search where relevant. Work only on your assigned scope. Other workers share this checkout. Leave commits and integration to the coordinator. Do not message the parent or launch agents. Write short progress updates in your own chat. Return a concise final result with evidence for the single swarm report.",
+              modelSelection: selection,
+              runtimeMode,
+              interactionMode,
+            })
+            .pipe(
+              Effect.match({
+                onSuccess: ({ storedEvents }) => {
+                  const event = storedEvents.find(
+                    ({ event }) =>
+                      event.type === "subagent.updated" && event.payload.origin === "app_owned",
+                  )?.event;
+                  return event?.type === "subagent.updated"
+                    ? { title, taskId: event.payload.id }
+                    : { title, error: "Missing worker after dispatch." };
+                },
+                onFailure: (error) => ({ title, error: threadManagementFailure(error).message }),
+              }),
+            ),
+        { concurrency: 5 },
+      );
+      // Arm one member only after registration, including a partial launch. A fast worker
+      // can finish while the coordinator is still registering its siblings.
+      const first = workers.find((worker) => "taskId" in worker);
+      if (first && "taskId" in first) {
+        yield* threadManagement
+          .dispatch({
+            type: "delegated_task.wake-policy",
+            commandId: CommandId.make("command:swarm:arm:" + stablePart(run.id)),
+            parentThreadId: scope.thread.threadId,
+            taskId: first.taskId,
+            swarmSubscription: { workers: [], percentages: [] },
+            completionWake: "always",
+          })
+          .pipe(Effect.mapError(threadManagementFailure));
+      }
+      return {
+        swarmId: run.id,
+        workers,
+        next: first
+          ? "Finish independent work, then end your turn. One combined report will wake you when all launched workers settle. Use swarm_status on demand for progress or one worker's result. Do not poll."
+          : "No workers started. Report the errors.",
+      };
+    }),
+    swarmSubscribe: Effect.fn("OrchestratorMcpService.swarmSubscribe")(function* (
+      callerScope,
+      { swarmId, workers, percentages },
+    ) {
+      const scope = yield* requireThreadScope(callerScope, "swarm_subscribe");
+      yield* requireCapability(scope);
+      const { subagents } = yield* loadThreadRecords(scope.thread.threadId, ["subagents"], {
+        subagentRunIds: [swarmId],
+      });
+      const members = subagents.filter(
+        (task) => task.threadId === scope.thread.threadId && task.swarm?.runId === swarmId,
+      );
+      const leader = members.find((task) => task.swarmSubscription);
+      if (!leader || workers.some((n) => !members.some((t) => t.swarm!.index + 1 === n)))
+        return yield* failure("invalid_request", "Unknown swarm or worker.");
+      if (members.every((t) => isTerminalTaskStatus(t.status)))
+        return yield* failure("invalid_request", "This swarm has finished.");
+      const swarmSubscription = {
+        workers: [...new Set(workers)],
+        percentages: [...new Set(percentages)].sort((a, b) => a - b),
+      };
+      yield* threadManagement
+        .dispatch({
+          type: "delegated_task.wake-policy",
+          commandId: stableCommandId({
+            scope,
+            requestKey: yield* requestKey(undefined),
+            operation: "swarm-subscribe",
+          }),
+          parentThreadId: scope.thread.threadId,
+          taskId: leader.id,
+          completionWake: "always",
+          swarmSubscription,
+        })
+        .pipe(Effect.mapError(threadManagementFailure));
+      return { swarmId, ...swarmSubscription };
+    }),
+    swarmStatus: Effect.fn("OrchestratorMcpService.swarmStatus")(function* (
+      callerScope,
+      { swarmId, worker },
+    ) {
+      const scope = yield* requireThreadScope(callerScope, "swarm_status");
+      yield* requireCapability(scope);
+      const { subagents } = yield* loadThreadRecords(scope.thread.threadId, ["subagents"], {
+        subagentRunIds: [swarmId],
+      });
+      const members = subagents
+        .flatMap((task) =>
+          task.swarm?.runId === swarmId &&
+          task.threadId === scope.thread.threadId &&
+          task.origin === "app_owned" &&
+          (worker === undefined || task.swarm.index + 1 === worker)
+            ? [{ task, swarm: task.swarm }]
+            : [],
+        )
+        .sort((a, b) => a.swarm.index - b.swarm.index);
+      const first = members[0];
+      if (!first)
+        return yield* failure("invalid_request", "No matching swarm worker in this thread.");
+      const activity =
+        worker && first.task.childThreadId
+          ? (yield* threadManagement
+              .getThreadShell(first.task.childThreadId)
+              .pipe(Effect.mapError(threadManagementFailure)))?.swarmActivity
+          : undefined;
+      return {
+        subscription: subagents.find((t) => t.swarm?.runId === swarmId && t.swarmSubscription)
+          ?.swarmSubscription,
+        size: first.swarm.size,
+        workers: members.map(({ task, swarm }) => ({
+          worker: swarm.index + 1,
+          title: task.title,
+          status: task.status,
+          taskId: task.id,
+          childThreadId: task.childThreadId,
+          ...(activity ? { activity } : {}),
+          result:
+            worker || !task.result || task.result.length <= 320
+              ? task.result
+              : task.result.slice(0, 320) + "…",
+        })),
+      };
     }),
     taskStatus: Effect.fn("OrchestratorMcpService.taskStatus")(function* (callerScope, taskId) {
       const scope = yield* requireThreadScope(callerScope, "task_status");

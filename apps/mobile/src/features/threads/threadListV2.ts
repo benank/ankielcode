@@ -530,6 +530,7 @@ function sameBranch(
     left === right ||
     (left !== undefined &&
       right !== undefined &&
+      left.swarm === right.swarm &&
       left.parentKey === right.parentKey &&
       left.depth === right.depth)
   );

@@ -457,10 +457,9 @@ export interface OrchestratorV2Shape {
   readonly getShellSnapshot: (
     options?: ShellSnapshotOptions,
   ) => Effect.Effect<OrchestrationV2ThreadShellSnapshot, OrchestratorV2Error>;
-  readonly listActiveSubagentThreadIds: () => Effect.Effect<
-    ReadonlyArray<ThreadId>,
-    OrchestratorV2Error
-  >;
+  readonly listActiveSubagentThreadIds: (
+    swarmOnly?: boolean,
+  ) => Effect.Effect<ReadonlyArray<ThreadId>, OrchestratorV2Error>;
   readonly countThreads: () => Effect.Effect<number, OrchestratorV2Error>;
   readonly listActiveShellIndex: () => Effect.Effect<
     ReadonlyArray<ActiveShellIndexEntry>,
@@ -804,6 +803,33 @@ function delegatedCompletionWakeDetail(
   taskIds: ReadonlyArray<string>,
   tasks: ReadonlyArray<OrchestrationV2Subagent>,
 ): string {
+  const batch = taskIds.flatMap((id) => {
+    const task = tasks.find((t) => t.id === id);
+    return task?.swarm ? [task] : [];
+  });
+  if (batch.length && batch.length === taskIds.length) {
+    const limit = Math.floor(3500 / batch.length);
+    return [
+      "Swarm " +
+        batch[0]!.swarm!.runId +
+        " finished. Use swarm_status with swarmId and worker number for full results. Check failures, integrate and verify.",
+      ...batch
+        .sort((a, b) => a.swarm!.index - b.swarm!.index)
+        .map((t) => {
+          const summary = t.result?.trim() || "";
+          return (
+            "#" +
+            (t.swarm!.index + 1) +
+            " " +
+            (t.title ?? "").slice(0, 60) +
+            " [" +
+            t.status +
+            "] " +
+            (summary.length > limit ? summary.slice(0, limit) + "…" : summary)
+          );
+        }),
+    ].join("\n");
+  }
   let remainingBytes = DELEGATED_RESULT_INLINE_BYTES;
   return taskIds
     .map((taskId) => {
@@ -831,6 +857,33 @@ const parentTaskSyncRetry = Schedule.exponential("1 second").pipe(
   ),
   Schedule.upTo({ duration: Duration.hours(1) }),
 );
+
+function swarmProgressUpdate(
+  task: OrchestrationV2Subagent,
+  members: readonly OrchestrationV2Subagent[],
+) {
+  const swarm = task.swarm;
+  const watch = members.find((member) => member.swarmSubscription)?.swarmSubscription;
+  if (!swarm || !watch) return undefined;
+  const settled = members.filter((member) => isTerminalDelegatedTaskStatus(member.status)).length;
+  if (settled === members.length) return undefined;
+  const selected = watch.workers.includes(swarm.index + 1);
+  const progress = Math.floor((100 * settled) / members.length);
+  const crossing =
+    isTerminalDelegatedTaskStatus(task.status) &&
+    watch.percentages.some((p) => p <= progress && p > (100 * (settled - 1)) / members.length);
+  if (!selected && !crossing) return undefined;
+  return (
+    "Swarm " +
+    progress +
+    "% (" +
+    settled +
+    "/" +
+    members.length +
+    ")" +
+    (selected ? " · #" + (swarm.index + 1) + " " + task.status : "")
+  );
+}
 
 function isTerminalDelegatedTaskStatus(status: OrchestrationV2Subagent["status"]): boolean {
   return (
@@ -1779,11 +1832,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     threadId: ThreadId,
     plan: {
       readonly parentRun: OrchestrationV2Run | undefined;
+      readonly siblings?: readonly OrchestrationV2Subagent[];
       readonly message: OrchestrationV2ThreadProjection["messages"][number] | undefined;
     },
     threadProviderInstanceId: ProviderInstanceId,
     occurredAt: DateTime.Utc,
   ): ReadonlyArray<Omit<OrchestrationV2DomainEvent, "id">> => [
+    ...(plan.siblings ?? []).map((task) => ({
+      type: "subagent.updated" as const,
+      threadId,
+      ...(task.runId ? { runId: task.runId } : {}),
+      nodeId: task.id,
+      driver: task.driver,
+      occurredAt,
+      payload: task,
+    })),
     ...(plan.parentRun === undefined
       ? []
       : [
@@ -9205,6 +9268,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       const childThread: OrchestrationV2AppThread = {
         ...makeSubagentChildThread({
+          swarm: command.swarm,
           parentThread: parentProjection.thread,
           childThreadId,
           parentNodeId: taskNodeId,
@@ -9236,6 +9300,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         title: command.title ?? null,
         model: command.modelSelection.model,
         modelSelection: command.modelSelection,
+        ...(command.swarm ? { swarm: command.swarm } : {}),
         ...(command.completionWake === undefined ? {} : { completionWake: command.completionWake }),
         status: "running",
         result: null,
@@ -9497,6 +9562,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const taskId = idAllocator.derive.delegatedTaskNode({ commandId: command.commandId });
     const task: OrchestrationV2Subagent = {
       ...original,
+      swarm: undefined,
+      swarmSubscription: undefined,
+      swarmUpdate: undefined,
       createdBy: command.createdBy,
       driver: adapter.driver,
       id: taskId,
@@ -9629,7 +9697,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Delegated task ${command.taskId} is not an app-owned task of thread ${command.parentThreadId}.`,
       });
     }
-    if (task.completionWake === command.completionWake) {
+    if (command.swarmSubscription === undefined && task.completionWake === command.completionWake) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
@@ -9641,6 +9709,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const updatedTask: OrchestrationV2Subagent = {
       ...task,
       completionWake: command.completionWake,
+      ...(command.swarmSubscription
+        ? { swarmSubscription: command.swarmSubscription, swarmUpdate: undefined }
+        : {}),
       updatedAt: now,
     };
     // Finalization already offered for ended parent runs; another offer would duplicate the wake.
@@ -9650,6 +9721,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : parentProjection.runs.find((candidate) => candidate.id === task.runId);
     const completionPlan =
       command.completionWake === "always" &&
+      task.swarmSubscription === undefined &&
       isTerminalDelegatedTaskStatus(task.status) &&
       parentRun !== undefined &&
       hasLiveRun({ runs: [parentRun] })
@@ -9674,33 +9746,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (completionPlan === undefined) {
       return;
     }
-    if (completionPlan.parentRun !== undefined) {
-      yield* emitEvent({
-        type: "run.updated",
-        threadId: command.parentThreadId,
-        runId: completionPlan.parentRun.id,
-        ...(completionPlan.parentRun.rootNodeId === null
-          ? {}
-          : { nodeId: completionPlan.parentRun.rootNodeId }),
-        providerInstanceId: completionPlan.parentRun.providerInstanceId,
-        occurredAt: now,
-        payload: completionPlan.parentRun,
-      });
-    }
-    if (completionPlan.message !== undefined) {
-      yield* emitEvent({
-        type: "message.updated",
-        threadId: command.parentThreadId,
-        ...(completionPlan.message.runId === null ? {} : { runId: completionPlan.message.runId }),
-        ...(completionPlan.message.nodeId === null
-          ? {}
-          : { nodeId: completionPlan.message.nodeId }),
-        providerInstanceId:
-          completionPlan.parentRun?.providerInstanceId ??
-          parentProjection.thread.providerInstanceId,
-        occurredAt: now,
-        payload: completionPlan.message,
-      });
+    for (const event of delegatedCompletionPlanEvents(
+      command.parentThreadId,
+      completionPlan,
+      parentProjection.thread.providerInstanceId,
+      now,
+    )) {
+      yield* emitEvent(event);
     }
     return completionPlan.parentRun?.id;
   });
@@ -13627,7 +13679,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       taskDelivery?.state === "acknowledged" ||
       taskDelivery?.state === "delivered" ||
-      taskDelivery?.state === "disposed"
+      (taskDelivery?.state === "disposed" && !input.updatedTask.swarm)
     ) {
       return {
         task: input.updatedTask,
@@ -13656,8 +13708,58 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         offer: false,
       };
     }
+    let members: readonly OrchestrationV2Subagent[] = [input.updatedTask];
+    if (input.updatedTask.swarm) {
+      const { subagents } = yield* mapDelegatedCompletionError(
+        projectionStore.getThreadRecords(input.parentRun.threadId, ["subagents"], {
+          subagentRunIds: [input.parentRun.id],
+        }),
+      );
+      const batch = subagents
+        .filter((t) => t.swarm?.runId === input.parentRun?.id)
+        .map((t) => (t.id === input.updatedTask.id ? input.updatedTask : t));
+      // Registration may overlap a fast completion. The parent lock serializes the final
+      // member and the arm command so exactly one of them can claim the whole report.
+      if (
+        (!batch.some((t) => t.swarmSubscription) && isLiveRun(input.parentRun)) ||
+        batch.some((t) => !isTerminalDelegatedTaskStatus(t.status))
+      ) {
+        return {
+          task: {
+            ...input.updatedTask,
+            swarmUpdate:
+              input.task.status === input.updatedTask.status
+                ? undefined
+                : swarmProgressUpdate(input.updatedTask, batch),
+          },
+          parentRun: undefined,
+          message: undefined,
+          offer: false,
+        };
+      }
+      // Stopping a member suppresses its individual wake, but the last cancellation
+      // must still release the other results. Stopping the parent closes the cohort above.
+      members = batch
+        .filter(
+          (t) =>
+            !t.completionDelivery ||
+            t.completionDelivery.state === "pending" ||
+            t.completionDelivery.state === "disposed",
+        )
+        .sort((a, b) => (a.swarm?.index ?? 0) - (b.swarm?.index ?? 0));
+    }
+    const memberIds = members.map((t) => t.id);
+    const siblings = (state: "claimed" | "pending") =>
+      members
+        .filter((t) => t.id !== input.task.id)
+        .map((t) => ({
+          ...t,
+          swarmUpdate: undefined,
+          completionDelivery: { state, observedByRunId: null },
+        }));
     // settled_only relies on a blocking wait that ends with the spawning turn; later results need another delivery path.
     if (
+      !input.task.swarm &&
       (input.task.completionWake ?? "settled_only") === "settled_only" &&
       hasLiveRun({ runs: [input.parentRun] })
     ) {
@@ -13673,7 +13775,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const deliveryRun = completionDeliveryRun(input.parentProjection, delivery);
     if (delivery !== null) {
       if (deliveryRun?.status === "queued" && deliveryRun.userMessageId === delivery.messageId) {
-        const taskIds = Array.from(new Set([...delivery.taskIds, input.task.id]));
+        const taskIds = Array.from(new Set([...delivery.taskIds, ...memberIds]));
         const message = completionDeliveryMessage(input.parentProjection, delivery);
         const nextCohort = {
           ...cohort!,
@@ -13683,6 +13785,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           },
         };
         return {
+          siblings: siblings("claimed"),
           task: {
             ...input.updatedTask,
             completionDelivery: {
@@ -13699,12 +13802,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ? undefined
               : {
                   ...message,
-                  text: delegatedCompletionWakeDetail(
-                    taskIds,
-                    input.parentProjection.subagents.map((task) =>
-                      task.id === input.updatedTask.id ? input.updatedTask : task,
-                    ),
-                  ),
+                  text: delegatedCompletionWakeDetail(taskIds, [
+                    ...members,
+                    ...input.parentProjection.subagents,
+                  ]),
                   delegatedCompletion: {
                     parentRunId: input.parentRun.id,
                     generation: delivery.generation,
@@ -13718,6 +13819,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (deliveryRun !== undefined) {
         // The terminal-run listener reserves successor wakes; keep racing siblings pending to avoid competing deliveries.
         return {
+          siblings: siblings("pending"),
           task: {
             ...input.updatedTask,
             completionDelivery: {
@@ -13730,7 +13832,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           offer: false,
         };
       }
-      const taskIds = Array.from(new Set([...delivery.taskIds, input.task.id]));
+      const taskIds = Array.from(new Set([...delivery.taskIds, ...memberIds]));
       const nextCohort = {
         ...cohort!,
         delivery: {
@@ -13739,6 +13841,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         },
       };
       return {
+        siblings: siblings("claimed"),
         task: {
           ...input.updatedTask,
           completionDelivery: {
@@ -13771,10 +13874,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       delivery: {
         generation,
         messageId,
-        taskIds: [input.task.id],
+        taskIds: memberIds,
       },
     };
     return {
+      siblings: siblings("claimed"),
       task: {
         ...input.updatedTask,
         completionDelivery: {
@@ -13924,6 +14028,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ? "waiting"
               : "running";
         if (task.result !== null || task.status === status) return;
+        const swarmUpdate = task.swarm
+          ? swarmProgressUpdate(
+              { ...task, status },
+              (yield* projectionStore.getThreadRecords(task.threadId, ["subagents"], {
+                subagentRunIds: [task.swarm.runId],
+              })).subagents.filter((t) => t.swarm?.runId === task.swarm?.runId),
+            )
+          : undefined;
         const parent = yield* projectionStore.getThreadRecords(
           childControls.thread.lineage.parentThreadId,
           ["nodes", "turnItems"],
@@ -13945,7 +14057,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           {
             ...scope,
             type: "subagent.updated",
-            payload: { ...task, status, completedAt: null, updatedAt: now },
+            payload: { ...task, status, swarmUpdate, completedAt: null, updatedAt: now },
           },
           ...(node === undefined
             ? []
@@ -14093,6 +14205,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
       const updatedTask: OrchestrationV2Subagent = {
         ...task,
+        swarmUpdate: undefined,
         providerThreadId: childRun.providerThreadId,
         status: terminalStatus,
         result: result.text,
@@ -16089,13 +16202,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     getShellSnapshot: Effect.fn("OrchestratorV2.getShellSnapshot")(function (options) {
       return projectionStore.getShellSnapshot(options).pipe(Effect.mapError(shellProjectionError));
     }),
-    listActiveSubagentThreadIds: Effect.fn("OrchestratorV2.listActiveSubagentThreadIds")(
-      function () {
-        return projectionStore
-          .listActiveSubagentThreadIds()
-          .pipe(Effect.mapError(shellProjectionError));
-      },
-    ),
+    listActiveSubagentThreadIds: Effect.fn("OrchestratorV2.listActiveSubagentThreadIds")(function (
+      swarmOnly?: boolean,
+    ) {
+      return projectionStore
+        .listActiveSubagentThreadIds(swarmOnly)
+        .pipe(Effect.mapError(shellProjectionError));
+    }),
     countThreads: Effect.fn("OrchestratorV2.countThreads")(function () {
       return projectionStore.countThreads().pipe(Effect.mapError(shellProjectionError));
     }),

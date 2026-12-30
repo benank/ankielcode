@@ -75,7 +75,11 @@ struct ThreadListScreen: View {
     ForEach(home.layout.items) { item in
       switch item {
       case .thread(let row):
-        threadRow(row)
+        if let size = row.swarmSize {
+          SwarmListRow(size: size, workers: row.swarm) { model.navigator.open($0) }
+        } else {
+          threadRow(row)
+        }
       case .folder(let folder):
         folderRow(folder)
       case .shelf(let shelf, let count, let expanded):
@@ -448,6 +452,74 @@ private struct UndoNoticeView: View {
     case .snoozed: String(localized: "Snoozed thread")
     case .unpinned: String(localized: "Unpinned thread")
     case .archived: String(localized: "Archived thread")
+    }
+  }
+}
+
+private struct SwarmGlyph: View {
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var gathered = false
+
+  var body: some View {
+    ZStack {
+      ForEach(0..<4, id: \.self) { i in
+        Group {
+          Rectangle().frame(width: 2, height: 2).offset(y: -6).opacity(0.7)
+          Rectangle().frame(width: 2, height: 2).offset(x: 3, y: -3)
+        }
+        .rotationEffect(.degrees(Double(i * 90) + (gathered ? 180 : 0)))
+      }
+      Rectangle().frame(width: 2, height: 2)
+    }
+    .frame(width: 16, height: 16)
+    .foregroundStyle(StatusTone.active.color)
+    .onAppear {
+      withAnimation(reduceMotion ? nil : .easeOut(duration: 0.85)) { gathered = true }
+    }
+    .accessibilityHidden(true)
+  }
+}
+
+private struct SwarmListRow: View {
+  let size: Int
+  let workers: [ThreadRow]
+  let open: (ThreadRef) -> Void
+  @State private var presented = false
+  @State private var selection: ThreadRef?
+
+  var body: some View {
+    Button { presented = true } label: {
+      Label { Text("Swarm \(size)") } icon: { SwarmGlyph() }
+        .padding(.leading, Spacing.lg)
+    }
+    .sheet(isPresented: $presented, onDismiss: {
+      if let selection { open(selection) }
+      selection = nil
+    }) {
+      NavigationStack {
+        List(workers) { worker in
+          Button {
+            selection = worker.ref
+            presented = false
+          } label: {
+            VStack(alignment: .leading, spacing: Spacing.xs) {
+              HStack {
+                Text(worker.title).lineLimit(1)
+                Spacer()
+                Group {
+                  if worker.swarmStopped { Text("Stopped") }
+                  else { Text(ThreadCopy.status(worker.statusLabel ?? .waiting)) }
+                }.font(.caption).foregroundStyle(.secondary)
+              }
+              ForEach(worker.swarmActivity.indices, id: \.self) { i in
+                Text(worker.swarmActivity[i]).lineLimit(1).font(.caption).foregroundStyle(.secondary)
+              }
+            }
+          }
+        }
+        .navigationTitle("Swarm \(size)")
+        .navigationBarTitleDisplayMode(.inline)
+      }
     }
   }
 }

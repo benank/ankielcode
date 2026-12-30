@@ -1,3 +1,4 @@
+import { parseSwarmCommand } from "@ankielcode/contracts";
 import { RunRoutingReceipt } from "./RunRoutingReceipt";
 import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
@@ -1291,12 +1292,16 @@ const UserMessageBody = memo(function UserMessageBody(props: {
   markdownCwd: string | undefined;
 }) {
   const ctx = use(TimelineRowCtx);
+  const gt = useGT();
+  const swarm = parseSwarmCommand(props.text);
   if (props.text.length === 0) {
     return null;
   }
   return (
     <ChatMarkdown
-      text={props.text}
+      text={
+        swarm ? `**${gt("Swarm {count}", { count: swarm.size })}** ${swarm.prompt}` : props.text
+      }
       cwd={props.markdownCwd}
       threadRef={ctx.threadRef ?? undefined}
       skills={props.skills}

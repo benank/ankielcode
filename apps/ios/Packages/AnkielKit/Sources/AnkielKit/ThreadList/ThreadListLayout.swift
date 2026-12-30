@@ -82,6 +82,10 @@ public struct ThreadRow: Sendable, Hashable, Identifiable {
   public var snoozed: Bool
   public var pinned: Bool
   /// 0 for a listed thread; 1… for subagents and side chats under it.
+  public var swarm: [ThreadRow] = []
+  public var swarmSize: Int?
+  public var swarmActivity: [String] = []
+  public var swarmStopped: Bool = false
   public var depth: Int
   public var inFolder: Bool
   public var status: ThreadListStatus
@@ -205,7 +209,7 @@ public struct ThreadListLayout: Sendable, Hashable {
       inFolder: Bool = false, hit: ThreadSearchHit? = nil
     ) -> ThreadRow {
       let wokeAt = variant == .slim || depth > 0 ? nil : ThreadRules.listWokeAt(facts, now: now)
-      let status = ThreadRules.rowStatus(facts)
+      let status = facts.thread.lineage.swarm == nil ? ThreadRules.rowStatus(facts) : ThreadRules.status(facts)
       let unseen = ThreadRules.hasUnseenCompletion(facts)
       let unread = status == .ready && unseen
       let label: ThreadStatusLabel? =
@@ -238,6 +242,11 @@ public struct ThreadListLayout: Sendable, Hashable {
         readToggle: ThreadRules.readToggle(facts, wokeAt: wokeAt), canArchive: facts.canArchive,
         isTopLevel: topLevel, regeneratingTitle: facts.thread.titleRegeneration != nil, searchHit: hit,
         hasPendingApprovals: facts.hasPendingApprovals)
+      if facts.thread.lineage.swarm != nil {
+        row.swarmActivity = Array((facts.thread.swarmActivity ?? []).prefix(2))
+        row.swarmStopped = [.known(.cancelled), .known(.interrupted), .known(.rolledBack)].contains(facts.thread.status)
+        row.statusLabel = label ?? (facts.thread.status == .known(.completed) && facts.thread.latestRunCompletedAt != nil ? .done : .waiting)
+      }
       row.issue = ThreadIssueBadge(facts.thread.issues)
       return row
     }
@@ -379,10 +388,20 @@ public struct ThreadListLayout: Sendable, Hashable {
     if let tree, !tree.rowsByRoot.isEmpty {
       items = items.flatMap { item -> [ThreadListItem] in
         guard case .thread(let parent) = item, let children = tree.rowsByRoot[parent.id] else { return [item] }
-        return [item]
-          + children.filter { !input.hiddenKeys.contains($0.facts.key) }.map {
-            .thread(row($0.facts, variant: .slim, snoozed: false, pinned: false, depth: $0.depth, inFolder: parent.inFolder))
+        let visible = children.filter { !input.hiddenKeys.contains($0.facts.key) }
+        let swarms = Dictionary(grouping: visible, by: { $0.facts.thread.lineage.swarm?.runId })
+        var shown = Set<String>()
+        return [item] + visible.compactMap { child -> ThreadListItem? in
+          var entry = row(child.facts, variant: .slim, snoozed: false, pinned: false, depth: child.depth, inFolder: parent.inFolder)
+          if let swarm = child.facts.thread.lineage.swarm {
+            guard shown.insert(swarm.runId).inserted else { return nil }
+            entry.swarmSize = swarm.size
+            entry.swarm = (swarms[swarm.runId] ?? []).sorted {
+              ($0.facts.thread.lineage.swarm?.index ?? 0) < ($1.facts.thread.lineage.swarm?.index ?? 0)
+            }.map { row($0.facts, variant: .slim, snoozed: false, pinned: false, depth: 0, inFolder: true) }
           }
+          return .thread(entry)
+        }
       }
     }
     if !input.settledExpanded { layout.hiddenSettledCount = 0 }

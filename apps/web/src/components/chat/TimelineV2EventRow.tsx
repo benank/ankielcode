@@ -1,3 +1,4 @@
+import { PixelStatus } from "../PixelStatus";
 import { WorkLogBlock } from "./WorkLog";
 import { scopeThreadRef } from "@ankielcode/client-runtime/environment";
 import { useAtomValue } from "@effect/atom-react";
@@ -77,9 +78,12 @@ const V2SubagentGroup = memo(function V2SubagentGroup({
     };
   });
   const summary = subagentGroupSummary(agents, m);
-  const label = gt("{count, plural, one {{count} subagent} other {{count} subagents}}", {
-    count: members.length,
-  });
+  const swarm = liveAgents?.find((a) => a.id === members[0]?.subagentId)?.swarm;
+  const label = swarm
+    ? gt("Swarm {count}", { count: swarm.size })
+    : gt("{count, plural, one {{count} subagent} other {{count} subagents}}", {
+        count: members.length,
+      });
   const statusSummary = summarizeSubagentStatuses(
     agents.map(({ status }) => status),
     m,
@@ -104,22 +108,26 @@ const V2SubagentGroup = memo(function V2SubagentGroup({
               : "text-muted-foreground opacity-55",
           )}
         >
-          <span className="flex shrink-0 items-center -space-x-1.5" aria-hidden>
-            {agents.slice(0, 3).map(({ item, status }) => (
-              <EnvironmentSubagentAvatar
-                key={item.id}
-                environmentId={ctx.activeThreadEnvironmentId}
-                providerInstanceId={item.providerInstanceId}
-                driver={item.driver}
-                status={agents.length === 1 ? status : undefined}
-              />
-            ))}
-            {agents.length > 3 ? (
-              <span className="relative inline-flex size-6 items-center justify-center rounded-full bg-muted text-3xs font-medium text-muted-foreground ring-2 ring-background">
-                +{agents.length - 3}
-              </span>
-            ) : null}
-          </span>
+          {swarm ? (
+            <PixelStatus kind="swarm" />
+          ) : (
+            <span className="flex shrink-0 items-center -space-x-1.5" aria-hidden>
+              {agents.slice(0, 3).map(({ item, status }) => (
+                <EnvironmentSubagentAvatar
+                  key={item.id}
+                  environmentId={ctx.activeThreadEnvironmentId}
+                  providerInstanceId={item.providerInstanceId}
+                  driver={item.driver}
+                  status={agents.length === 1 ? status : undefined}
+                />
+              ))}
+              {agents.length > 3 ? (
+                <span className="relative inline-flex size-6 items-center justify-center rounded-full bg-muted text-3xs font-medium text-muted-foreground ring-2 ring-background">
+                  +{agents.length - 3}
+                </span>
+              ) : null}
+            </span>
+          )}
           <span className="min-w-0 flex-1">
             <span className="block text-xs font-semibold">{label}</span>
             <span className="block truncate text-3xs text-muted-foreground">{statusSummary}</span>

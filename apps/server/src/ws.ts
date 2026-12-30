@@ -1063,8 +1063,9 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     const projectService = yield* ProjectService.ProjectService;
     const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
     let subagentThreadIds = new Set<string>();
+    let swarmThreadIds = new Set<string>();
     const filterSubagentTranscript = (stored: ApplicationStoredEvent) =>
-      shouldPublishShellApplicationEvent(stored, subagentThreadIds);
+      shouldPublishShellApplicationEvent(stored, subagentThreadIds, swarmThreadIds);
 
     const enrichmentChanges = yield* projectEnrichment.subscribeChanges;
     const loadProjectMetadataSnapshot = Effect.fn("ws.orchestrationV2.loadProjectMetadataSnapshot")(
@@ -1099,6 +1100,9 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
         },
       });
       subagentThreadIds = forSubscriber.subagentThreadIds;
+      swarmThreadIds = new Set(
+        forSubscriber.snapshot.threads.filter((t) => t.lineage.swarm).map((t) => t.id),
+      );
       const enriched = yield* enrichProjectShells(forSubscriber.snapshot.projects);
       return {
         snapshot: {
@@ -1282,6 +1286,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
       }
 
       subagentThreadIds = new Set(yield* threadManagement.listActiveSubagentThreadIds());
+      swarmThreadIds = new Set(yield* threadManagement.listActiveSubagentThreadIds(true));
 
       const loaded = yield* loadProjectMetadataSnapshot(highWater);
       // Read before replying: the range is budgeted above, and a prune pass during the read

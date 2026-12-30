@@ -4,6 +4,11 @@ import {
   OrchestrationV2StopWorkflowInput,
   OrchestratorMcpCreateThreadsInput,
   OrchestratorMcpCreateThreadsResult,
+  OrchestratorMcpSwarmSubscribeInput,
+  OrchestratorMcpSwarmStatusInput,
+  OrchestratorMcpSwarmStatusResult,
+  OrchestratorMcpSwarmInput,
+  OrchestratorMcpSwarmResult,
   OrchestratorMcpDelegateTaskInput,
   OrchestratorMcpDelegateTaskResult,
   OrchestratorMcpDeleteScheduledTaskInput,
@@ -77,6 +82,47 @@ const DelegateTaskTool = Tool.make("delegate_task", {
   .annotate(Tool.Title, "Delegate a child task")
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+const LaunchSwarmTool = Tool.make("launch_swarm", {
+  description:
+    "For /swarm only. Launch all requested workers using the user-selected model and reasoning level together. Each assignment needs a short title and distinct self-contained task. No parent history or secrets. Shared checkout.",
+  parameters: OrchestratorMcpSwarmInput,
+  success: OrchestratorMcpSwarmResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Launch swarm")
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+const SwarmSubscribeTool = Tool.make("swarm_subscribe", {
+  description:
+    "Replace optional swarm notifications. workers: 1-based worker numbers for status changes. percentages: milestones 1–99 of launched workers settled. Empty arrays clear both. The final report always arrives.",
+  parameters: OrchestratorMcpSwarmSubscribeInput,
+  success: OrchestratorMcpSwarmSubscribeInput,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Subscribe to swarm progress")
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+const SwarmStatusTool = Tool.make("swarm_status", {
+  description:
+    "Read your swarm's progress and short results without sending messages. Supply a 1-based worker number for its latest actions and full result. No polling. A single report arrives when the swarm finishes.",
+  parameters: OrchestratorMcpSwarmStatusInput,
+  success: OrchestratorMcpSwarmStatusResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Inspect swarm")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 const TaskStatusTool = Tool.make("task_status", {
@@ -295,6 +341,9 @@ const ThreadInterruptTool = Tool.make("ankiel_thread_interrupt", {
 export const OrchestratorToolkit = Toolkit.make(
   OrchestratorCapabilitiesTool,
   DelegateTaskTool,
+  LaunchSwarmTool,
+  SwarmStatusTool,
+  SwarmSubscribeTool,
   TaskStatusTool,
   TaskCancelTool,
   WorkflowStopTool,

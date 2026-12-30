@@ -31,7 +31,7 @@ struct ComposerView: View {
   @Namespace private var glass
 
   enum Picker: String, Identifiable {
-    case photos, files, camera, model, usage
+    case photos, files, camera, model, usage, swarm
     var id: String { rawValue }
   }
 
@@ -125,6 +125,14 @@ struct ComposerView: View {
     .sheet(isPresented: isPresented(.model)) {
       ModelPickerSheet(target: target, actions: actions)
     }
+    .sheet(isPresented: isPresented(.swarm)) {
+      if let swarm = SwarmCommand(draft.text) {
+        SwarmSettings(swarm: swarm, groups: ModelCatalog.groups(providers: target.providers, settings: target.settings)) { updated in
+          text.wrappedValue = (updated?.formatted ?? "") + draft.text.dropFirst(swarm.source.count)
+          if updated == nil { picker = nil }
+        }
+      }
+    }
     .sheet(isPresented: isPresented(.usage)) {
       UsageSheet(context: nil)
     }
@@ -177,7 +185,7 @@ struct ComposerView: View {
         suggestionKeys: suggestions.isOpen && !suggestions.items.isEmpty ? suggestionKeys : nil,
         onChange: { text.wrappedValue = $0 },
         onSelection: { start, end in caretRange = NSRange(location: start, length: end - start) },
-        onSubmit: sendFromKeyboard)
+        onSwarm: { picker = .swarm }, onSubmit: sendFromKeyboard)
         .padding(.horizontal, Spacing.xs + 2)
         .padding(.top, Spacing.md)
         .padding(.bottom, Spacing.xs)
@@ -608,5 +616,60 @@ private struct CameraPicker: UIViewControllerRepresentable {
     func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
       parent.dismiss()
     }
+  }
+}
+
+private struct SwarmSettings: View {
+  let swarm: SwarmCommand
+  let groups: [ProviderGroup]
+  let update: (SwarmCommand?) -> Void
+
+  var body: some View {
+    let selected = groups.flatMap(\.models).first {
+      $0.model.slug == swarm.model && (swarm.instance == nil || swarm.instance == $0.instanceId)
+    }
+    NavigationStack {
+      Form {
+        Section {
+          Slider(value: Binding(get: { Double(swarm.size) }, set: { value in
+            var next = swarm
+            next.size = Int(value)
+            update(next)
+          }), in: 5...50, step: 1) { Text("Subagents") }
+          Menu {
+            ForEach(groups) { group in
+              Section(group.label) {
+                ForEach(group.models) { option in
+                  Button(option.label) {
+                    var next = swarm
+                    next.instance = option.instanceId
+                    next.model = option.model.slug
+                    next.effort = nil
+                    update(next)
+                  }.disabled(option.isUnavailable)
+                }
+              }
+            }
+          } label: {
+            LabeledContent("Model", value: selected?.label ?? swarm.model)
+          }
+          if let selected, let descriptor = ModelCatalog.reasoning(selected.model.optionDescriptors), descriptor.selectableChoices.count > 1 {
+            let choices = descriptor.selectableChoices
+            let level = swarm.effort ?? choices.first { $0.id.lowercased() == "high" }?.id ?? choices.first(where: \.isDefault)?.id ?? choices[0].id
+            Picker("Reasoning", selection: Binding(get: { level }, set: { value in
+              var next = swarm
+              next.instance = selected.instanceId
+              next.effort = value
+              update(next)
+            })) {
+              ForEach(choices) { Text($0.label).tag($0.id) }
+            }
+          }
+        }
+        Button("Remove swarm", role: .destructive) { update(nil) }
+      }
+      .navigationTitle("Swarm \(swarm.size)")
+      .navigationBarTitleDisplayMode(.inline)
+    }.presentationDetents([.medium, .large])
   }
 }

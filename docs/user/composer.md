@@ -319,6 +319,16 @@ and your next message starts the agent again with the new setup.
 Provider commands must start the message to run. Ankiel Code commands such as
 `/model` and skill mentions work on any line.
 
+Start a message with `/swarm` and describe a task to split among agents. Click **Swarm 10**
+to choose 5–50 workers, an enabled model, and a reasoning level. The defaults are
+DeepSeek V4.1 Flash through OpenCode and High reasoning where supported. Each worker
+uses the selected provider's tools, permissions and usage allowance.
+
+Your current agent assigns distinct tasks and receives one combined report when the
+workers finish. Ask it to check a worker or to notify you at a milestone such as 50%.
+Open **Swarm** under the conversation to see recent activity and select a worker for
+its full chat. Workers share the checkout, so keep parallel edits in separate files.
+
 Send `/compact` in an existing conversation to reduce context usage when the
 provider supports it.
 

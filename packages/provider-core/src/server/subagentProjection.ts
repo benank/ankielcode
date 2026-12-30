@@ -51,6 +51,7 @@ export function subagentThreadTitle(input: {
 }
 
 export function makeSubagentChildThread(input: {
+  readonly swarm?: OrchestrationV2AppThread["lineage"]["swarm"];
   readonly parentThread: OrchestrationV2AppThread;
   readonly childThreadId: ThreadId;
   readonly parentNodeId: NodeId;
@@ -77,6 +78,7 @@ export function makeSubagentChildThread(input: {
     lineage: {
       parentThreadId: input.parentThread.id,
       relationshipToParent: "subagent",
+      ...(input.swarm ? { swarm: input.swarm } : {}),
       rootThreadId: input.parentThread.lineage.rootThreadId,
     },
     forkedFrom: {

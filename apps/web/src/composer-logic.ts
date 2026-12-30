@@ -22,7 +22,7 @@ import {
 } from "./keybindings";
 
 export type ComposerTriggerKind = "path" | "slash-command" | "skill";
-export type ComposerSlashCommand = "model" | "side" | "btw" | "clear";
+export type ComposerSlashCommand = "model" | "swarm" | "side" | "btw" | "clear";
 export type ComposerSubmissionIntent = "foreground" | "background" | "alternate";
 
 export interface ComposerTrigger {
@@ -145,7 +145,7 @@ export function expandCollapsedComposerCursor(
       expandedCursor += expandedLength;
       continue;
     }
-    if (segment.type === "skill" || segment.type === "model") {
+    if (segment.type === "skill" || segment.type === "model" || segment.type === "swarm") {
       const expandedLength = segment.source.length;
       if (remaining <= 1) {
         return expandedCursor + (remaining === 0 ? 0 : expandedLength);
@@ -231,7 +231,7 @@ export function collapseExpandedComposerCursor(
       collapsedCursor += 1;
       continue;
     }
-    if (segment.type === "skill" || segment.type === "model") {
+    if (segment.type === "skill" || segment.type === "model" || segment.type === "swarm") {
       const expandedLength = segment.source.length;
       if (remaining === 0) {
         return collapsedCursor;

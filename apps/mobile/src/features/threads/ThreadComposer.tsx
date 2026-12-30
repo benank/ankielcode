@@ -931,6 +931,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 ]}
               >
                 <ComposerEditor
+                  swarmModels={mentionModelOptions}
                   hidden={props.hidden}
                   draftKey={composerDraftKey}
                   environmentId={props.environmentId}

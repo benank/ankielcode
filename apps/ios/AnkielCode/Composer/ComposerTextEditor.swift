@@ -32,6 +32,7 @@ struct ComposerTextEditor: UIViewRepresentable {
   var onChange: (String) -> Void
   /// The caret in source offsets (start, end) whenever it moves.
   var onSelection: (Int, Int) -> Void
+  var onSwarm: (() -> Void)?
   var onSubmit: () -> Void
 
   func makeCoordinator() -> Coordinator { Coordinator() }
@@ -39,6 +40,9 @@ struct ComposerTextEditor: UIViewRepresentable {
   func makeUIView(context: Context) -> ComposerUITextView {
     let view = ComposerUITextView()
     view.delegate = context.coordinator
+    let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.chipTap(_:)))
+    tap.cancelsTouchesInView = false
+    view.addGestureRecognizer(tap)
     view.backgroundColor = .clear
     view.font = Typography.uiFont(.body)
     view.adjustsFontForContentSizeCategory = true
@@ -97,6 +101,13 @@ struct ComposerTextEditor: UIViewRepresentable {
     var tokens: [ComposerInlineToken] = []
     var appliedCaret: ComposerCaretRequest?
     private var applying = false
+
+    @objc func chipTap(_ tap: UITapGestureRecognizer) {
+      guard let view, tokens.first?.kind == .swarm,
+        let range = view.textRange(from: view.beginningOfDocument, to: view.position(from: view.beginningOfDocument, offset: 1) ?? view.beginningOfDocument),
+        view.firstRect(for: range).contains(tap.location(in: view)) else { return }
+      parent?.onSwarm?()
+    }
 
     /// Rebuilds the document when the source or its chips changed (never during IME composition).
     func apply(_ source: String, force: Bool) {
@@ -431,6 +442,7 @@ final class ComposerUITextView: UITextView {
     let label: String
     let symbol: String
     switch token.kind {
+    case .swarm: (label, symbol) = (String(localized: "Swarm \(Int(token.value) ?? 10)"), "person.3")
     case .skill: (label, symbol) = (token.value, "sparkles")
     case .model: (label, symbol) = (modelLabels[token.value] ?? token.value, "cpu")
     case .mention: (label, symbol) = (ComposerInlineTokens.displayName(token.value), token.value.hasSuffix("/") ? "folder" : "doc.text")

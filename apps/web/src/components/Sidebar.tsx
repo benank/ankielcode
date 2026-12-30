@@ -272,6 +272,7 @@ import {
   useComposerDraftStore,
   usePromotingDraftThreadKeys,
 } from "../composerDraftStore";
+import { SwarmRow } from "./sidebar/SwarmRow";
 import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
 import {
   SidebarSearchResultRow,
@@ -1190,9 +1191,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ? null
       : scopedThreadKey(resolveListedAncestorThreadRef(routeThreadRef, threads));
   const isSearchingThreads = threadSearchQuery.trim().length > 0;
+  const activeSwarmRow =
+    routeThreadKey === null
+      ? undefined
+      : threadTree.rowsByRoot
+          .get(threadTree.rootByChild.get(routeThreadKey) ?? "")
+          ?.find((row) =>
+            row.branch.swarm?.some((member) => threadShellKey(member) === routeThreadKey),
+          );
   const activeSidebarThreadKey =
     routeThreadKey !== null && !isSearchingThreads && threadTree.rootByChild.has(routeThreadKey)
-      ? routeThreadKey
+      ? (activeSwarmRow?.key ?? routeThreadKey)
       : routeRowThreadKey;
   // The open draft's first send names its thread in place; a finalized draft reached by
   // navigation resolves through its redirect instead, and still reveals.
@@ -3062,6 +3071,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   useEffect(() => {
     const navigateToRowKey = (targetRowKey: string | null) => {
       if (!targetRowKey) return false;
+      const swarmRow = sidebarContentRef.current?.querySelector<HTMLButtonElement>(
+        '[data-swarm-row="' + CSS.escape(targetRowKey) + '"]',
+      );
+      if (swarmRow) {
+        swarmRow.click();
+        return true;
+      }
       const targetDraftId = draftIdByRowKey.get(targetRowKey);
       const targetThread = parseScopedThreadKey(targetRowKey);
       if (targetDraftId === undefined && !targetThread) return false;
@@ -3703,7 +3719,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           children && (
                             <ul role="presentation" className="flex flex-col gap-px pt-px">
                               {children.map((child) =>
-                                renderThreadRow(child.thread, section, undefined, child.branch),
+                                child.branch.swarm ? (
+                                  <SwarmRow
+                                    key={child.thread.lineage.swarm?.runId}
+                                    members={child.branch.swarm}
+                                    rowKey={child.key}
+                                    parentKey={child.branch.parentKey}
+                                    activeKey={routeThreadKey}
+                                    onSelect={navigateToThread}
+                                  />
+                                ) : (
+                                  renderThreadRow(child.thread, section, undefined, child.branch)
+                                ),
                               )}
                               {threadTree.overflowRoots.has(rootKey) && (
                                 <li className="ps-6">

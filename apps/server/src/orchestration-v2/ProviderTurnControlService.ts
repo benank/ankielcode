@@ -1,3 +1,4 @@
+import { parseSwarmCommand } from "@ankielcode/contracts";
 import { projectComposerContextForProvider } from "@ankielcode/shared/composerContextReferences";
 import {
   MessageId,
@@ -448,6 +449,16 @@ export const layer: Layer.Layer<
               operation: "steer",
               providerTurnId: input.providerTurnId,
               cause: "The persisted steering message or target run is missing.",
+            });
+          }
+          // A swarm needs its own run for validation, grouping and idempotent dispatch.
+          if (message.createdBy === "user" && parseSwarmCommand(message.text)) {
+            return yield* new ProviderTurnControlError({
+              threadId: input.threadId,
+              operation: "steer",
+              providerTurnId: input.providerTurnId,
+              steerDeclined: true,
+              cause: "Swarm queued for a separate turn.",
             });
           }
           const appContext = yield* McpAppModelContext.forProvider(

@@ -26,6 +26,7 @@ import {
   resolveThreadPixelKind,
   resolveThreadReadToggle,
   resolveThreadRowStatus,
+  resolveThreadStatus,
   threadHasUnseenCompletion,
   type ThreadPixelKind,
   type ThreadRowStatus,
@@ -34,13 +35,15 @@ import { threadChipCopyTarget } from "@ankielcode/client-runtime/thread-referenc
 import type { MenuAction } from "@react-native-menu/menu";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import { memo, useCallback, useMemo, useState, type ComponentProps, type ReactNode } from "react";
-import { Platform, Pressable, useWindowDimensions, View } from "react-native";
+import { Sheet } from "../../components/ui/Sheet";
+import { Platform, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 
 import type { ThreadListProvider } from "../../state/thread-list-environments";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Menu } from "../../components/ui/Menu";
+import { swarmWorkerStatus } from "@ankielcode/client-runtime/state/models";
 import { PixelStatus } from "../../components/PixelStatus";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { providerInstanceNameLabel } from "../../components/ProviderIcon";
@@ -298,7 +301,7 @@ export function ThreadListV2ChildToggle(props: {
       accessibilityRole="button"
       accessibilityState={{ expanded: props.expanded }}
       onPress={props.onPress}
-      className="mx-4 min-h-[44px] justify-center ps-6"
+      className="mx-4 min-h-[44px] flex-row items-center gap-2 ps-6"
       style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
     >
       <Text
@@ -656,6 +659,69 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
   );
 });
 
+function SwarmRow({
+  members,
+  onSelect,
+}: {
+  members: readonly EnvironmentThreadShell[];
+  onSelect: (thread: EnvironmentThreadShell) => void;
+}) {
+  const gt = useGT();
+  const [open, setOpen] = useState(false);
+  const label = gt("Swarm {count}", { count: members[0]?.lineage.swarm?.size ?? members.length });
+  const labels = {
+    working: gt("Working"),
+    stopped: gt("Stopped"),
+    done: gt("Done"),
+    ready: gt("Waiting"),
+    waiting: gt("Waiting"),
+    failed: gt("Failed"),
+    input: gt("Awaiting Input"),
+    approval: gt("Pending Approval"),
+    limited: gt("Usage limit"),
+  };
+  return (
+    <>
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => setOpen(true)}
+        className="mx-4 min-h-[44px] justify-center ps-6"
+      >
+        <PixelStatus kind="swarm" />
+        <Text className="text-foreground">{label}</Text>
+      </Pressable>
+      {open && (
+        <Sheet title={label} onClose={() => setOpen(false)}>
+          <ScrollView contentInsetAdjustmentBehavior="automatic">
+            {members.map((thread) => (
+              <Pressable
+                key={thread.id}
+                className="flex-row items-center gap-2 px-5 py-3"
+                accessibilityRole="button"
+                onPress={() => {
+                  setOpen(false);
+                  onSelect(thread);
+                }}
+              >
+                <View className="flex-1">
+                  <Text className="text-foreground">{thread.title}</Text>
+                  {thread.swarmActivity?.slice(0, 2).map((entry) => (
+                    <Text key={entry} numberOfLines={1} className="text-xs text-foreground-muted">
+                      {entry}
+                    </Text>
+                  ))}
+                </View>
+                <Text className="text-xs text-foreground-muted">
+                  {labels[swarmWorkerStatus(resolveThreadStatus(thread), thread.latestRun)]}
+                </Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+        </Sheet>
+      )}
+    </>
+  );
+}
 export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly thread: EnvironmentThreadShell;
   readonly variant: "card" | "slim";
@@ -1433,6 +1499,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   ) : (
     <View style={rowAppearance.swipeContainerStyle}>{rowContent(() => {})}</View>
   );
+  if (branch?.swarm) return <SwarmRow members={branch.swarm} onSelect={onSelectThread} />;
   if (branch === undefined) return row;
   return <View style={{ paddingStart: branchInset }}>{row}</View>;
 });

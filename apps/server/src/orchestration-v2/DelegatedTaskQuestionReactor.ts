@@ -36,7 +36,11 @@ const make = Effect.gen(function* () {
     task: OrchestrationV2Subagent,
     request: OrchestrationV2RuntimeRequest,
   ) {
-    if (task.childThreadId === null) return;
+    if (
+      task.childThreadId === null ||
+      (task.swarm && request.responseCapability.type === "message")
+    )
+      return;
     const key = `${task.threadId}:${request.id}`;
     const label = reportLabel(task.title?.trim() || task.prompt);
     const situation =
@@ -60,6 +64,43 @@ const make = Effect.gen(function* () {
       creationSource: "server",
     });
   });
+
+  const reportSwarmProgress = Effect.fn("DelegatedTaskQuestionReactor.reportSwarmProgress")(
+    function* (task: OrchestrationV2Subagent, eventId: string) {
+      const swarm = task.swarm;
+      const summary = task.swarmUpdate;
+      if (!swarm || !summary || task.completionDelivery) return;
+      const parent = yield* projections.getThreadRecords(task.threadId, ["runs"], {
+        runIds: [swarm.runId],
+      });
+      if (
+        parent.thread.archivedAt !== null ||
+        parent.thread.deletedAt !== null ||
+        (parent.runs[0]?.delegatedCompletion?.disposition ?? "open") !== "open"
+      )
+        return;
+      yield* engine.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("server:swarm-progress:" + eventId),
+        threadId: task.threadId,
+        messageId: MessageId.make("message:swarm-progress:" + eventId),
+        text:
+          summary +
+          ". Use swarm_status with swarmId " +
+          swarm.runId +
+          " for details. The combined final report will arrive automatically.",
+        notification: {
+          source: { kind: "delegated_task", taskIds: [task.id] },
+          outcome: "updated",
+          summary,
+        },
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+      });
+    },
+  );
 
   const cancelQueuedWakes = Effect.fnUntraced(function* (
     parentThreadId: ThreadId,
@@ -103,6 +144,7 @@ const make = Effect.gen(function* () {
           if (
             task.origin !== "app_owned" ||
             task.runId !== event.payload.id ||
+            task.swarm !== undefined ||
             task.completionWake !== "settled_only" ||
             task.completionDelivery?.state === "disposed" ||
             task.childThreadId === null ||
@@ -136,6 +178,7 @@ const make = Effect.gen(function* () {
       }
       if (event.type === "subagent.updated") {
         const task = event.payload;
+        if (task.swarmUpdate) yield* reportSwarmProgress(task, event.id);
         if (
           task.origin !== "app_owned" ||
           task.childThreadId === null ||
@@ -205,6 +248,7 @@ const make = Effect.gen(function* () {
       }
       // A blocking delegate_task wait delivers the question itself.
       if (
+        !task.swarm &&
         task.completionWake === "settled_only" &&
         event.payload.responseCapability.type === "live" &&
         parent.runs.some(

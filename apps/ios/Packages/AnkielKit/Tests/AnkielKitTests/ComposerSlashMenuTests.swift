@@ -39,7 +39,7 @@ struct ComposerSlashMenuTests {
     #expect(ComposerSlashMenu.slashItems(query: "", atMessageStart: false, context: .init(hasThread: true), provider: codex, cwd: nil).map(\.id) == ["cmd:model"])
     let all = ComposerSlashMenu.slashItems(
       query: "", atMessageStart: true, context: .init(hasThread: true, offersFreshSession: true, offersSideChat: true), provider: codex, cwd: nil)
-    #expect(all.map(\.id) == ["cmd:model", "cmd:side", "cmd:btw", "cmd:clear", "pcmd:review"])
+    #expect(all.map(\.id) == ["cmd:model", "cmd:swarm", "cmd:side", "cmd:btw", "cmd:clear", "pcmd:review"])
   }
 
   @Test func providerCommandsFollowTheirRules() {
@@ -48,11 +48,11 @@ struct ComposerSlashMenuTests {
     ])
     let newThread = ComposerSlashMenu.slashItems(
       query: "", atMessageStart: true, context: .init(hasThread: false, offersUsageLimits: true), provider: codex, cwd: nil)
-    #expect(newThread.map(\.id) == ["cmd:model"], "no compact without a conversation, no feedback or usage limits before a thread")
+    #expect(newThread.map(\.id) == ["cmd:model", "cmd:swarm"], "no compact without a conversation, no feedback or usage limits before a thread")
     let thread = ComposerSlashMenu.slashItems(
       query: "", atMessageStart: true, context: .init(hasThread: true, hasCompactableConversation: true, offersUsageLimits: true),
       provider: codex, cwd: nil)
-    #expect(thread.map(\.id) == ["cmd:model", "pcmd:compact", "pcmd:feedback", "pcmd:usage-limits"])
+    #expect(thread.map(\.id) == ["cmd:model", "cmd:swarm", "pcmd:compact", "pcmd:feedback", "pcmd:usage-limits"])
   }
 
   @Test func skillsJoinTheSlashListAndHideSameNamedCommands() {
@@ -63,7 +63,7 @@ struct ComposerSlashMenuTests {
         ProviderSkill(name: "off", enabled: false),
       ])
     let items = ComposerSlashMenu.slashItems(query: "", atMessageStart: true, context: .init(hasThread: true), provider: claude, cwd: nil)
-    #expect(items.map(\.id) == ["cmd:model", "pcmd:deploy", "skill:review"])
+    #expect(items.map(\.id) == ["cmd:model", "cmd:swarm", "pcmd:deploy", "skill:review"])
     #expect(ComposerSlashMenu.slashItems(query: "skill:rev", atMessageStart: true, context: .init(hasThread: true), provider: claude, cwd: nil).map(\.id) == ["skill:review"])
   }
 

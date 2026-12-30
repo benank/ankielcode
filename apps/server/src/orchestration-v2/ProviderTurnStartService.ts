@@ -1,6 +1,7 @@
 import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@ankielcode/shared/model";
 import { projectComposerContextForProvider } from "@ankielcode/shared/composerContextReferences";
+import { parseSwarmCommand } from "@ankielcode/contracts";
 import { expandAssistantCitationsForProvider } from "@ankielcode/shared/assistantCitations";
 import {
   CommandId,
@@ -684,7 +685,25 @@ export const layer: Layer.Layer<
         resumeSource !== undefined
           ? projection.messages.find((source) => source.id === resumeSource.userMessageId)
           : undefined;
-      const providerMessage = unsentResumeMessage ?? message;
+      const original = unsentResumeMessage ?? message;
+      const swarm = original.createdBy === "user" ? parseSwarmCommand(original.text) : null;
+      const providerMessage = swarm
+        ? {
+            ...original,
+            text:
+              swarm.prompt || original.attachments.length
+                ? [
+                    `Coordinate exactly ${swarm.size} workers using ${swarm.instanceId ?? "OpenCode"} / ${swarm.model} with reasoning ${swarm.effort ?? "high where supported"}.`,
+                    `Call launch_swarm once with ${swarm.size} distinct assignments. Discover the swarm tools by name if needed. Give each worker a short title, a self-contained task, a specific goal and a different approach. Include relevant context, constraints and expected evidence.`,
+                    "Use tools including web search where useful. For research requests, research only. For implementation, give workers disjoint file ownership.",
+                    "You receive one combined report. Use swarm_status with swarmId and optionally worker (1-based) on demand. Use swarm_subscribe for specific workers or percentage milestones when requested. Do not poll.",
+                    "Review and integrate the results, verify changes and summarize. Report unavailable tools or failures. Never substitute other agents.",
+                    "\nUser request:",
+                    swarm.prompt,
+                  ].join("\n")
+                : "Ask the user what task they want the swarm to work on before launching any agents.",
+          }
+        : original;
       const settleStartFailure = Effect.fn("ProviderTurnStartService.settleStartFailure")(
         function* (failed: {
           readonly signal: string;
