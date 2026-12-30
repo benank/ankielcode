@@ -68,6 +68,7 @@ import {
   ThreadListV2PendingRow,
   ThreadListV2Row,
   ThreadListV2SettledShelfHeader,
+  ThreadListV2ChildToggle,
   ThreadListV2ShowMoreRow,
   ThreadListV2SnoozedShelfHeader,
   ThreadListV2ProjectFolderHeader,
@@ -281,9 +282,11 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     items: threadListV2Items,
     contentOnlyThreadKeys,
     olderSettledShelf,
+    toggleChildren,
   } = useThreadListV2({
     threads: launchingThreads,
     tree: threadTree,
+    selectedChildKey: selectedThreadKey,
     pendingTasks,
     environmentId: options.selectedEnvironmentId,
     projectRefs: selectedProjectScope === null ? null : selectedProjectScope.projectRefs,
@@ -490,6 +493,14 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           />
         );
       }
+      case "v2-child-toggle":
+        return (
+          <ThreadListV2ChildToggle
+            expanded={item.expanded}
+            sidebar
+            onPress={() => toggleChildren(item.rootKey)}
+          />
+        );
       case "v2-project-folder":
         return (
           <ThreadListV2ProjectFolderHeader

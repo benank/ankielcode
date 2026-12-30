@@ -2,6 +2,7 @@ import {
   EnvironmentId,
   NodeId,
   ProviderDriverKind,
+  RunId,
   ThreadId,
   type OrchestrationV2Subagent,
 } from "@ankielcode/contracts";
@@ -15,7 +16,7 @@ import {
   immediateThreadRelationships,
   orderWebThreadLineageRows,
 } from "./threadRelationships.ts";
-import { buildThreadNavigationTree } from "./threadShell.ts";
+import { buildThreadNavigationTree, visibleThreadNavigationTree } from "./threadShell.ts";
 import { deriveThreadTurnSubagents, orderSubagentsByActivity } from "./threadSubagents.ts";
 
 const parent = v2ThreadShell;
@@ -68,7 +69,10 @@ it("orders nested subagent threads by their latest activity after a follow-up", 
   const environmentId = EnvironmentId.make("local");
   const rootKey = `${environmentId}:${parent.id}`;
   const nestedIds = (threads: ReadonlyArray<typeof parent>) =>
-    buildThreadNavigationTree(threads.map((thread) => presentThreadShell(environmentId, thread)))
+    buildThreadNavigationTree(
+      threads.map((thread) => presentThreadShell(environmentId, thread)),
+      DateTime.toEpochMillis(resumedTime),
+    )
       .rowsByRoot.get(rootKey)
       ?.map(({ thread }) => thread.id);
 
@@ -76,6 +80,87 @@ it("orders nested subagent threads by their latest activity after a follow-up", 
   expect(nestedIds([parent, { ...older, updatedAt: resumedTime }, newer])).toEqual([
     older.id,
     newer.id,
+  ]);
+});
+
+it("orders a working child before older siblings even while its shell timestamp lags", () => {
+  const environmentId = EnvironmentId.make("local");
+  const rows = buildThreadNavigationTree(
+    [
+      parent,
+      child("other", newerTime),
+      {
+        ...child("working", olderTime),
+        latestRunId: RunId.make("run"),
+        status: "running" as const,
+        latestRunStartedAt: resumedTime,
+      },
+    ].map((thread) => presentThreadShell(environmentId, thread)),
+    DateTime.toEpochMillis(resumedTime),
+  );
+  expect(rows.rowsByRoot.get(`${environmentId}:${parent.id}`)?.[0]?.thread.id).toBe("working");
+});
+
+it("limits only recent read children and keeps active and unseen work past expiry", () => {
+  const environmentId = EnvironmentId.make("local");
+  const key = `${environmentId}:${parent.id}`;
+  const now = DateTime.add(v2Now, { hours: 1 });
+  const recent = Array.from({ length: 6 }, (_, i) =>
+    child(String(i + 1), DateTime.add(v2Now, { minutes: i + 1 })),
+  );
+  const done = {
+    ...child("unread", v2Now),
+    latestRunId: RunId.make("done"),
+    status: "completed" as const,
+    latestRunCompletedAt: v2Now,
+    lastVisitedAt: DateTime.subtract(v2Now, { seconds: 1 }),
+  };
+  const shells = [
+    parent,
+    ...recent,
+    child("expired", v2Now),
+    done,
+    { ...child("native", v2Now), subagentTurnActive: true },
+    { ...child("running", v2Now), latestRunId: RunId.make("run"), status: "running" as const },
+  ].map((thread) => presentThreadShell(environmentId, thread));
+  const view = (expanded: boolean, at = now) => {
+    const tree = buildThreadNavigationTree(shells, DateTime.toEpochMillis(at));
+    const visible = visibleThreadNavigationTree(tree, new Set(expanded ? [key] : []), null);
+    return [
+      visible.rowsByRoot.get(key)?.map((row) => row.thread.id),
+      visible.overflowRoots.has(key),
+    ];
+  };
+  expect(view(false)).toEqual([["6", "5", "4", "3", "2", "native", "running", "unread"], true]);
+  expect(view(true)).toEqual([["6", "5", "4", "3", "2", "1", "native", "running", "unread"], true]);
+  expect(view(false, DateTime.add(now, { minutes: 1 }))).toEqual([
+    ["6", "5", "4", "3", "2", "native", "running", "unread"],
+    false,
+  ]);
+});
+
+it("keeps a working grandchild reachable when its parent ages out", () => {
+  const environmentId = EnvironmentId.make("local");
+  const key = `${environmentId}:${parent.id}`;
+  const middle = child("middle", v2Now);
+  const working = child("working", newerTime);
+  const tree = buildThreadNavigationTree(
+    [
+      parent,
+      middle,
+      child("other", olderTime),
+      {
+        ...working,
+        lineage: { ...working.lineage, parentThreadId: middle.id },
+        subagentTurnActive: true,
+      },
+    ].map((thread) => presentThreadShell(environmentId, thread)),
+    DateTime.toEpochMillis(DateTime.add(v2Now, { hours: 1 })),
+  );
+  const visible = visibleThreadNavigationTree(tree, new Set(), null);
+  expect(visible.rowsByRoot.get(key)?.map((row) => [row.thread.id, row.branch])).toEqual([
+    ["working", { parentKey: key, depth: 1 }],
+    ["other", { parentKey: key, depth: 1 }],
   ]);
 });
 

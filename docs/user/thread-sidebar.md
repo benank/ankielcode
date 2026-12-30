@@ -268,9 +268,13 @@ the snooze. Enable **Snooze until limits reset** in thread behavior settings to
 snooze limit stops by default. Providers without a reset time offer manual
 retry and the normal snooze choices.
 
-Active subagents, delegated threads, and unarchived side chats appear below
-their parent in the thread list. Choose a child row to open its
-conversation in the main view.
+Subagents, delegated threads, and side chats appear below their parent, most
+recently updated first. Working chats and unseen results stay visible. The list
+also shows up to five recent inactive chats. Choose **Show more** to see the
+rest or **Show less** to collapse them again.
+
+After an hour without activity, read chats drop out of the list. Their history
+stays available. Choose a child row to open its conversation in the main view.
 
 On desktop, use **Agents** to follow work delegated to subagents. Click
 a subagent there or on its conversation card to open it in the right panel,

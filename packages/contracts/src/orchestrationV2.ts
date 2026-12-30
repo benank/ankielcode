@@ -2390,6 +2390,23 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
 });
 export type OrchestrationV2ThreadShell = typeof OrchestrationV2ThreadShell.Type;
 
+export const CHILD_THREAD_INACTIVITY_MS = 60 * 60 * 1_000;
+
+export function childThreadActivityMs(thread: OrchestrationV2ThreadShell): number {
+  let latest = DateTime.toEpochMillis(thread.updatedAt);
+  for (const time of [
+    thread.createdAt,
+    thread.latestUserMessageAt,
+    thread.latestRunRequestedAt,
+    thread.latestRunStartedAt,
+    thread.activityRunStartedAt,
+    thread.latestRunCompletedAt,
+  ]) {
+    if (time != null) latest = Math.max(latest, DateTime.toEpochMillis(time));
+  }
+  return latest;
+}
+
 const LIVE_SHELL_STATUSES: ReadonlySet<OrchestrationV2ShellThreadStatus> = new Set([
   "queued",
   "preparing",

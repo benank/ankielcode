@@ -12,6 +12,8 @@ import type {
   ThreadId,
 } from "@ankielcode/contracts";
 import {
+  CHILD_THREAD_INACTIVITY_MS,
+  childThreadActivityMs,
   isListedThreadLineage,
   isLiveSubagentShell,
   isOlderSettledThreadShell,
@@ -246,12 +248,21 @@ function hiddenChildAncestorIds(
 function omitIdleSubagentShellsWith(
   threads: ReadonlyArray<OrchestrationV2ThreadShell>,
   facts: Pick<ShellTrimFacts, "subagentParentIds">,
+  now: DateTime.Utc,
 ): ReadonlyArray<OrchestrationV2ThreadShell> {
+  const cutoff = DateTime.toEpochMillis(now) - CHILD_THREAD_INACTIVITY_MS;
   return threads.filter(
     (thread) =>
       thread.lineage.relationshipToParent !== "subagent" ||
       isLiveSubagentShell(thread) ||
-      facts.subagentParentIds.has(thread.id),
+      facts.subagentParentIds.has(thread.id) ||
+      childThreadActivityMs(thread) > cutoff ||
+      (thread.status === "failed" && thread.lastVisitedAt == null) ||
+      (thread.status !== "interrupted" &&
+        thread.status !== "cancelled" &&
+        thread.latestRunCompletedAt != null &&
+        thread.lastVisitedAt != null &&
+        DateTime.isGreaterThan(thread.latestRunCompletedAt, thread.lastVisitedAt)),
   );
 }
 
@@ -288,15 +299,14 @@ function omitOlderSettledShellsWith(
 }
 
 /**
- * Idle subagent children have no sidebar row, so clients that opt in read them from their thread
- * family instead. A child stays while it is live or the parent of another child, so the request
- * and working walks over shell rows never meet a gap in a nested chain. It also stays as the
- * parent of a task in a linked environment, whose clients nest that task under it.
+ * Recent and unread children must survive a cold connect. Older read children
+ * load with their family, except ancestors needed to reach a live descendant.
  */
 export function omitIdleSubagentShells(
   threads: ReadonlyArray<OrchestrationV2ThreadShell>,
+  now: DateTime.Utc,
 ): ReadonlyArray<OrchestrationV2ThreadShell> {
-  return omitIdleSubagentShellsWith(threads, shellTrimFacts(threads));
+  return omitIdleSubagentShellsWith(threads, shellTrimFacts(threads), now);
 }
 
 /**
@@ -306,13 +316,14 @@ export function omitIdleSubagentShells(
 export function activeShellRowsForSubscriber(
   threads: ReadonlyArray<OrchestrationV2ThreadShell>,
   omitIdleSubagents: boolean,
+  now: DateTime.Utc,
 ): {
   readonly threads: ReadonlyArray<OrchestrationV2ThreadShell>;
   readonly subagentThreadIds: Set<string>;
 } {
   const facts = shellTrimFacts(threads);
   return {
-    threads: omitIdleSubagents ? omitIdleSubagentShellsWith(threads, facts) : threads,
+    threads: omitIdleSubagents ? omitIdleSubagentShellsWith(threads, facts, now) : threads,
     subagentThreadIds: facts.subagentThreadIds,
   };
 }
@@ -345,7 +356,7 @@ function trimShellSnapshot(
   options: ShellSubscriberOptions & { readonly now: DateTime.Utc },
 ): OrchestrationV2ShellSnapshot {
   const threads = options.omitIdleSubagents
-    ? omitIdleSubagentShellsWith(base.threads, facts)
+    ? omitIdleSubagentShellsWith(base.threads, facts, options.now)
     : base.threads;
   if (!options.omitOlderSettled) return { ...base, threads };
   const older = omitOlderSettledShellsWith(
@@ -367,7 +378,10 @@ function shellSubscriberThreadIds(
   const subagents = index.filter(
     (entry) =>
       entry.lineage.relationshipToParent === "subagent" &&
-      (!options.omitIdleSubagents || entry.mayBeLive || facts.subagentParentIds.has(entry.id)),
+      (!options.omitIdleSubagents ||
+        entry.mayBeLive ||
+        entry.recentOrUnreadChild ||
+        facts.subagentParentIds.has(entry.id)),
   );
   const ancestorIds = hiddenChildAncestorIds([
     ...subagents,

@@ -155,6 +155,8 @@ function shellFixture(overrides: Partial<OrchestrationV2ThreadShell>): Orchestra
 }
 
 describe("omitIdleSubagentShells", () => {
+  const now = DateTime.makeUnsafe(3_600_000);
+  const old = DateTime.makeUnsafe(0);
   const row = (
     id: string,
     parent: string | null,
@@ -168,6 +170,7 @@ describe("omitIdleSubagentShells", () => {
         rootThreadId: ThreadId.make("root"),
       },
       status: "completed",
+      updatedAt: old,
       activityRunStatus: null,
       pendingRuntimeRequest: null,
       pendingBackgroundTasks: [],
@@ -178,6 +181,9 @@ describe("omitIdleSubagentShells", () => {
     const threads = [
       row("root", null),
       row("idle", "root"),
+      row("recent", "root", { updatedAt: DateTime.makeUnsafe(1) }),
+      row("unread", "root", { latestRunCompletedAt: old, lastVisitedAt: DateTime.makeUnsafe(-1) }),
+      row("seen", "root", { latestRunCompletedAt: old, lastVisitedAt: old }),
       row("running", "root", { activityRunStatus: "running" }),
       row("queued", "root", { status: "queued" }),
       row("asking", "root", {
@@ -194,8 +200,10 @@ describe("omitIdleSubagentShells", () => {
       row("middle", "root"),
       row("grandchild", "middle"),
     ];
-    expect(omitIdleSubagentShells(threads).map((thread) => thread.id)).toEqual([
+    expect(omitIdleSubagentShells(threads, now).map((thread) => thread.id)).toEqual([
       "root",
+      "recent",
+      "unread",
       "running",
       "queued",
       "asking",
@@ -206,7 +214,7 @@ describe("omitIdleSubagentShells", () => {
 
   it("still filters the transcript events of omitted children for a subscriber that opts in", () => {
     const threads = [row("root", null), row("idle", "root")];
-    const omitted = activeShellRowsForSubscriber(threads, true);
+    const omitted = activeShellRowsForSubscriber(threads, true, now);
     expect(omitted.threads.map((thread) => thread.id)).toEqual(["root"]);
     expect(
       shouldPublishShellApplicationEvent(

@@ -71,7 +71,8 @@ import {
   type ThreadId,
 } from "@ankielcode/contracts";
 import {
-  buildThreadNavigationTree,
+  toggleChildThreads,
+  visibleThreadNavigationTree,
   resolveListedAncestorThreadRef,
   type OlderSettledScope,
   type ThreadNavigationBranch,
@@ -166,7 +167,7 @@ import {
 import { environmentPresentations } from "../state/presentation";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { environmentProjects } from "../state/projects";
-import { threadEnvironment } from "../state/threads";
+import { environmentThreadShells, threadEnvironment } from "../state/threads";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
 import { useThreadSearch } from "../state/queries";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
@@ -1166,7 +1167,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ),
         );
   const threads = useQuietThreadShells();
-  const threadTree = buildThreadNavigationTree(threads);
+  const allChildren = useAtomValue(environmentThreadShells.threadNavigationTreeAtom);
+  const [expandedRoots, setExpandedRoots] = useState<ReadonlySet<string>>(() => new Set());
+  const localVisits = useUiStateStore((state) => state.threadLastVisitedAtById);
+  const threadTree = visibleThreadNavigationTree(
+    allChildren,
+    expandedRoots,
+    routeThreadKey,
+    localVisits,
+  );
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
   const listedThreads =
     promotingDraftThreadKeys.length === 0
@@ -1429,7 +1438,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         : scopedProjectGroups,
     keepEmptyFolders: (group) =>
       scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
-    activityMsByKey: resolveThreadTreeActivityMs(threads, threadTree),
+    activityMsByKey: resolveThreadTreeActivityMs(threads, allChildren),
   });
 
   // Ranked across environments as the palette ranks them, so one
@@ -2167,7 +2176,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     settledVisibleCount,
     routeThreadKey: routeRowThreadKey,
     snoozedThreadCount: snoozedThreads.length,
-    childCount: (key) => threadTree.rowsByRoot.get(key)?.length ?? 0,
+    childCount: (key) =>
+      (threadTree.rowsByRoot.get(key)?.length ?? 0) + (threadTree.overflowRoots.has(key) ? 1 : 0),
   });
   const draggedThreadKey = dragState?.activeKey;
   const draggedFromSection = dragState?.activeSection;
@@ -3682,7 +3692,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         section: SidebarSection,
                         folderRow?: string,
                       ) => {
-                        const children = threadTree.rowsByRoot.get(threadShellKey(thread));
+                        const rootKey = threadShellKey(thread);
+                        const children = threadTree.rowsByRoot.get(rootKey);
+                        const expanded = expandedRoots.has(rootKey);
                         return renderThreadRow(
                           thread,
                           section,
@@ -3692,6 +3704,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             <ul role="presentation" className="flex flex-col gap-px pt-px">
                               {children.map((child) =>
                                 renderThreadRow(child.thread, section, undefined, child.branch),
+                              )}
+                              {threadTree.overflowRoots.has(rootKey) && (
+                                <li className="ps-6">
+                                  <button
+                                    type="button"
+                                    data-sidebar-row={`children:${rootKey}`}
+                                    data-sidebar-parent={rootKey}
+                                    aria-expanded={expanded}
+                                    onClick={() =>
+                                      setExpandedRoots((keys) => toggleChildThreads(keys, rootKey))
+                                    }
+                                    className="flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-sm text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                                  >
+                                    <ChevronDownIcon
+                                      aria-hidden
+                                      className={cn("size-4 shrink-0", expanded && "rotate-180")}
+                                    />
+                                    {expanded ? gt("Show less") : gt("Show more")}
+                                  </button>
+                                </li>
                               )}
                             </ul>
                           ),

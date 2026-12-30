@@ -1,6 +1,11 @@
-import type { OlderSettledScope } from "@ankielcode/client-runtime/state/threads";
+import {
+  toggleChildThreads,
+  visibleThreadNavigationTree,
+  type buildThreadNavigationTree,
+  type OlderSettledScope,
+} from "@ankielcode/client-runtime/state/threads";
 import type { EnvironmentId } from "@ankielcode/contracts";
-import { useMemo, useSyncExternalStore } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 
 import { keepMarked } from "../../i18n/messages";
 import { scopedProjectKey } from "../../lib/scopedEntities";
@@ -12,7 +17,6 @@ import {
   getThreadListV2OrderedSection,
   threadListInboxReturns,
   threadListV2LayoutTime,
-  type ThreadListV2Tree,
 } from "./threadListV2";
 import { computeThreadMoveAvailability } from "./threadOrder";
 
@@ -47,7 +51,8 @@ function observeInbox(
  */
 export function useThreadListV2(input: {
   readonly threads: LayoutInput["threads"];
-  readonly tree?: ThreadListV2Tree;
+  readonly tree: ReturnType<typeof buildThreadNavigationTree>;
+  readonly selectedChildKey: string | null;
   readonly pendingTasks: ReadonlyArray<PendingNewTask>;
   readonly environmentId: EnvironmentId | null;
   readonly projectRefs: LayoutInput["projectRefs"];
@@ -71,7 +76,15 @@ export function useThreadListV2(input: {
   readonly collapsedProjectKeys: ReadonlySet<string>;
 }) {
   const { threads, workingShelfEnabled } = input;
-  const tree = input.searchQuery.trim().length === 0 ? input.tree : undefined;
+  const [expandedRoots, setExpandedRoots] = useState<ReadonlySet<string>>(() => new Set());
+  const toggleChildren = (key: string) => setExpandedRoots((keys) => toggleChildThreads(keys, key));
+  const tree = useMemo(
+    () =>
+      input.searchQuery.trim().length === 0
+        ? visibleThreadNavigationTree(input.tree, expandedRoots, input.selectedChildKey)
+        : undefined,
+    [input.searchQuery, input.tree, expandedRoots, input.selectedChildKey],
+  );
   const layoutTime = useMemo(
     () => threadListV2LayoutTime({ threads, now: input.now, searchQuery: input.searchQuery }),
     [threads, input.now, input.searchQuery],
@@ -262,7 +275,7 @@ export function useThreadListV2(input: {
       input.selectedThreadKey,
     ],
   );
-  return { layout, items, contentOnlyThreadKeys, olderSettledShelf };
+  return { layout, items, contentOnlyThreadKeys, olderSettledShelf, toggleChildren };
 }
 
 /** The list's scope per environment: its projects there, or every project. */

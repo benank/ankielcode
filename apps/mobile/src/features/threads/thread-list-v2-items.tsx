@@ -287,6 +287,33 @@ export const ThreadListV2SettledShelfHeader = memo(function ThreadListV2SettledS
   return <ThreadListV2ShelfHeader {...props} kind="settled" />;
 });
 
+export function ThreadListV2ChildToggle(props: {
+  readonly expanded: boolean;
+  readonly sidebar: boolean;
+  readonly onPress: () => void;
+}) {
+  const gt = useGT();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ expanded: props.expanded }}
+      onPress={props.onPress}
+      className="mx-4 min-h-[44px] justify-center ps-6"
+      style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+    >
+      <Text
+        className={
+          props.sidebar
+            ? "text-sm font-ankiel-medium text-drawer-foreground-muted"
+            : "text-sm font-ankiel-medium text-foreground-muted"
+        }
+      >
+        {props.expanded ? gt("Show less") : gt("Show more")}
+      </Text>
+    </Pressable>
+  );
+}
+
 export const ThreadListV2ShowMoreRow = memo(function ThreadListV2ShowMoreRow(props: {
   readonly pane?: "screen" | "sidebar";
   readonly hiddenCount: number;

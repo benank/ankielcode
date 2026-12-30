@@ -80,6 +80,7 @@ import {
   ThreadListV2PendingRow,
   ThreadListV2Row,
   ThreadListV2SettledShelfHeader,
+  ThreadListV2ChildToggle,
   ThreadListV2ShowMoreRow,
   ThreadListV2SnoozedShelfHeader,
   ThreadListV2ProjectFolderHeader,
@@ -445,9 +446,11 @@ export function HomeScreen(props: HomeScreenProps) {
     items: threadListV2Items,
     contentOnlyThreadKeys,
     olderSettledShelf,
+    toggleChildren,
   } = useThreadListV2({
     threads: props.threads,
     tree: threadTree,
+    selectedChildKey: selectedThreadKey,
     pendingTasks: props.pendingTasks,
     environmentId: props.selectedEnvironmentId,
     projectRefs: v2ScopedProjectGroup === null ? null : v2ScopedProjectGroup.projectRefs,
@@ -529,6 +532,15 @@ export function HomeScreen(props: HomeScreenProps) {
           onSwipeableWillOpen={handleSwipeableWillOpen}
           simultaneousSwipeGesture={homeScrollGesture}
           activationKey={item.key}
+        />
+      );
+    }
+    if (item.type === "v2-child-toggle") {
+      return (
+        <ThreadListV2ChildToggle
+          expanded={item.expanded}
+          sidebar={sidebarSurface}
+          onPress={() => toggleChildren(item.rootKey)}
         />
       );
     }

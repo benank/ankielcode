@@ -1,3 +1,4 @@
+import "~/index.css";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeProjectRef } from "@ankielcode/client-runtime/environment";
 import { ORCHESTRATION_V2_WS_METHODS, ThreadId, WS_METHODS } from "@ankielcode/contracts";
@@ -138,19 +139,24 @@ it("a new draft does not load its reserved thread before the server lists it", a
   expect(threadRequests).toEqual([]);
 });
 
-it("the sidebar moves a subagent above its siblings when it becomes active again", async () => {
+it("the sidebar reveals recent children and moves streaming work without opening it", async () => {
+  await page.viewport(1200, 800);
+  const now = DateTime.makeUnsafe("2026-03-17T19:30:00.000Z");
+  using _clock = vi.spyOn(Date, "now").mockReturnValue(DateTime.toEpochMillis(now));
   const parent = threadWithHistory("agent-parent", 1);
-  const older = {
-    ...threadWithHistory("older-agent", 1),
+  const recent = Array.from({ length: 6 }, (_, i) => ({
+    ...threadWithHistory(`recent-${i}`, 1),
     providerSubagentOf: parent.id,
-    createdAt: DateTime.makeUnsafe("2026-03-17T19:13:00.000Z"),
-  };
-  const newer = {
-    ...threadWithHistory("newer-agent", 1),
+    createdAt: DateTime.subtract(now, { minutes: i + 1 }),
+  }));
+  const history = threadWithHistory("working", 1);
+  const active = {
+    ...history,
     providerSubagentOf: parent.id,
-    createdAt: DateTime.makeUnsafe("2026-03-17T19:14:00.000Z"),
+    createdAt: DateTime.subtract(now, { hours: 2 }),
+    runs: [{ ...history.runs[0]!, status: "running" as const, completedAt: null }],
   };
-  using _environment = installFakeEnvironment([parent, older, newer]);
+  using _environment = installFakeEnvironment([parent, active, ...recent]);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -163,16 +169,18 @@ it("the sidebar moves a subagent above its siblings when it becomes active again
     // AppRoot brings its own router.
     router: false,
   });
-  const sidebarAgentTitles = () =>
-    [
-      ...document.querySelectorAll(
-        `[data-sidebar-title="${older.title}"], [data-sidebar-title="${newer.title}"]`,
-      ),
-    ].map((row) => row.getAttribute("data-sidebar-title"));
-
-  await vi.waitFor(() => expect(sidebarAgentTitles()).toEqual([newer.title, older.title]));
-  publishFakeThreadUpdate({ ...older, updatedAt: DateTime.add(newer.createdAt, { minutes: 1 }) });
-  await vi.waitFor(() => expect(sidebarAgentTitles()).toEqual([older.title, newer.title]));
+  await expect.element(page.getByTestId("composer-editor")).toBeVisible();
+  const titles = () =>
+    [...document.querySelectorAll('[data-testid="sidebar-row-child"]')].map((row) =>
+      row.getAttribute("data-sidebar-title"),
+    );
+  const names = recent.map((child) => child.title);
+  await vi.waitFor(() => expect(titles()).toEqual([...names.slice(0, 5), active.title]));
+  await page.getByRole("button", { name: "Show more", exact: true }).click();
+  await vi.waitFor(() => expect(titles()).toEqual([...names, active.title]));
+  await page.getByRole("button", { name: "Show less", exact: true }).click();
+  publishFakeThreadUpdate({ ...active, updatedAt: now });
+  await vi.waitFor(() => expect(titles()).toEqual([active.title, ...names.slice(0, 5)]));
 });
 
 it("a failed image-only first send of a new thread keeps the new draft", async () => {

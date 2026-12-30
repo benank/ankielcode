@@ -1,5 +1,6 @@
 import type { ProjectThreadAwarenessV2Input } from "@ankielcode/shared/agentAwareness";
 import {
+  CHILD_THREAD_INACTIVITY_MS,
   applyOrchestrationV2ThreadVisit,
   isOrchestrationV2WorkActive,
 } from "@ankielcode/contracts";
@@ -509,6 +510,7 @@ export interface ActiveShellIndexEntry extends Pick<
 > {
   /** False only when no run, request, work item, or watch can make the shell live. */
   readonly mayBeLive: boolean;
+  readonly recentOrUnreadChild: boolean;
 }
 
 /** What thread listings filter and order an active thread by, without building its shell. */
@@ -9461,6 +9463,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       "INDEXED BY orchestration_v2_projection_turn_items_shell_pending_idx",
     );
     const listActiveShellIndex = Effect.fn("ProjectionStore.listActiveShellIndex")(function* () {
+      const cutoff = DateTime.formatIso(
+        DateTime.subtract(yield* DateTime.now, { milliseconds: CHILD_THREAD_INACTIVITY_MS }),
+      );
       const rows = yield* sql<{
         readonly thread_id: string;
         readonly project_id: string;
@@ -9474,6 +9479,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         readonly pin_order_key: string | null;
         readonly snoozed_until: string | null;
         readonly may_be_live: number;
+        readonly recent_or_unread_child: number;
       }>`
         SELECT
           t.thread_id,
@@ -9487,6 +9493,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           ${indexedField("$.pinnedAt")} AS pinned_at,
           ${indexedField("$.pinOrderKey")} AS pin_order_key,
           ${indexedField("$.snoozedUntil")} AS snoozed_until,
+          -- Only older children with a run need a visit lookup. Native agents without
+          -- a run and top-level threads keep the covering index path.
+          CASE WHEN ${indexedField("$.lineage.relationshipToParent")} = 'subagent'
+            THEN CASE WHEN t.updated_at > ${cutoff} THEN 1 ELSE EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runs r
+              WHERE r.run_id = ${presentedShellRunId(sql.literal("t.thread_id"))}
+                AND (r.completed_at > ${cutoff} OR r.status = 'failed'
+                  OR r.completed_at > json_extract(t.payload_json, '$.lastVisitedAt'))
+            ) END
+            ELSE 0 END AS recent_or_unread_child,
           -- A superset of isLiveSubagentShell. Each source is one list for the whole read,
           -- so finished threads cost no lookups.
           (
@@ -9532,6 +9548,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         pinOrderKey: row.pin_order_key,
         snoozedUntil: row.snoozed_until === null ? null : DateTime.makeUnsafe(row.snoozed_until),
         mayBeLive: row.may_be_live === 1,
+        recentOrUnreadChild: row.recent_or_unread_child === 1,
       }));
     }, Effect.mapError(shellSnapshotReadError));
 

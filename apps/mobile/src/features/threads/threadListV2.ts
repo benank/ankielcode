@@ -18,7 +18,7 @@ import {
 } from "@ankielcode/client-runtime/state/thread-read";
 import type { EnvironmentThreadShell } from "@ankielcode/client-runtime/state/shell";
 import type {
-  buildThreadNavigationTree,
+  visibleThreadNavigationTree,
   ThreadNavigationBranch,
 } from "@ankielcode/client-runtime/state/threads";
 import { resolveThreadProviderStack } from "@ankielcode/client-runtime/state/models";
@@ -341,7 +341,7 @@ export interface ThreadListV2Item {
   readonly branch?: ThreadNavigationBranch;
 }
 
-export type ThreadListV2Tree = ReturnType<typeof buildThreadNavigationTree<EnvironmentThreadShell>>;
+export type ThreadListV2Tree = ReturnType<typeof visibleThreadNavigationTree>;
 
 export interface ThreadListV2Layout {
   readonly items: ThreadListV2Item[];
@@ -421,7 +421,15 @@ export interface ThreadListV2ProjectFolderListItem {
   readonly hiddenStatus: ThreadPixelKind | null;
 }
 
+interface ChildToggleItem {
+  readonly type: "v2-child-toggle";
+  readonly key: string;
+  readonly rootKey: string;
+  readonly expanded: boolean;
+}
+
 export type ThreadListV2ListItem =
+  | ChildToggleItem
   | ThreadListV2ProjectFolderListItem
   | ThreadListV2ThreadListItem
   | ThreadListV2PendingListItem
@@ -433,6 +441,7 @@ export function isThreadListV2ListItem(value: {
   readonly type: string;
 }): value is ThreadListV2ListItem {
   return (
+    value.type === "v2-child-toggle" ||
     value.type === "v2-thread" ||
     value.type === "v2-project-folder" ||
     value.type === "v2-pending" ||
@@ -466,6 +475,12 @@ export function threadListV2ListItemsAreEqual(
         previous.canMoveUp === item.canMoveUp &&
         previous.canMoveDown === item.canMoveDown &&
         previous.inFolder === item.inFolder
+      );
+    case "v2-child-toggle":
+      return (
+        previous.type === item.type &&
+        previous.key === item.key &&
+        previous.expanded === item.expanded
       );
     case "v2-project-folder":
       return (
@@ -665,7 +680,8 @@ export function buildThreadListV2ListItems(input: {
     ? result.flatMap<ThreadListV2ListItem>((entry) => {
         if (entry.type !== "v2-thread") return [entry];
         const { thread } = entry.item;
-        const children = input.tree?.rowsByRoot.get(`${thread.environmentId}:${thread.id}`);
+        const rootKey = `${thread.environmentId}:${thread.id}`;
+        const children = input.tree?.rowsByRoot.get(rootKey);
         return children
           ? [
               entry,
@@ -680,6 +696,16 @@ export function buildThreadListV2ListItems(input: {
                   isLast: false,
                 }),
               ),
+              ...(input.tree?.overflowRoots.has(rootKey)
+                ? [
+                    {
+                      type: "v2-child-toggle" as const,
+                      key: `v2-child-toggle:${rootKey}`,
+                      rootKey,
+                      expanded: input.tree.expandedRoots.has(rootKey),
+                    },
+                  ]
+                : []),
             ]
           : [entry];
       })

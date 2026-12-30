@@ -9,12 +9,17 @@ import type {
   ThreadId,
 } from "@ankielcode/contracts";
 import {
+  CHILD_THREAD_INACTIVITY_MS,
+  childThreadActivityMs,
   isListedThreadLineage,
   isProviderNativeSubagentThread,
   OrchestrationV2ThreadShell,
 } from "@ankielcode/contracts";
 import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
+import { deadlineAfter, deadlineStore, toServerClock } from "../clock.ts";
+import { threadHasUnseenCompletion } from "./threadReadState.ts";
+import { hasUnseenRunFailure } from "./threadSettled.ts";
 import { scopedThreadKey } from "../environment/scoped.ts";
 
 import type { EnvironmentThreadShell, PendingSubagentRequest } from "./models.ts";
@@ -48,9 +53,7 @@ const EMPTY_THREAD_REFS_BY_PROJECT: ReadonlyMap<
 // parent is no longer waiting on the answer, so it stops counting as input.
 // The activity run stays set when a follow-up is queued behind a blocked run;
 // older servers omit it, so fall back to the latest run's status.
-const isChildRunLive = (
-  thread: Pick<OrchestrationV2ThreadShell, "activityRunStatus" | "status">,
-) =>
+const isChildRunLive = (thread: Pick<OrchestrationV2ThreadShell, "activityRunStatus" | "status">) =>
   thread.activityRunStatus !== undefined
     ? thread.activityRunStatus !== null
     : thread.status === "preparing" ||
@@ -68,66 +71,152 @@ export interface ThreadNavigationBranch {
   readonly depth: number;
 }
 
-export function buildThreadNavigationTree<
-  T extends Pick<
-    EnvironmentThreadShell,
-    "id" | "environmentId" | "lineage" | "archivedAt" | "updatedAt"
-  >,
->(threads: readonly T[]) {
-  const byKey = new Map<string, T>();
-  for (const thread of threads) {
-    if (thread.archivedAt === null) {
-      byKey.set(
-        scopedThreadKey({ environmentId: thread.environmentId, threadId: thread.id }),
-        thread,
-      );
-    }
-  }
-  const childrenByParent = new Map<string, Array<{ key: string; thread: T }>>();
+interface NavigationChild {
+  readonly key: string;
+  readonly thread: EnvironmentThreadShell;
+  readonly parentKey: string;
+  readonly activityMs: number;
+  readonly expired: boolean;
+}
+
+function childNeedsAttention(thread: EnvironmentThreadShell) {
+  return (
+    threadRuntimeIsActive(thread.runtime) ||
+    thread.runtime?.status === "idle" ||
+    thread.subagentTurnActive ||
+    thread.hasPendingApprovals ||
+    thread.hasPendingUserInput ||
+    thread.pendingSubagentRequest != null
+  );
+}
+
+export function buildThreadNavigationTree(
+  threads: readonly EnvironmentThreadShell[],
+  nowMs: number,
+) {
+  const childrenByParent = new Map<string, NavigationChild[]>();
   const roots: string[] = [];
-  for (const [key, thread] of byKey) {
-    const { lineage } = thread;
-    const listed = isListedThreadLineage(lineage);
-    const parent =
-      listed || lineage.parentThreadId === null
-        ? null
-        : { environmentId: thread.environmentId, threadId: lineage.parentThreadId };
-    const parentKey = parent === null ? null : scopedThreadKey(parent);
-    if (parentKey !== null && byKey.has(parentKey)) {
-      const child = { key, thread };
-      const siblings = childrenByParent.get(parentKey);
-      if (siblings === undefined) childrenByParent.set(parentKey, [child]);
-      else siblings.push(child);
-    } else if (listed) {
+  let nextExpiry = Infinity;
+  for (const thread of threads) {
+    if (thread.archivedAt !== null) continue;
+    const { lineage, environmentId } = thread;
+    const key = scopedThreadKey({ environmentId, threadId: thread.id });
+    if (isListedThreadLineage(lineage)) {
       roots.push(key);
+      continue;
     }
+    if (lineage.parentThreadId === null) continue;
+    const parentKey = scopedThreadKey({ environmentId, threadId: lineage.parentThreadId });
+    const active = childNeedsAttention(thread);
+    const activityMs = childThreadActivityMs(thread.source);
+    const expiry = activityMs + CHILD_THREAD_INACTIVITY_MS - toServerClock(environmentId, 0);
+    if (!active && expiry > nowMs) nextExpiry = Math.min(nextExpiry, expiry);
+    const child = {
+      key,
+      thread,
+      activityMs,
+      expired: expiry <= nowMs,
+      parentKey,
+    };
+    const siblings = childrenByParent.get(parentKey);
+    if (siblings === undefined) childrenByParent.set(parentKey, [child]);
+    else siblings.push(child);
   }
 
-  const rowsByRoot = new Map<
-    string,
-    ReadonlyArray<{ key: string; thread: T; branch: ThreadNavigationBranch }>
-  >();
+  const rowsByRoot = new Map<string, readonly NavigationChild[]>();
   const rootByChild = new Map<string, string>();
   for (const root of roots) {
     if (!childrenByParent.has(root)) continue;
-    const rows: Array<{ key: string; thread: T; branch: ThreadNavigationBranch }> = [];
-    const visit = (parentKey: string, depth: number) => {
+    const rows: NavigationChild[] = [];
+    const visit = (parentKey: string) => {
       const children = childrenByParent.get(parentKey);
       if (children === undefined) return;
-      children.sort(
-        (a, b) =>
-          b.thread.updatedAt.localeCompare(a.thread.updatedAt) || a.key.localeCompare(b.key),
-      );
       for (const child of children) {
         rootByChild.set(child.key, root);
-        rows.push({ ...child, branch: { parentKey, depth } });
-        visit(child.key, Math.min(depth + 1, 4));
+        rows.push(child);
+        visit(child.key);
       }
     };
-    visit(root, 1);
-    rowsByRoot.set(root, rows);
+    visit(root);
+    rowsByRoot.set(root, rows.sort(byChildActivity));
   }
-  return { rowsByRoot, rootByChild };
+  return { rowsByRoot, rootByChild, nextExpiry };
+}
+
+function byChildActivity(a: NavigationChild, b: NavigationChild) {
+  return b.activityMs - a.activityMs || a.key.localeCompare(b.key);
+}
+
+const RECENT_CHILD_LIMIT = 5;
+
+export function visibleThreadNavigationTree(
+  tree: ReturnType<typeof buildThreadNavigationTree>,
+  expandedRoots: ReadonlySet<string>,
+  selectedKey: string | null,
+  localVisits?: Readonly<Record<string, string>>,
+) {
+  type VisibleChild = NavigationChild & { readonly branch: ThreadNavigationBranch };
+  const rowsByRoot = new Map<string, readonly VisibleChild[]>();
+  const overflowRoots = new Set<string>();
+  for (const [root, rows] of tree.rowsByRoot) {
+    const byKey = new Map(rows.map((row) => [row.key, row]));
+    const keep = new Set<string>();
+    const recent: NavigationChild[] = [];
+    for (const row of rows) {
+      const { key, thread } = row;
+      const visit = localVisits?.[key];
+      const read =
+        thread.lastVisitedAt === undefined && visit !== undefined
+          ? { ...thread, lastVisitedAt: visit }
+          : thread;
+      if (
+        childNeedsAttention(thread) ||
+        threadHasUnseenCompletion(read) ||
+        hasUnseenRunFailure(read)
+      ) {
+        keep.add(key);
+      } else if (!row.expired || key === selectedKey) {
+        recent.push(row);
+      }
+    }
+    if (recent.length > RECENT_CHILD_LIMIT) {
+      overflowRoots.add(root);
+      if (!expandedRoots.has(root)) {
+        const selected = recent.find((row) => row.key === selectedKey);
+        recent.length = RECENT_CHILD_LIMIT;
+        if (selected && !recent.includes(selected)) recent[RECENT_CHILD_LIMIT - 1] = selected;
+      }
+    }
+    for (const row of recent) keep.add(row.key);
+    if (keep.size === 0) continue;
+    // Walk through hidden ancestors so keyboard navigation and indentation
+    // both follow the nearest visible parent. Siblings already arrive newest first.
+    const children = new Map<string, NavigationChild[]>();
+    for (const row of rows) {
+      if (!keep.has(row.key)) continue;
+      let parent = row.parentKey;
+      while (parent !== root && !keep.has(parent)) parent = byKey.get(parent)?.parentKey ?? root;
+      const siblings = children.get(parent);
+      if (siblings) siblings.push(row);
+      else children.set(parent, [row]);
+    }
+    const visible: VisibleChild[] = [];
+    const append = (parentKey: string, depth: number) => {
+      for (const row of children.get(parentKey) ?? []) {
+        visible.push({ ...row, branch: { parentKey, depth } });
+        append(row.key, Math.min(depth + 1, 4));
+      }
+    };
+    append(root, 1);
+    rowsByRoot.set(root, visible);
+  }
+  return { ...tree, rowsByRoot, overflowRoots, expandedRoots };
+}
+
+export function toggleChildThreads(previous: ReadonlySet<string>, key: string) {
+  const next = new Set(previous);
+  if (!next.delete(key)) next.add(key);
+  return next;
 }
 
 // Shelves and project scopes reveal the top-level row when one of its descendants opens.
@@ -737,6 +826,47 @@ export function createEnvironmentThreadShellAtoms(input: {
     return next;
   }).pipe(Atom.withLabel("environment-quiet-thread-shell-list"));
 
+  const navigationBaseAtom = Atom.make((get) => {
+    const tree = buildThreadNavigationTree(get(quietThreadShellsAtom), deadlineAfter(0));
+    if (Number.isFinite(tree.nextExpiry)) {
+      const deadline = deadlineStore(tree.nextExpiry);
+      get.addFinalizer(deadline.subscribe(() => get.refreshSelf()));
+    }
+    return tree;
+  });
+
+  // Live ticks can reorder siblings. Keep the quiet shells and expiry timer
+  // intact, and only notify lists when a child actually moves.
+  let previousTree: ReturnType<typeof buildThreadNavigationTree> | undefined;
+  const threadNavigationTreeAtom = Atom.make((get) => {
+    const tree = get(navigationBaseAtom);
+    const previous = previousTree?.rootByChild === tree.rootByChild ? previousTree : undefined;
+    const rowsByRoot = new Map(tree.rowsByRoot);
+    let changed = false;
+    for (const [root, rows] of tree.rowsByRoot) {
+      if (rows.length < 2 || !rows.some((row) => threadRuntimeIsActive(row.thread.runtime)))
+        continue;
+      const ordered = rows
+        .map((row) => {
+          const { thread } = row;
+          if (!threadRuntimeIsActive(thread.runtime)) return row;
+          const live = get(
+            threadShellAtomFamily(
+              threadKey({ environmentId: thread.environmentId, threadId: thread.id }),
+            ),
+          );
+          return live ? { ...row, activityMs: childThreadActivityMs(live.source) } : row;
+        })
+        .sort(byChildActivity);
+      const old = previous?.rowsByRoot.get(root);
+      if (ordered.some((row, i) => row.key !== old?.[i]?.key)) changed = true;
+      rowsByRoot.set(root, ordered);
+    }
+    if (previous && !changed) return previous;
+    previousTree = { ...tree, rowsByRoot };
+    return previousTree;
+  }).pipe(Atom.withLabel("thread-navigation-tree"));
+
   let previousNavigationShells: ReadonlyArray<EnvironmentThreadShell> = [];
   const navigationThreadShellsAtom = Atom.make((get) => {
     const next: EnvironmentThreadShell[] = [];
@@ -770,6 +900,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     hiddenThreadKeysAtom,
     anyEnvironmentHidingAtom,
     quietThreadShellsAtom,
+    threadNavigationTreeAtom,
     navigationThreadShellsAtom,
     pendingSubagentRequestsAtom,
     threadShellsForProjectRefsAtom: (refs: ReadonlyArray<ScopedProjectRef>) =>
