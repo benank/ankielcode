@@ -18,7 +18,10 @@ class AnkielContextChip(
   fontSize: Float,
   private val color: Int,
   maximumWidth: Float,
-  density: Float
+  density: Float,
+  private val pixelFrames: List<String> = emptyList(),
+  private val pixelStart: Long? = null,
+  private val invalidate: (Long) -> Unit = {}
 ) {
   /** What the chip says: its name, the size beside it, and the glyph that leads it. */
   data class Content(
@@ -51,7 +54,7 @@ class AnkielContextChip(
     }
   }
   private val padding = density * 5
-  private val iconSlot = if (iconUri.isEmpty()) 0f else em * 1.25f
+  private val iconSlot = if (iconUri.isEmpty() && pixelFrames.isEmpty()) 0f else em * 1.25f
   val width = ceil(
     min(
       maximumWidth.coerceAtLeast(em * 3),
@@ -69,7 +72,27 @@ class AnkielContextChip(
   fun draw(canvas: Canvas, x: Float, y: Float) {
     canvas.save()
     canvas.translate(x, y)
-    AnkielChipIcons.cached(iconUri)?.let {
+    if (pixelFrames.isNotEmpty() && pixelStart != null) {
+      val elapsed = android.os.SystemClock.uptimeMillis() - pixelStart
+      val last = pixelFrames.lastIndex
+      val animated = android.os.Build.VERSION.SDK_INT < 26 || android.animation.ValueAnimator.areAnimatorsEnabled()
+      val tick = if (animated) minOf(elapsed / 80, last.toLong()).toInt() else last
+      val unit = em / 16
+      iconPaint.colorFilter = null
+      iconPaint.color = color
+      pixelFrames[tick].forEachIndexed { i, level ->
+        iconPaint.alpha = when (level) {
+          '3' -> 255
+          '2' -> 179
+          '1' -> 102
+          else -> 38
+        }
+        val left = padding + (i % 5 * 3 + 1) * unit
+        val top = (height - em) / 2 + (i / 5 * 3 + 1) * unit
+        canvas.drawRect(left, top, left + 2 * unit, top + 2 * unit, iconPaint)
+      }
+      if (tick < last) invalidate(80 - elapsed % 80)
+    } else AnkielChipIcons.cached(iconUri)?.let {
       val top = (height - em) / 2
       canvas.drawBitmap(it, null, RectF(padding, top, padding + em, top + em), iconPaint)
     }

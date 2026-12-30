@@ -317,7 +317,7 @@ final class HomeModel {
       guard !Task.isCancelled, generation == self.layoutGeneration else { return }
       if next != self.layout { self.layout = next }
       self.hasLaidOut = true
-      self.armSnoozeWake(next.nextSnoozeWakeAt)
+      self.armLayoutWake(next.nextLayoutAt)
       self.loadOlderPagesIfNeeded()
     }
   }
@@ -326,8 +326,7 @@ final class HomeModel {
     ThreadListLayout.build(input)
   }
 
-  /// Membership changes on time only when a snooze ends.
-  private func armSnoozeWake(_ date: Date?) {
+  private func armLayoutWake(_ date: Date?) {
     wakeTask?.cancel()
     guard let date else { return }
     wakeTask = Task {

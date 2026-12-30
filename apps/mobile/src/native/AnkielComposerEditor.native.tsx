@@ -21,6 +21,7 @@ import { Platform, StyleSheet } from "react-native";
 
 import {
   composerChipSizeSuffix,
+  swarmChipFrames,
   contextChipIcon,
   contextChipAccent,
   contextChipPresentation,
@@ -197,10 +198,13 @@ export function ComposerEditor({
           token.type === "context" ? token.kind : token.type,
           record,
         );
-        const icon = contextChipIcon(
-          presentation,
-          token.type === "mention" ? token.value : contextRecordFileName(record),
-        );
+        const icon =
+          token.type === "swarm"
+            ? null
+            : contextChipIcon(
+                presentation,
+                token.type === "mention" ? token.value : contextRecordFileName(record),
+              );
         return {
           // Android taps only known token types; a model chip opens like a skill chip.
           type:
@@ -230,8 +234,9 @@ export function ComposerEditor({
                       ? token.value
                       : basename(token.value).normalize("NFC"),
           detail: token.type === "context" ? composerChipSizeSuffix(record) : "",
-          iconUri: model ? modelChipIconUri(model) : contextChipIconUri(icon),
-          tintsIcon: model ? modelChipIcon(model).tintsIcon : icon.kind === "chip",
+          pixelFrames: token.type === "swarm" ? swarmChipFrames : undefined,
+          iconUri: model ? modelChipIconUri(model) : icon ? contextChipIconUri(icon) : null,
+          tintsIcon: model ? modelChipIcon(model).tintsIcon : icon?.kind === "chip",
         };
       }),
     );

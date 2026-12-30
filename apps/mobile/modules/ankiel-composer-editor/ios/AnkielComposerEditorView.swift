@@ -7,6 +7,7 @@ private struct ComposerTokenPayload: Decodable, Equatable {
   let source: String
   let label: String
   let iconUri: String?
+  let pixelFrames: [String]?
   let accent: String?
   let tintsIcon: Bool?
   let detail: String?
@@ -497,6 +498,7 @@ public final class AnkielComposerEditorView: ExpoView, UITextViewDelegate, UITex
   private let textView = ComposerTextView(usingTextLayoutManager: false)
   private let placeholderLabel = UILabel()
   private var value = ""
+  private var pixelStart: CFTimeInterval?
   private var tokensJson = "[]"
   private var tokens: [ComposerTokenPayload] = []
   private var requestedSelection: ComposerSelectionPayload?
@@ -766,6 +768,11 @@ public final class AnkielComposerEditorView: ExpoView, UITextViewDelegate, UITex
       // offsets, and Undo restores the chip it removed. A rebuild there makes iOS autocorrect
       // behind the caret, and replacing the text drops UIKit's Redo.
       tokensNeedRebuild = tokensNeedRebuild || !nextTokens.elementsEqual(renderedChipTokens(), by: { $0.rendersLike($1) })
+      if nextTokens.contains(where: { $0.pixelFrames != nil }) {
+        pixelStart = pixelStart ?? CACurrentMediaTime()
+      } else {
+        pixelStart = nil
+      }
       tokens = nextTokens
     }
     let previousSelection = sourceSelection()
@@ -1071,25 +1078,48 @@ public final class AnkielComposerEditorView: ExpoView, UITextViewDelegate, UITex
     let icon = token.iconUri.flatMap(iconImage(for:)).map {
       token.tintsIcon == true ? Self.tinted($0, color: color) : $0
     }
-    let image = renderChip(
-      label: token.label,
-      detail: token.detail,
-      icon: icon,
-      color: color,
-      font: chipFont
-    )
+    let frames = token.pixelFrames ?? []
+    let last = frames.count - 1
+    let first = UIAccessibility.isReduceMotionEnabled ? last : min(last, Int((CACurrentMediaTime() - (pixelStart ?? 0)) / 0.08))
+    func chip(_ tick: Int) -> UIImage {
+      let glyph = tick < 0 ? icon : Self.pixelIcon(frames[tick], color: color)
+      return renderChip(label: token.label, detail: token.detail, icon: glyph, color: color, font: chipFont)
+    }
+    let image = chip(first)
     let attachment = ComposerTextAttachment(
       token: token,
       image: image,
       size: image.size,
       baselineOffset: chipFont.ascender - image.size.height
     )
+    if first < last {
+      for tick in (first + 1)...last {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08 * Double(tick - first)) { [weak textView, weak attachment] in
+          guard let textView, let attachment else { return }
+          textView.textStorage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: textView.textStorage.length)) { value, range, stop in
+            guard value as? ComposerTextAttachment === attachment else { return }
+            attachment.image = chip(tick)
+            textView.layoutManager.invalidateDisplay(forCharacterRange: range)
+            stop.pointee = true
+          }
+        }
+      }
+    }
     let attributedAttachment = NSMutableAttributedString(attachment: attachment)
     attributedAttachment.addAttributes(
       baseAttributes(),
       range: NSRange(location: 0, length: attributedAttachment.length)
     )
     return attributedAttachment
+  }
+
+  private static func pixelIcon(_ frame: String, color: UIColor) -> UIImage {
+    UIGraphicsImageRenderer(size: CGSize(width: 16, height: 16)).image { _ in
+      for (i, level) in frame.enumerated() {
+        color.withAlphaComponent(level == "3" ? 1 : level == "2" ? 0.7 : level == "1" ? 0.4 : 0.15).setFill()
+        UIRectFill(CGRect(x: i % 5 * 3 + 1, y: i / 5 * 3 + 1, width: 2, height: 2))
+      }
+    }
   }
 
   private func renderChip(

@@ -82,6 +82,9 @@ export function SwarmRow({
     return { thread, ref, status, active: scopedThreadKey(ref) === activeKey, ...info };
   });
   const done = workers.filter((worker) => worker.status === "done").length;
+  const finished = workers.every(({ status }) =>
+    ["done", "stopped", "failed", "limited"].includes(status),
+  );
   const attention = workers.some((worker) =>
     ["limited", "failed", "approval", "input"].includes(worker.status),
   );
@@ -101,7 +104,7 @@ export function SwarmRow({
             workers.some((w) => w.active) && "bg-sidebar-row-active",
           )}
         >
-          <PixelStatus key={String(open)} kind="swarm" />
+          {!finished && <PixelStatus kind="swarmLoop" />}
           <span>{label}</span>
           {attention && <CircleAlertIcon className="size-3.5 text-warning" />}
           <span className="ms-auto text-xs text-sidebar-muted-foreground tabular-nums">

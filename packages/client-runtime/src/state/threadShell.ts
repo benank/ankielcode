@@ -91,6 +91,8 @@ function childNeedsAttention(thread: EnvironmentThreadShell) {
   );
 }
 
+const SWARM_RETENTION_MS = 30 * 60 * 1000;
+
 export function buildThreadNavigationTree(
   threads: readonly EnvironmentThreadShell[],
   nowMs: number,
@@ -98,6 +100,7 @@ export function buildThreadNavigationTree(
   const childrenByParent = new Map<string, NavigationChild[]>();
   const roots: string[] = [];
   let nextExpiry = Infinity;
+  const swarmDeadlines = new Map<string, number>();
   for (const thread of threads) {
     if (thread.archivedAt !== null) continue;
     const { lineage, environmentId } = thread;
@@ -110,13 +113,21 @@ export function buildThreadNavigationTree(
     const parentKey = scopedThreadKey({ environmentId, threadId: lineage.parentThreadId });
     const active = childNeedsAttention(thread);
     const activityMs = childThreadActivityMs(thread.source);
-    const expiry = activityMs + CHILD_THREAD_INACTIVITY_MS - toServerClock(environmentId, 0);
-    if (!active && expiry > nowMs) nextExpiry = Math.min(nextExpiry, expiry);
+    const expiry = lineage.swarm
+      ? !active && thread.latestRun?.completedAt
+        ? Date.parse(thread.latestRun.completedAt) + SWARM_RETENTION_MS
+        : Infinity
+      : activityMs + CHILD_THREAD_INACTIVITY_MS;
+    const localExpiry = expiry - toServerClock(environmentId, 0);
+    if (lineage.swarm) {
+      const id = environmentId + ":" + lineage.swarm.runId;
+      swarmDeadlines.set(id, Math.max(swarmDeadlines.get(id) ?? 0, localExpiry));
+    } else if (!active && localExpiry > nowMs) nextExpiry = Math.min(nextExpiry, localExpiry);
     const child = {
       key,
       thread,
       activityMs,
-      expired: expiry <= nowMs,
+      expired: localExpiry <= nowMs,
       parentKey,
     };
     const siblings = childrenByParent.get(parentKey);
@@ -124,6 +135,9 @@ export function buildThreadNavigationTree(
     else siblings.push(child);
   }
 
+  for (const deadline of swarmDeadlines.values()) {
+    if (deadline > nowMs) nextExpiry = Math.min(nextExpiry, deadline);
+  }
   const rowsByRoot = new Map<string, readonly NavigationChild[]>();
   const rootByChild = new Map<string, string>();
   for (const root of roots) {
@@ -182,7 +196,7 @@ export function visibleThreadNavigationTree(
       const swarm = thread.lineage.swarm;
       if (swarm) {
         const groupKey = representative.get(swarm.runId);
-        if (groupKey) keep.add(groupKey);
+        if (groupKey && !row.expired) keep.add(groupKey);
         continue;
       }
       const visit = localVisits?.[key];

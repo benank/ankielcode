@@ -200,6 +200,7 @@ nonisolated final class ComposerChipAttachment: NSTextAttachment {
 }
 
 final class ComposerUITextView: UITextView {
+  private var swarmStart: CFTimeInterval?
   var onSubmit: (() -> Void)?
   var suggestionKeys: ComposerSuggestionKeys?
   var modelLabels: [String: String] = [:]
@@ -416,6 +417,11 @@ final class ComposerUITextView: UITextView {
   func resetTypingAttributes() { typingAttributes = baseAttributes }
 
   func render(_ source: String, tokens: [ComposerInlineToken]) {
+    if tokens.contains(where: { $0.kind == .swarm }) {
+      swarmStart = swarmStart ?? CACurrentMediaTime()
+    } else {
+      swarmStart = nil
+    }
     let ns = source as NSString
     let result = NSMutableAttributedString()
     var cursor = 0
@@ -446,9 +452,9 @@ final class ComposerUITextView: UITextView {
     let font = Typography.uiFont(.body, traits: traitCollection)
     let chipFont = Typography.uiFont(size: font.pointSize, weight: .medium)
     let label: String
-    let symbol: String
+    let symbol: String?
     switch token.kind {
-    case .swarm: (label, symbol) = (String(localized: "Swarm \(Int(token.value) ?? 10)"), "person.3")
+    case .swarm: (label, symbol) = (String(localized: "Swarm \(Int(token.value) ?? 10)"), nil)
     case .skill: (label, symbol) = (token.value, "sparkles")
     case .model: (label, symbol) = (modelLabels[token.value] ?? token.value, "cpu")
     case .mention: (label, symbol) = (ComposerInlineTokens.displayName(token.value), token.value.hasSuffix("/") ? "folder" : "doc.text")
@@ -456,17 +462,36 @@ final class ComposerUITextView: UITextView {
     let purple = traitCollection.userInterfaceStyle == .dark
       ? UIColor(red: 0.80, green: 0.70, blue: 1, alpha: 1)
       : UIColor(red: 0.41, green: 0.18, blue: 0.78, alpha: 1)
-    let image = Self.renderChip(
-      label: label, symbol: symbol, font: chipFont, traits: traitCollection, maxWidth: max(120, bounds.width - 8),
-      accent: token.kind == .swarm ? purple : nil)
-    let attachment = ComposerChipAttachment(token: token, image: image, baselineOffset: chipFont.descender - 1)
+    let traits = traitCollection
+    let width = max(120, bounds.width - 8)
+    func frame(_ tick: Int) -> UIImage {
+      Self.renderChip(label: label, symbol: symbol, font: chipFont, traits: traits, maxWidth: width,
+        accent: token.kind == .swarm ? purple : nil, tick: tick)
+    }
+    let first = swarmStart.map { min(9, Int((CACurrentMediaTime() - $0) / 0.08)) } ?? 9
+    let tick = UIAccessibility.isReduceMotionEnabled ? 9 : first
+    let attachment = ComposerChipAttachment(token: token, image: frame(tick), baselineOffset: chipFont.descender - 1)
+    if token.kind == .swarm, tick < 9 {
+      Task { @MainActor [weak self, weak attachment] in
+        for step in (tick + 1)...9 {
+          try? await Task.sleep(for: .milliseconds(80))
+          guard let self, let attachment else { return }
+          attachment.image = frame(step)
+          self.textStorage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: self.textStorage.length)) { value, range, stop in
+            guard value as? ComposerChipAttachment === attachment else { return }
+            self.layoutManager.invalidateDisplay(forCharacterRange: range)
+            stop.pointee = true
+          }
+        }
+      }
+    }
     attachment.accessibilityLabel = label
     let string = NSMutableAttributedString(attachment: attachment)
     string.addAttributes(baseAttributes, range: NSRange(location: 0, length: string.length))
     return string
   }
 
-  static func renderChip(label: String, symbol: String, font: UIFont, traits: UITraitCollection, maxWidth: CGFloat, accent: UIColor?) -> UIImage {
+  static func renderChip(label: String, symbol: String?, font: UIFont, traits: UITraitCollection, maxWidth: CGFloat, accent: UIColor?, tick: Int) -> UIImage {
     let text = accent ?? UIColor(Palette.textPrimary).resolvedColor(with: traits)
     let fill = accent?.withAlphaComponent(0.10) ?? UIColor(Palette.fill).resolvedColor(with: traits)
     let iconColor = accent ?? UIColor(Palette.textSecondary).resolvedColor(with: traits)
@@ -481,7 +506,7 @@ final class ComposerUITextView: UITextView {
     let size = CGSize(width: ceil(horizontal * 2 + iconSide + gap + labelWidth), height: height)
     let format = UIGraphicsImageRendererFormat.preferred()
     format.opaque = false
-    let icon = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: iconSide, weight: .medium))?
+    let icon = symbol.flatMap { UIImage(systemName: $0, withConfiguration: UIImage.SymbolConfiguration(pointSize: iconSide, weight: .medium)) }?
       .withTintColor(iconColor, renderingMode: .alwaysOriginal)
     return UIGraphicsImageRenderer(size: size, format: format).image { _ in
       fill.setFill()
@@ -489,6 +514,8 @@ final class ComposerUITextView: UITextView {
       if let icon {
         let iconSize = icon.size
         icon.draw(in: CGRect(x: horizontal + (iconSide - iconSize.width) / 2, y: (height - iconSize.height) / 2, width: iconSize.width, height: iconSize.height))
+      } else if symbol == nil {
+        SwarmPixels.draw(in: CGRect(x: horizontal, y: (height - iconSide) / 2, width: iconSide, height: iconSide), color: iconColor, tick: tick)
       }
       attributed.draw(in: CGRect(x: horizontal + iconSide + gap, y: (height - font.lineHeight) / 2, width: labelWidth, height: font.lineHeight))
     }

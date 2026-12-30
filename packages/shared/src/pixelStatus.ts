@@ -4,6 +4,7 @@
  */
 export type PixelStatusKind =
   | "swarm"
+  | "swarmLoop"
   | "working"
   | "thinking"
   | "waiting"
@@ -334,6 +335,7 @@ const SWARM = sketch(12, (tick, dot) => {
 });
 
 export const PIXEL_ANIMATIONS: Record<PixelStatusKind, PixelAnimation> = {
+  swarmLoop: { frames: SWARM.slice(0, 8), durationMs: 640, iterations: "infinite", tone: "active" },
   swarm: { frames: SWARM, durationMs: 920, iterations: 1, tone: "active" },
   working: { frames: WORKING, durationMs: 1200, iterations: "infinite", tone: "active" },
   thinking: { frames: THINKING, durationMs: 900, iterations: "infinite", tone: "active" },

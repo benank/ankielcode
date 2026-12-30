@@ -52,6 +52,25 @@ import Testing
     layout.items.compactMap { if case .thread(let row) = $0 { row } else { nil } }
   }
 
+  @Test func completedSwarmExpiresTogether() throws {
+    let parent = try thread("parent")
+    let workers = try (0..<2).map { index in
+      try thread("child-\(index)") {
+        $0.lineage.rootThreadId = parent.id
+        $0.lineage.parentThreadId = parent.id
+        $0.lineage.relationshipToParent = .known(.subagent)
+        $0.lineage.swarm = .init(runId: "swarm", size: 2, index: index)
+        $0.latestRunId = "worker-\(index)"
+        $0.status = .known(.completed)
+        $0.latestRunCompletedAt = index == 0 ? at(10) : ts(Self.nowRaw)
+      }
+    }
+    let built = layout([parent] + workers)
+    #expect(rows(built).last?.swarmFinished == true)
+    #expect(built.nextLayoutAt == now.addingTimeInterval(1800))
+    #expect(rows(layout([parent] + workers) { $0.now = now.addingTimeInterval(1800) }).count == 1)
+  }
+
   // MARK: Status
 
   @Test func `presents thread waits as waiting while requests win`() throws {
@@ -201,7 +220,7 @@ import Testing
       },
     ])
     #expect(keys(built) == ["folder:env-1:project-1", "active", "woken", "shelf:snoozed"])
-    #expect(built.nextSnoozeWakeAt == ts("2026-06-03T09:00:00.000Z").date)
+    #expect(built.nextLayoutAt == ts("2026-06-03T09:00:00.000Z").date)
   }
 
   @Test func `a snoozed pinned thread returns to the pinned block on wake`() throws {

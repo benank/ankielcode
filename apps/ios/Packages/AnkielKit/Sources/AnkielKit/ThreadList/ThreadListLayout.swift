@@ -84,6 +84,7 @@ public struct ThreadRow: Sendable, Hashable, Identifiable {
   /// 0 for a listed thread; 1… for subagents and side chats under it.
   public var swarm: [ThreadRow] = []
   public var swarmSize: Int?
+  public var swarmFinished = false
   public var swarmActivity: [String] = []
   public var swarmStopped: Bool = false
   public var depth: Int
@@ -170,8 +171,8 @@ public struct ThreadListLayout: Sendable, Hashable {
   public var settledCount = 0
   /// Settled rows the shelf may list (before its limit).
   public var listedSettledCount = 0
-  /// Re-lay out here: a snooze ends.
-  public var nextSnoozeWakeAt: Date?
+  /// The next snooze or completed swarm to leave its current place in the list.
+  public var nextLayoutAt: Date?
   /// Any listed, unarchived thread in scope (for the empty states).
   public var hasAnyThreads = false
   /// Listed because their messages match the search.
@@ -258,8 +259,8 @@ public struct ThreadListLayout: Sendable, Hashable {
     for facts in listed {
       if ThreadRules.effectivelySnoozed(facts, now: now) {
         snoozed.append(facts)
-        if let wake = facts.snoozedUntil, wake < (layout.nextSnoozeWakeAt ?? .distantFuture) {
-          layout.nextSnoozeWakeAt = wake
+        if let wake = facts.snoozedUntil, wake < (layout.nextLayoutAt ?? .distantFuture) {
+          layout.nextLayoutAt = wake
         }
       } else if facts.isSettled {
         settled.append(facts)
@@ -396,7 +397,20 @@ public struct ThreadListLayout: Sendable, Hashable {
           if let swarm = child.facts.thread.lineage.swarm {
             guard shown.insert(swarm.runId).inserted else { return nil }
             entry.swarmSize = swarm.size
-            entry.swarm = (swarms[swarm.runId] ?? []).sorted {
+            let group = swarms[swarm.runId] ?? []
+            let completions = group.compactMap { member -> Date? in
+              switch ThreadRules.status(member.facts) {
+              case .ready, .limited, .failed: return member.facts.latestRun?.completedAt?.date
+              default: return nil
+              }
+            }
+            if completions.count == group.count, let last = completions.max() {
+              let expiry = last.addingTimeInterval(30 * 60)
+              guard expiry > now else { return nil }
+              layout.nextLayoutAt = min(layout.nextLayoutAt ?? .distantFuture, expiry)
+              entry.swarmFinished = true
+            }
+            entry.swarm = group.sorted {
               ($0.facts.thread.lineage.swarm?.index ?? 0) < ($1.facts.thread.lineage.swarm?.index ?? 0)
             }.map { row($0.facts, variant: .slim, snoozed: false, pinned: false, depth: 0, inFolder: true) }
           }

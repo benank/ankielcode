@@ -329,7 +329,8 @@ uses the selected provider's tools, permissions and usage allowance.
 Your current agent assigns distinct tasks and receives one combined report when the
 workers finish. Ask it to check a worker or to notify you at a milestone such as 50%.
 Open **Swarm** under the conversation to see recent activity and select a worker for
-its full chat. Workers share the checkout, so keep parallel edits in separate files.
+its full chat. When the workers finish, the icon disappears and the row stays available
+for 30 minutes. Hiding the row leaves the worker conversations intact. Workers share the checkout, so keep parallel edits in separate files.
 
 Send `/compact` in an existing conversation to reduce context usage when the
 provider supports it.

@@ -81,6 +81,12 @@ it("keeps the chip live when text is inserted before it", async () => {
   await userEvent.click(screen.getByRole("textbox"));
   await userEvent.keyboard("/swarm research");
   await expect.element(screen.getByRole("button", { name: /Swarm 10/ })).toBeVisible();
+  const strip = screen
+    .getByRole("button", { name: /Swarm 10/ })
+    .element()
+    .querySelector(".pixel-status-strip")!;
+  expect(getComputedStyle(strip).animationIterationCount).toBe("1");
+  expect(strip.getAnimations()[0]?.effect?.getTiming().iterations).toBe(1);
   await userEvent.keyboard("{Home}prefix ");
   await expect.element(screen.getByRole("button", { name: /Swarm 10/ })).toBeVisible();
   expect(screen.getByRole("status").element().textContent).toBe("prefix /swarm research");
@@ -187,7 +193,10 @@ it("shows all 50 worker chats in one overview with direct navigation", async () 
       />
     </ul>,
   );
-  await userEvent.click(screen.getByRole("button", { name: /Swarm 50/ }));
+  const row = screen.getByRole("button", { name: /Swarm 50/ });
+  const strip = row.element().querySelector(".pixel-status-strip")!;
+  expect(getComputedStyle(strip).animationIterationCount).toBe("infinite");
+  await userEvent.click(row);
   await page.viewport(1440, 900);
   const last = page.getByRole("button", { name: /Assignment 50/ });
   await expect.element(last).toBeVisible();
@@ -201,4 +210,22 @@ it("shows all 50 worker chats in one overview with direct navigation", async () 
     .toBeVisible();
   await userEvent.click(last);
   expect(selected).toBe("worker-49");
+  await screen.rerender(
+    <ul>
+      <SwarmRow
+        members={members.map((member) => ({
+          ...member,
+          runtime: null,
+          hasPendingApprovals: false,
+          latestRun: members[1]!.latestRun,
+        }))}
+        rowKey="row"
+        parentKey="root"
+        activeKey={null}
+        onSelect={() => {}}
+      />
+    </ul>,
+  );
+  await expect.element(row.getByText("50/50")).toBeVisible();
+  expect(row.element().querySelector(".pixel-status-strip")).toBeNull();
 });

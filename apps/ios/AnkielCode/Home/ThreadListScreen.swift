@@ -76,7 +76,7 @@ struct ThreadListScreen: View {
       switch item {
       case .thread(let row):
         if let size = row.swarmSize {
-          SwarmListRow(size: size, workers: row.swarm) { model.navigator.open($0) }
+          SwarmListRow(size: size, workers: row.swarm, finished: row.swarmFinished) { model.navigator.open($0) }
         } else {
           threadRow(row)
         }
@@ -456,41 +456,60 @@ private struct UndoNoticeView: View {
   }
 }
 
+enum SwarmPixels {
+  static func draw(in rect: CGRect, color: UIColor, tick: Int) {
+    let outer = [2, 3, 4, 9, 14, 19, 24, 23, 22, 21, 20, 15, 10, 5, 0, 1]
+    let inner = [7, 8, 13, 18, 17, 16, 11, 6]
+    let unit = rect.width / 16
+    func dot(_ cell: Int, _ opacity: CGFloat) {
+      color.withAlphaComponent(opacity).setFill()
+      UIRectFill(CGRect(x: rect.minX + CGFloat(cell % 5 * 3 + 1) * unit,
+        y: rect.minY + CGFloat(cell / 5 * 3 + 1) * unit, width: 2 * unit, height: 2 * unit))
+    }
+    dot(12, 1)
+    for wing in 0..<4 {
+      let phase = min(8, tick - wing % 2)
+      dot(outer[(wing * 4 + phase + 16) % 16], phase < 8 ? 1 : 0.7)
+      dot(inner[(wing * 2 + 1 + (8 - phase) / 2) % 8], phase < 6 ? 0.4 : 1)
+    }
+  }
+}
+
 private struct SwarmGlyph: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @State private var gathered = false
+  @State private var spinning = false
+  private static let glyph = UIGraphicsImageRenderer(size: CGSize(width: 16, height: 16)).image { _ in
+    SwarmPixels.draw(in: CGRect(x: 0, y: 0, width: 16, height: 16), color: .black, tick: 9)
+  }
 
   var body: some View {
-    ZStack {
-      ForEach(0..<4, id: \.self) { i in
-        Group {
-          Rectangle().frame(width: 2, height: 2).offset(y: -6).opacity(0.7)
-          Rectangle().frame(width: 2, height: 2).offset(x: 3, y: -3)
-        }
-        .rotationEffect(.degrees(Double(i * 90) + (gathered ? 180 : 0)))
-      }
-      Rectangle().frame(width: 2, height: 2)
-    }
-    .frame(width: 16, height: 16)
-    .foregroundStyle(StatusTone.active.color)
-    .onAppear {
-      withAnimation(reduceMotion ? nil : .easeOut(duration: 0.85)) { gathered = true }
-    }
-    .accessibilityHidden(true)
+    Image(uiImage: Self.glyph).renderingMode(.template)
+      .foregroundStyle(StatusTone.active.color)
+      .rotationEffect(.degrees(spinning && !reduceMotion ? 360 : 0))
+      .animation(reduceMotion ? nil : .linear(duration: 1.28).repeatForever(autoreverses: false), value: spinning)
+      .onAppear { spinning = true }
+      .accessibilityHidden(true)
   }
 }
 
 private struct SwarmListRow: View {
   let size: Int
   let workers: [ThreadRow]
+  let finished: Bool
   let open: (ThreadRef) -> Void
   @State private var presented = false
   @State private var selection: ThreadRef?
 
   var body: some View {
     Button { presented = true } label: {
-      Label { Text("Swarm \(size)") } icon: { SwarmGlyph() }
-        .padding(.leading, Spacing.lg)
+      HStack {
+        if !finished { SwarmGlyph() }
+        Text("Swarm \(size)")
+        Spacer()
+        Text(verbatim: "\(workers.filter { $0.statusLabel == .done }.count)/\(size)")
+          .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+      }
+      .padding(.leading, Spacing.lg)
     }
     .sheet(isPresented: $presented, onDismiss: {
       if let selection { open(selection) }

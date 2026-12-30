@@ -92,6 +92,40 @@ it("groups all 50 workers by coordinating run, keeping ordinary children separat
   expect(visible.overflowRoots.size).toBe(0);
 });
 
+it("expires a swarm together 30 minutes after its last completion and restores it on new work", () => {
+  const env = EnvironmentId.make("local");
+  const workers = [olderTime, newerTime].map((completedAt, index) => {
+    const worker = child("worker-" + index, resumedTime);
+    return {
+      ...worker,
+      latestRunId: RunId.make("task-" + index),
+      status: "completed" as const,
+      latestRunCompletedAt: completedAt,
+      lineage: { ...worker.lineage, swarm: { index, size: 2, runId: RunId.make("swarm") } },
+    };
+  });
+  const expiry = DateTime.toEpochMillis(newerTime) + 30 * 60 * 1000;
+  const treeAt = (time: number, active = false) =>
+    visibleThreadNavigationTree(
+      buildThreadNavigationTree(
+        [parent, ...workers].map((t) =>
+          presentThreadShell(
+            env,
+            t.id === workers[0]?.id && active ? { ...t, subagentTurnActive: true } : t,
+          ),
+        ),
+        time,
+      ),
+      new Set(),
+      null,
+    );
+  const before = treeAt(expiry - 1);
+  expect(before.nextExpiry).toBe(expiry);
+  expect(before.rowsByRoot.get(env + ":" + parent.id)?.[0]?.branch.swarm).toHaveLength(2);
+  expect(treeAt(expiry).rowsByRoot.size).toBe(0);
+  expect(treeAt(expiry, true).rowsByRoot.size).toBe(1);
+});
+
 it("orders nested subagent threads by their latest activity after a follow-up", () => {
   const older = child("older", olderTime);
   const newer = child("newer", newerTime);

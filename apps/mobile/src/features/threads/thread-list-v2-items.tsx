@@ -668,7 +668,14 @@ function SwarmRow({
 }) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
-  const label = gt("Swarm {count}", { count: members[0]?.lineage.swarm?.size ?? members.length });
+  const size = members[0]?.lineage.swarm?.size ?? members.length;
+  const label = gt("Swarm {count}", { count: size });
+  const statuses = members.map((thread) =>
+    swarmWorkerStatus(resolveThreadStatus(thread), thread.latestRun),
+  );
+  const finished = statuses.every((status) =>
+    ["done", "stopped", "failed", "limited"].includes(status),
+  );
   const labels = {
     working: gt("Working"),
     stopped: gt("Stopped"),
@@ -685,15 +692,18 @@ function SwarmRow({
       <Pressable
         accessibilityRole="button"
         onPress={() => setOpen(true)}
-        className="mx-4 min-h-[44px] justify-center ps-6"
+        className="mx-4 min-h-[44px] flex-row items-center gap-2 ps-6"
       >
-        <PixelStatus kind="swarm" />
-        <Text className="text-foreground">{label}</Text>
+        {!finished && <PixelStatus kind="swarmLoop" />}
+        <Text className="flex-1 text-foreground">{label}</Text>
+        <Text className="text-xs text-foreground-muted tabular-nums">
+          {statuses.filter((status) => status === "done").length}/{size}
+        </Text>
       </Pressable>
       {open && (
         <Sheet title={label} onClose={() => setOpen(false)}>
           <ScrollView contentInsetAdjustmentBehavior="automatic">
-            {members.map((thread) => (
+            {members.map((thread, index) => (
               <Pressable
                 key={thread.id}
                 className="flex-row items-center gap-2 px-5 py-3"
@@ -711,9 +721,7 @@ function SwarmRow({
                     </Text>
                   ))}
                 </View>
-                <Text className="text-xs text-foreground-muted">
-                  {labels[swarmWorkerStatus(resolveThreadStatus(thread), thread.latestRun)]}
-                </Text>
+                <Text className="text-xs text-foreground-muted">{labels[statuses[index]!]}</Text>
               </Pressable>
             ))}
           </ScrollView>

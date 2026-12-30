@@ -1,4 +1,5 @@
 import { formatAttachmentSize } from "@ankielcode/client-runtime/state/attachments";
+import { PIXEL_ANIMATIONS } from "@ankielcode/shared/pixelStatus";
 import { imageMimeType } from "@ankielcode/shared/image";
 import { videoMimeType } from "@ankielcode/shared/video";
 
@@ -10,6 +11,9 @@ import {
   themeAccentWithContrast,
   type MobileThemeVariables,
 } from "./mobileTheme";
+
+// One digit per cell, so native text attachments can play the strip without re-sending the draft.
+export const swarmChipFrames = PIXEL_ANIMATIONS.swarm.frames.map((frame) => frame.flat().join(""));
 
 export type ContextChipIcon = keyof typeof CONTEXT_CHIP_ICON_SOURCES;
 
@@ -35,7 +39,7 @@ const CONTEXT_CHIP_PRESENTATIONS = {
   },
   "review-comment": { accent: "#8a70dd", icon: "message-circle" },
   citation: { accent: "#8a70dd", icon: "message-circle" },
-  swarm: { accent: "#8247ed", icon: "skill" },
+  swarm: { accent: "#8247ed", icon: null },
   skill: { accent: "#b261be", icon: "skill" },
   thread: {
     accent: "#009c96",

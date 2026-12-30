@@ -71,6 +71,7 @@ class AnkielComposerEditorView(context: Context, appContext: AppContext) : ExpoV
   private var lastContentHeight = 0
   private var lastContentWidth = 0
   private var contentInsetVertical = 0
+  private var pixelStart: Long? = null
   private var tokensJson = "[]"
   private var tokens: List<ComposerToken> = emptyList()
   private val redrawChipsWithIcon: (String) -> Unit = { uri ->
@@ -244,6 +245,9 @@ class AnkielComposerEditorView(context: Context, appContext: AppContext) : ExpoV
         editor.setText(value)
       }
       tokensJson = nextTokensJson
+      pixelStart = if (nextTokens.any { it.pixelFrames.isNotEmpty() }) {
+        pixelStart ?: android.os.SystemClock.uptimeMillis()
+      } else null
       tokens = nextTokens
       applyTokenSpans()
       if (requestedSelection != null) {
@@ -522,6 +526,9 @@ class AnkielComposerEditorView(context: Context, appContext: AppContext) : ExpoV
               } ?: resources.displayMetrics.widthPixels
               ).toFloat(),
             density = resources.displayMetrics.density,
+            pixelFrames = token.pixelFrames,
+            pixelStart = pixelStart,
+            invalidate = { editor.postInvalidateDelayed(it) },
           )
         ),
         token.start,
@@ -564,6 +571,7 @@ private data class ComposerToken(
   val detail: String,
   val accent: String,
   val iconUri: String,
+  val pixelFrames: List<String>,
   val tintsIcon: Boolean,
   val start: Int,
   val end: Int
@@ -620,6 +628,9 @@ private fun parseTokens(value: String): List<ComposerToken> = try {
       detail = token.optString("detail"),
       accent = token.optString("accent"),
       iconUri = if (token.isNull("iconUri")) "" else token.optString("iconUri"),
+      pixelFrames = token.optJSONArray("pixelFrames")?.let { frames ->
+        List(frames.length()) { frames.getString(it) }
+      }.orEmpty(),
       tintsIcon = token.optBoolean("tintsIcon"),
       start = token.optInt("start"),
       end = token.optInt("end"),
