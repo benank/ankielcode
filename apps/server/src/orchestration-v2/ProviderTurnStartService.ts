@@ -2302,7 +2302,37 @@ export const layer: Layer.Layer<
       const deliverySession = carriesPendingContext
         ? makeDeliverySession(session, startWithHandoffs)
         : session;
+      const approvalContext = yield* Effect.gen(function* () {
+        if (resolvedRuntimePolicy.runtimeMode !== "auto") return undefined;
+        const { lineage, forkedFrom } = projection.thread;
+        const parent = lineage.parentThreadId;
+        // The first assignment lives on the child thread. Follow-ups name their own task on the run.
+        const taskId =
+          run.delegatedTaskId ??
+          (run.ordinal === 1 && forkedFrom?.type === "node" ? forkedFrom.nodeId : undefined);
+        if (
+          taskId === undefined ||
+          parent === null ||
+          lineage.relationshipToParent !== "subagent"
+        ) {
+          return message.createdBy === "user" && !message.senderThreadId
+            ? { runId: run.id, userPrompt: message.text }
+            : undefined;
+        }
+        const { subagents } = yield* projectionStore.getThreadRecords(parent, ["subagents"], {
+          subagentIds: [taskId],
+        });
+        const task = subagents.find(
+          (entry) => entry.id === taskId && entry.childThreadId === run.threadId,
+        );
+        if (!task?.runId) return undefined;
+        const goal = yield* projectionStore.getRunMessage(parent, task.runId);
+        return goal?.createdBy === "user" && !goal.senderThreadId
+          ? { runId: task.runId, userPrompt: goal.text }
+          : undefined;
+      }).pipe(Effect.orElseSucceed(() => undefined));
       return runExecution.startRootRun({
+        approvalContext,
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,
         providerSessionId,

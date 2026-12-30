@@ -102,8 +102,9 @@ Ankiel Code applies the composer permission mode through Pi's blocking tool hook
   a fixed reviewer in Settings.
 - **Full access** allows tools without Ankiel Code approval prompts.
 
-**Always allow this session** on a single command such as `npm test` also covers later runs of
-the same subcommand with other arguments. Chained commands are always asked about again.
+In **Auto**, choose **Allow for task and workers** to share an exact command for the current
+task. When **Always allow this session** appears, a single command such as `npm test` also
+covers later runs of the same subcommand with other arguments.
 
 Changing the mode restarts the Pi provider session and resumes the same native conversation. The
 policy covers Pi tool calls; it is not an operating-system sandbox, and code that a trusted Pi

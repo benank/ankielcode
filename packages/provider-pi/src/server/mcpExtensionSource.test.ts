@@ -1,8 +1,9 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Load the generated Pi extension and its stub packages through Node's module resolver.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import {
   ANKIEL_PI_RUNTIME_MODE_ENV,

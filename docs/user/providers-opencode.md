@@ -62,8 +62,10 @@ session.
 
 ## Approvals
 
-OpenCode follows the shared [permission modes](./permission-modes.md). **Auto** has
-the same rules as **Supervised** because OpenCode has no AI approval reviewer.
+OpenCode follows the shared [permission modes](./permission-modes.md). In **Auto**, Ankiel Code
+can approve read-only commands directly and review other commands and edits against your goal
+when OpenCode supplies the full tool call. Access outside your workspace still asks for approval.
+Choose **Allow for task and workers** to share that exact request for the current task.
 Environment files such as `.env` and `.env.local` need approval in restricted
 modes even though normal file reads do not; `.env.example` is allowed.
 

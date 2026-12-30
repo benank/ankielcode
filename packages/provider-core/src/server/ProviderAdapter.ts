@@ -583,6 +583,8 @@ export interface ProviderAdapterV2EnsureThreadInput {
 }
 
 export interface ProviderAdapterV2TurnInput {
+  /** The originating user turn, shared by its delegated workers. Never use a worker's instructions as user consent. */
+  readonly approvalContext?: { readonly runId: RunId; readonly userPrompt: string } | undefined;
   readonly appThread: OrchestrationV2AppThread;
   readonly threadId: ThreadId;
   readonly runId: RunId;

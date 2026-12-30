@@ -3,6 +3,7 @@ import {
   CheckpointId,
   MessageId,
   NodeId,
+  ProjectId,
   ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
@@ -17,6 +18,7 @@ import {
   type OrchestrationV2ProviderTurn,
   type ProviderReplayEntry,
 } from "@ankielcode/contracts";
+import * as ToolApprovalReviews from "@ankielcode/provider-core/server/ToolApprovalReviews";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -191,7 +193,7 @@ const opening: ReadonlyArray<ProviderReplayEntry> = [
 ];
 
 const bigPickle: ModelSelection = { instanceId, model: "opencode/big-pickle" };
-const policy = (runtimeMode: "full-access" | "approval-required" = "full-access") => ({
+const policy = (runtimeMode: "full-access" | "approval-required" | "auto" = "full-access") => ({
   runtimeMode,
   interactionMode: "default" as const,
   cwd: WORK,
@@ -218,7 +220,7 @@ const providerThread = (now: DateTime.Utc): OrchestrationV2ProviderThread => ({
 const turnInput = (
   thread: OrchestrationV2ProviderThread,
   modelSelection: ModelSelection = bigPickle,
-  runtimeMode: "full-access" | "approval-required" = "full-access",
+  runtimeMode: "full-access" | "approval-required" | "auto" = "full-access",
 ) => ({
   appThread: { title: TITLE } as OrchestrationV2AppThread,
   threadId,
@@ -595,6 +597,135 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       assert.equal(again._tag, "ProviderAdapterProtocolError");
       assert.include(again.message, "not registered");
     }),
+  );
+
+  it.effect("Auto reviews the full shell call once and never trusts a permission preview", () =>
+    Effect.gen(function* () {
+      const tool = {
+        sessionID: SESSION,
+        assistantMessageID: shellAsk.data.source.messageID,
+        id: shellAsk.data.source.id,
+      };
+      const { runtime, thread } = yield* resumed(
+        [
+          out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+          promptAccepted,
+          event("session.tool.input.started", { ...tool, name: "shell" }),
+          event("session.tool.called", {
+            ...tool,
+            input: { command: "ls -la source | head -50" },
+            executed: false,
+          }),
+          shellAskEvent,
+          out("permission.reply", {
+            sessionID: SESSION,
+            requestID: shellAsk.data.id,
+            decision: "once",
+          }),
+          reply("permission.reply", null),
+          event("permission.asked", {
+            ...shellAsk.data,
+            id: "per_0123456789abcdefghij",
+            source: { ...shellAsk.data.source, id: "missing" },
+          }),
+        ],
+        { supervised: true },
+      );
+      const requested = yield* requestOf(runtime).pipe(Effect.forkScoped);
+      yield* runtime.startTurn(turnInput(thread, bigPickle, "auto"));
+      assert.equal(
+        (yield* Fiber.join(requested))?.nativeRequestRef?.nativeId,
+        "per_0123456789abcdefghij",
+      );
+    }),
+  );
+
+  it.effect("answers identical directory requests once each without saving OpenCode rules", () =>
+    Effect.gen(function* () {
+      const asks = ["per_0123456789abcdefghij", "per_0123456789abcdefghik"].map((id) => ({
+        ...shellAsk.data,
+        id,
+        action: "external_directory",
+        resources: ["/external/assets/*"],
+        save: ["/external/*"],
+      }));
+      const { runtime, thread } = yield* resumed(
+        [
+          out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+          promptAccepted,
+          ...asks.map((ask) => event("permission.asked", ask)),
+          ...asks.flatMap((ask) => [
+            out("permission.reply", { sessionID: SESSION, requestID: ask.id, decision: "once" }),
+            reply("permission.reply", null),
+          ]),
+          event("session.execution.succeeded", { sessionID: SESSION }),
+        ],
+        { supervised: true },
+      );
+      const requested = yield* requestOf(runtime).pipe(Effect.forkScoped);
+      const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+      const input = turnInput(thread, bigPickle, "auto");
+      yield* runtime.startTurn({
+        ...input,
+        appThread: { ...input.appThread, projectId: ProjectId.make("project") },
+        approvalContext: { runId: input.runId, userPrompt: "Inspect assets" },
+      });
+      const request = yield* Fiber.join(requested);
+      yield* runtime.respondToRuntimeRequest({
+        requestId: request!.id,
+        decision: "acceptForSession",
+      });
+      assert.equal((yield* Fiber.join(terminal))?.status, "completed");
+    }),
+  );
+
+  it.effect(
+    "reviews a worker's full input against the user's task and rejects a denied command",
+    () =>
+      Effect.gen(function* () {
+        const tool = {
+          sessionID: SESSION,
+          assistantMessageID: shellAsk.data.source.messageID,
+          id: shellAsk.data.source.id,
+        };
+        const toolInput = { command: "npm test && git push", description: "check build" };
+        const seen: ToolApprovalReviews.ToolApprovalReviewRequest[] = [];
+        const { runtime, thread } = yield* resumed(
+          [
+            out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+            promptAccepted,
+            event("session.tool.input.started", { ...tool, name: "shell" }),
+            event("session.tool.called", { ...tool, input: toolInput, executed: false }),
+            shellAskEvent,
+            out("permission.reply", {
+              sessionID: SESSION,
+              requestID: shellAsk.data.id,
+              decision: "reject",
+              message: "Auto review declined this request.",
+            }),
+            reply("permission.reply", null),
+            event("session.execution.succeeded", { sessionID: SESSION }),
+          ],
+          { supervised: true },
+        ).pipe(
+          Effect.provideService(ToolApprovalReviews.ToolApprovalReviews, {
+            register: () => Effect.void,
+            review: (request) => {
+              seen.push(request);
+              return Effect.succeed({ decision: "deny", tier: "local_http", latencyMs: 1 });
+            },
+          }),
+        );
+        const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+        yield* runtime.startTurn({
+          ...turnInput(thread, bigPickle, "auto"),
+          approvalContext: { runId: RunId.make("parent"), userPrompt: "Check build only" },
+        });
+        assert.equal((yield* Fiber.join(terminal))?.status, "completed");
+        assert.deepEqual(seen, [
+          { userPrompt: "Check build only", cwd: WORK, toolName: "bash", toolInput },
+        ]);
+      }),
   );
 
   it.effect("keeps 'allow this session' in the session's rules, not OpenCode's saved grants", () =>

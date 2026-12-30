@@ -1,10 +1,15 @@
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import type * as Scope from "effect/Scope";
 
-import type { ToolReviewRequest } from "./decisionModelClient.ts";
+import type {
+  ProviderAdapterV2RuntimePolicy,
+  ProviderAdapterV2TurnInput,
+} from "./ProviderAdapter.ts";
+import { isCompleteReviewInput, type ToolReviewRequest } from "./decisionModelClient.ts";
 
 export type ToolApprovalReviewRequest = ToolReviewRequest;
 
@@ -61,3 +66,93 @@ export const layer = Layer.effect(
     };
   }),
 );
+
+export interface TaskGrant {
+  readonly approved: () => boolean;
+  readonly remember: () => void;
+  readonly waitForPrompt: Effect.Effect<void>;
+  readonly release: () => void;
+}
+
+export const taskOption = {
+  decision: "acceptForSession",
+  label: "Allow for task and workers",
+  warning: "Allow this exact request for this task and its workers in the same workspace.",
+} as const;
+
+/** Scoped to one adapter instance. Eviction can only cause another prompt. */
+export function makeTaskGrants() {
+  const grants = new Set<string>();
+  const prompts = new Map<string, Deferred.Deferred<void>>();
+  return (
+    turn: Pick<ProviderAdapterV2TurnInput, "runtimePolicy" | "appThread" | "approvalContext">,
+    action: string,
+    request: unknown,
+  ): TaskGrant | undefined => {
+    const { approvalContext, runtimePolicy: policy } = turn;
+    if (!approvalContext || !canReview(policy) || !policy.cwd || !turn.appThread.projectId)
+      return undefined;
+    const resource = JSON.stringify(request);
+    if (!resource || resource.length > 12_000) return undefined;
+    const key = JSON.stringify([
+      approvalContext.runId,
+      turn.appThread.projectId,
+      policy.cwd,
+      policy.interactionMode,
+      policy.workspace?.extraRoots,
+      action,
+      resource,
+    ]);
+    let owned: Deferred.Deferred<void> | undefined;
+    const release = () => {
+      if (!owned) return;
+      prompts.delete(key);
+      Deferred.doneUnsafe(owned, Effect.void);
+      owned = undefined;
+    };
+    return {
+      // Only a task-wide answer clears siblings. A one-time answer lets the next worker ask.
+      waitForPrompt: Effect.gen(function* () {
+        while (!grants.has(key)) {
+          const peer = prompts.get(key);
+          if (!peer) {
+            owned = Deferred.makeUnsafe<void>();
+            prompts.set(key, owned);
+            return;
+          }
+          yield* Deferred.await(peer);
+        }
+      }),
+      release,
+      approved: () => grants.has(key),
+      remember: () => {
+        if (grants.size >= 1024) grants.delete(grants.values().next().value!);
+        grants.add(key);
+        release();
+      },
+    };
+  };
+}
+
+export function canReview(policy: ProviderAdapterV2RuntimePolicy) {
+  return (
+    policy.runtimeMode === "auto" &&
+    policy.approvalPolicy === undefined &&
+    policy.sandboxPolicy === undefined
+  );
+}
+
+export function reviewGoal(turn: ProviderAdapterV2TurnInput) {
+  return (
+    turn.approvalContext?.userPrompt ??
+    (turn.message.createdBy === "user" && !turn.message.senderThreadId
+      ? turn.message.text.slice(turn.inlineContextLength ?? 0)
+      : "")
+  );
+}
+
+export function reviewCompleteCall(review: Review, request: ToolReviewRequest) {
+  return Effect.suspend(() =>
+    isCompleteReviewInput(request) ? review(request) : Effect.succeed(noReviewer),
+  ).pipe(Effect.catchDefect(() => Effect.succeed(noReviewer)));
+}

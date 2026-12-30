@@ -11,16 +11,22 @@ New threads start in **Auto** until you choose a different mode. You can also ch
 environment default in **Settings → Threads → New threads → Permissions**. Existing threads
 and drafts keep their own mode.
 
-| Mode                  | Behavior                                                                              |
-| --------------------- | ------------------------------------------------------------------------------------- |
-| **Supervised**        | Requests approval for commands and file changes.                                      |
-| **Auto-accept edits** | Approves file edits automatically; other actions can still require approval.          |
-| **Auto**              | Uses the provider's automatic review to approve routine actions and ask about others. |
-| **Full access**       | Allows commands and edits without approval prompts.                                   |
+| Mode                  | Behavior                                                                     |
+| --------------------- | ---------------------------------------------------------------------------- |
+| **Supervised**        | Requests approval for commands and file changes.                             |
+| **Auto-accept edits** | Approves file edits automatically; other actions can still require approval. |
+| **Auto**              | Uses automatic review to approve routine actions and ask about others.       |
+| **Full access**       | Allows commands and edits without approval prompts.                          |
 
 Approve or reject requests in the conversation to let the agent continue. Permission modes do
 not prevent the agent from asking questions about the task. Subagent approval requests appear in
 the parent conversation with the subagent's name, so you can respond without switching threads.
+
+## Approve a request for the task
+
+When **Allow for task and workers** appears, choose it to let other workers repeat the same
+request during this task. They must use the same provider instance and workspace. A different
+command, directory, or new task needs its own approval. Choose **Approve** to allow just one call.
 
 ## Approve a command for the project
 
@@ -35,16 +41,18 @@ command and supports approving it once.
 ## Provider differences
 
 Providers enforce permissions differently. Some read-only actions can proceed in **Supervised**.
-**Auto** uses automatic review on Codex, Claude, Cursor, Grok, Antigravity, and fx; providers without
-an equivalent, including OpenCode, fall back to asking. On Grok and Antigravity, actions their review
+**Auto** uses native automatic review on Codex, Claude, Cursor, Grok, Antigravity, and fx.
+On Pi, OpenCode and Muse Code, Ankiel Code checks eligible commands against your goal. It can
+recognize routine read-only commands directly. Incomplete requests and uncertain decisions come
+to you. On Grok and Antigravity, actions their review
 does not approve come to you for approval. On fx, prompts it still sends also come to you.
 
 Antigravity offers **Auto** only when your Antigravity sign-in provides its Auto mode; some accounts,
 including some personal Google accounts, do not. Without it, an Antigravity thread already set to
 **Auto** runs in **Supervised**.
 
-Muse Code offers only **Supervised** and **Full access**. A Muse thread already set to another mode
-runs in **Supervised**.
+Muse Code offers **Supervised**, **Auto**, and **Full access**. Threads set to **Auto-accept edits**
+run in **Supervised**.
 
 Ankiel Code offers no **Auto-accept edits** for fx, and **Full access** only with fx 0.0.14 or later. An fx
 thread set to a mode its fx lacks runs in **Supervised**.

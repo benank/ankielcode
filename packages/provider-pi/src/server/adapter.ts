@@ -464,6 +464,7 @@ interface PendingPiPrompt {
   readonly method: "select" | "confirm" | "input" | "editor";
   readonly questionId: string;
   readonly approvalKey: string;
+  readonly grant?: ToolApprovalReviews.TaskGrant | undefined;
   /** Set for a single-command bash call, so "Always allow" also covers its subcommand. */
   readonly commandPattern?: string | undefined;
   readonly expiresAt: number | null;
@@ -559,11 +560,6 @@ function piShellCommand(call: { readonly toolName: string; readonly toolInput: u
   return typeof command === "string" ? command : undefined;
 }
 
-/** The person's words for this turn, without inline handoff context or any tool output. */
-function piTurnUserPrompt(turn: ActivePiTurn) {
-  return turn.turnInput.message.text.slice(turn.turnInput.inlineContextLength ?? 0);
-}
-
 /** Pi 1.4.0 rejects prompts with this when they race a compaction it already started. */
 const PI_COMPACTING_PROMPT_REJECTION = "Cannot submit a prompt while compaction is in progress";
 
@@ -601,6 +597,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
   const host = yield* ProviderHost.ProviderHost;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const { continuationRequests } = options;
+  const grantFor = ToolApprovalReviews.makeTaskGrants();
 
   const protocolError = (detail: string, payload?: unknown) =>
     new ProviderAdapter.ProviderAdapterProtocolError({
@@ -805,6 +802,11 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         ProviderAdapter.ProviderAdapterV2Error | Cause.Done
       >();
       const pendingPrompts = new Map<string, PendingPiPrompt>();
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          for (const prompt of pendingPrompts.values()) prompt.grant?.release();
+        }),
+      );
       // Custom answers waiting for their ask_user_question follow-up input, keyed by title prefix.
       // FIFO per prefix: the extension asks each follow-up right after its own select is answered.
       const customAnswerFollowUps = new Map<string, string[]>();
@@ -2304,6 +2306,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         pending: PendingPiPrompt,
         resolvedAt: DateTime.Utc,
       ) {
+        pending.grant?.release();
         if (pending.expirationFiber !== null) yield* Fiber.interrupt(pending.expirationFiber);
         if (pending.toolApproval !== undefined) {
           const { escalatedBy } = pending.toolApproval;
@@ -2488,6 +2491,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         const commandPattern =
           command === undefined ? undefined : normalizeCommandApprovalPattern(command);
         const turn = threadState?.activeTurn ?? null;
+        const grant =
+          turn && toolCallId && command && toolCall
+            ? grantFor(turn.turnInput, toolCall.toolName, toolCall.toolInput)
+            : undefined;
         const approvalTarget = toolCallId && turn !== null ? { turn, toolCallId } : undefined;
         const projectApproval = yield* ProviderHost.projectCommandApproval(
           host.settings.get,
@@ -2516,14 +2523,16 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               ? undefined
               : { ...approvalTarget, ...(escalatedBy === undefined ? {} : { escalatedBy }) },
             projectApproval.fields,
+            grant,
           );
         });
         if (method === "confirm") {
-          const sessionPattern = sessionApprovals.has(approvalKey)
-            ? null
-            : commandPattern !== undefined && sessionCommandPatterns.has(commandPattern)
-              ? commandPattern
-              : undefined;
+          const sessionPattern =
+            grant?.approved() || sessionApprovals.has(approvalKey)
+              ? null
+              : commandPattern !== undefined && sessionCommandPatterns.has(commandPattern)
+                ? commandPattern
+                : undefined;
           if (sessionPattern !== undefined) {
             yield* recordToolApproval(approvalTarget, {
               outcome: "allowed",
@@ -2551,17 +2560,24 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             return;
           }
           const reviewToolApproval = options.reviewToolApproval;
-          if (runtimeMode === "auto" && reviewToolApproval !== undefined) {
+          if (
+            turn &&
+            ToolApprovalReviews.canReview(input.runtimePolicy) &&
+            reviewToolApproval !== undefined
+          ) {
             const requestConnection = connection;
             const requestTurn = threadState?.activeTurn ?? null;
             const receivedAt = yield* DateTime.now;
             // Reviews can take seconds; holding the event permit would stall Stop and other events.
-            const review = yield* reviewToolApproval({
-              userPrompt: requestTurn === null ? "" : piTurnUserPrompt(requestTurn),
+            const review = yield* ToolApprovalReviews.reviewCompleteCall(reviewToolApproval, {
+              userPrompt: ToolApprovalReviews.reviewGoal(turn.turnInput),
               cwd,
               toolName: toolCall.toolName,
               toolInput: toolCall.toolInput,
             }).pipe(
+              Effect.tap((result) =>
+                result.decision === "ask" && grant ? grant.waitForPrompt : Effect.void,
+              ),
               Effect.flatMap((result) =>
                 sessionEventPermit.withPermits(1)(
                   Effect.gen(function* () {
@@ -2575,6 +2591,14 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                     }
                     const decider = piReviewDecider(result);
                     if (result.decision === "ask") {
+                      if (grant?.approved()) {
+                        yield* recordToolApproval(approvalTarget, {
+                          outcome: "allowed",
+                          source: "session",
+                          reason: "Approved for this task",
+                        });
+                        return yield* confirm(true);
+                      }
                       yield* presentPrompt(receivedAt, decider);
                       return;
                     }
@@ -2605,6 +2629,12 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               Effect.catchCause((cause) =>
                 Effect.logWarning("Pi could not answer a reviewed tool call.", { cause }),
               ),
+              Effect.ensuring(
+                Effect.sync(() => {
+                  if (grant && !Array.from(pendingPrompts.values()).some((p) => p.grant === grant))
+                    grant.release();
+                }),
+              ),
               Effect.forkIn(scope),
             );
             toolReviews.set(nativeRequestId, review);
@@ -2626,6 +2656,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           Extract<OrchestrationV2TurnItem, { type: "approval_request" }>,
           "projectApprovalCommand" | "options"
         >,
+        grant?: ToolApprovalReviews.TaskGrant,
       ) {
         const state = threadState;
         const turn = state?.activeTurn ?? null;
@@ -2703,6 +2734,15 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 requestKind: piApprovalRequestKind(title),
                 prompt: recordString(event, "message") ?? title,
                 ...projectApproval,
+                ...(grant && projectApproval?.options
+                  ? {
+                      options: projectApproval.options.map((option) =>
+                        option.decision === "acceptForSession"
+                          ? ToolApprovalReviews.taskOption
+                          : option,
+                      ),
+                    }
+                  : {}),
               }
             : {
                 ...itemBase,
@@ -2715,6 +2755,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           method,
           questionId: nativeRequestId,
           approvalKey,
+          grant,
           commandPattern,
           expiresAt,
           expirationFiber: null,
@@ -5113,6 +5154,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               id: pending.nativeRequestId,
               ...response,
             });
+            if (pending.grant && requestInput.decision === "acceptForSession")
+              pending.grant.remember();
+            else pending.grant?.release();
             pendingPrompts.delete(String(requestInput.requestId));
             if (pending.expirationFiber !== null) yield* Fiber.interrupt(pending.expirationFiber);
             if (pending.toolApproval !== undefined) {
@@ -5125,7 +5169,11 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 ...(escalatedBy === undefined ? {} : { escalatedBy }),
               });
             }
-            if (pending.method === "confirm" && requestInput.decision === "acceptForSession") {
+            if (
+              !pending.grant &&
+              pending.method === "confirm" &&
+              requestInput.decision === "acceptForSession"
+            ) {
               sessionApprovals.add(pending.approvalKey);
               if (pending.commandPattern !== undefined) {
                 sessionCommandPatterns.add(pending.commandPattern);

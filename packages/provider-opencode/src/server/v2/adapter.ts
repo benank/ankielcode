@@ -61,6 +61,8 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
+import * as ToolApprovalReviews from "@ankielcode/provider-core/server/ToolApprovalReviews";
+import { makePendingReviews, makePermissions } from "../permissionReview.ts";
 import * as ProviderHost from "@ankielcode/provider-core/server/ProviderHost";
 import * as OpenCode2Client from "./OpenCode2Client.ts";
 import * as OpenCode2Server from "./OpenCode2Server.ts";
@@ -235,7 +237,9 @@ interface TurnOwner {
   readonly runOrdinal: number;
   readonly rootNodeId: ProviderAdapter.ProviderAdapterV2TurnInput["rootNodeId"];
   readonly modelSelection: ModelSelection;
-  readonly runtimePolicy: Pick<ProviderAdapter.ProviderAdapterV2RuntimePolicy, "cwd">;
+  readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+  readonly approvalContext?: ProviderAdapter.ProviderAdapterV2TurnInput["approvalContext"];
+  readonly reviewGoal: string;
 }
 
 interface ActiveTurn {
@@ -246,7 +250,10 @@ interface ActiveTurn {
   answer: string | undefined;
   /** The completed text no tool has followed yet, which ends the turn unless a steer lands. */
   closingText: OpenBlock | undefined;
-  readonly tools: Map<string, { readonly name: string; input: Record<string, unknown> }>;
+  readonly tools: Map<
+    string,
+    { readonly name: string; readonly messageId?: string; input: Record<string, unknown> }
+  >;
   readonly startedAt: Map<string, DateTime.Utc>;
   readonly ordinals: Map<string, number>;
   nextOrdinal: number;
@@ -424,6 +431,7 @@ interface PendingRequest {
         readonly type: "permission";
         readonly id: string;
         readonly action: string;
+        readonly grant?: ToolApprovalReviews.TaskGrant | undefined;
         readonly resources: ReadonlyArray<string>;
         readonly save: ReadonlyArray<string>;
       }
@@ -845,6 +853,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
   const paths = yield* Path.Path;
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const crypto = yield* Digest.Digest;
+  const permissions = yield* makePermissions();
   const driver = OPENCODE_PROVIDER;
   let nativeGoalSupport: boolean | undefined;
   const mcpServerNameFor = (threadId: string) =>
@@ -916,6 +925,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const busy = new Set<string>();
     const pending = new Map<RuntimeRequestId, PendingRequest>();
     const lock = yield* Semaphore.make(1);
+    const reviews = makePendingReviews<ActiveTurn>(sessionScope, lock);
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        for (const entry of pending.values())
+          if (entry.native.type === "permission") entry.native.grant?.release();
+      }),
+    );
     const clearing = new Map<string, Deferred.Deferred<void>>();
     const stagedReverts = new Set<string>();
     const sessionGates = yield* KeyedLock.make<string>();
@@ -2327,6 +2343,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           rootNodeId,
           modelSelection: subagent.appThread.modelSelection,
           runtimePolicy: subagent.call.turn.input.runtimePolicy,
+          approvalContext: subagent.call.turn.input.approvalContext,
+          reviewGoal: subagent.call.turn.input.reviewGoal,
         },
         providerTurn,
         { scope: `${child.sessionId}:`, awaitingStart: false },
@@ -2407,6 +2425,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const turn = state.active;
       if (turn === undefined) return;
       state.active = undefined;
+      reviews.finish(turn);
       for (const inboxID of turn.steers) state.strandedSteers.add(inboxID);
       for (const entry of pending.values()) {
         const background = callsAbove(entry.sessionId).some((call) => call.background);
@@ -2567,6 +2586,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
 
     const forgetRequest = Effect.fnUntraced(function* (entry: PendingRequest) {
       if (!pending.delete(entry.request.id)) return false;
+      if (entry.native.type === "permission") entry.native.grant?.release();
       if (pending.size === 0 && session.status === "waiting") {
         yield* setSessionStatus("running", null);
       }
@@ -2764,51 +2784,99 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     const onPermissionAsked = Effect.fnUntraced(function* (data: Permission.Request) {
+      if (
+        reviews.pending.has(data.id) ||
+        [...pending.values()].some((entry) => entry.native.id === data.id)
+      )
+        return;
       const turn = threads.get(data.sessionID)?.active;
-      const tool = data.source === undefined ? undefined : turn?.tools.get(data.source.id);
+      const source = data.source;
+      const candidate = source && turn?.tools.get(source.id);
+      const tool = candidate && candidate.messageId === source?.messageID ? candidate : undefined;
       const save = data.save ?? [];
+      const { grant, safe, review } = turn
+        ? permissions(turn.input, turn.input.reviewGoal, data.action, data.resources, tool)
+        : {};
       const options = [
         { decision: "cancel", label: "Cancel" },
         { decision: "decline", label: "Decline" },
-        ...(save.length > 0
-          ? [{ decision: "acceptForSession" as const, label: sessionGrantLabel(data.action, save) }]
-          : []),
+        ...(grant
+          ? [ToolApprovalReviews.taskOption]
+          : save.length > 0
+            ? [
+                {
+                  decision: "acceptForSession" as const,
+                  label: sessionGrantLabel(data.action, save),
+                },
+              ]
+            : []),
         { decision: "accept", label: "Approve" },
       ] as const;
-      const command = data.action === "shell" ? tool?.input["command"] : undefined;
+      const command =
+        data.action === "shell" && tool?.name === "shell" ? tool.input["command"] : undefined;
       const projectApproval = yield* ProviderHost.projectCommandApproval(
         host.settings.get,
         turn?.input.appThread.projectId,
         typeof command === "string" ? command : undefined,
         options,
       );
-      if (
-        projectApproval.approved &&
-        (yield* deliver(
-          client.permission
-            .reply({
-              sessionID: Session.ID.make(data.sessionID),
-              requestID: Permission.ID.make(data.id),
-              decision: "once",
-            })
-            .pipe(Effect.catchTags(permissionGone)),
-        ))
-      )
-        return;
-
-      yield* showRequest(
-        data.sessionID,
-        { type: "permission", id: data.id, action: data.action, resources: data.resources, save },
-        {
-          type: "approval_request",
-          requestKind: openCodePermissionRequestKind(data.action, tool?.name),
-          prompt:
-            projectApproval.fields?.projectApprovalCommand ??
-            (data.resources.length === 0 ? data.action : data.resources.join("\n")),
-          options,
-          ...projectApproval.fields,
-        },
-      );
+      const respond = Effect.fnUntraced(function* (decision: "ask" | "allow" | "deny") {
+        if (turn && (threads.get(data.sessionID)?.active !== turn || turn.interrupted)) return;
+        if (decision !== "ask" || grant?.approved()) {
+          const denied = decision === "deny";
+          if (
+            yield* deliver(
+              client.permission
+                .reply({
+                  sessionID: Session.ID.make(data.sessionID),
+                  requestID: Permission.ID.make(data.id),
+                  decision: denied ? "reject" : "once",
+                  ...(denied ? { message: "Auto review declined this request." } : {}),
+                })
+                .pipe(Effect.catchTags(permissionGone)),
+            )
+          )
+            return;
+        }
+        yield* showRequest(
+          data.sessionID,
+          {
+            type: "permission",
+            id: data.id,
+            action: data.action,
+            resources: data.resources,
+            save,
+            grant,
+          },
+          {
+            type: "approval_request",
+            requestKind: openCodePermissionRequestKind(data.action, tool?.name),
+            prompt:
+              projectApproval.fields?.projectApprovalCommand ??
+              (data.resources.length === 0 ? data.action : data.resources.join("\n")),
+            options,
+            ...projectApproval.fields,
+          },
+        );
+      });
+      if (projectApproval.approved || safe || grant?.approved()) return yield* respond("allow");
+      if (turn && (review || grant))
+        return yield* reviews.start(
+          data.id,
+          data.sessionID,
+          turn,
+          review,
+          grant,
+          () => [...pending.values()].some((entry) => entry.native.id === data.id),
+          (decision) =>
+            respond(decision).pipe(
+              Effect.catch(() => {
+                const state = threads.get(data.sessionID);
+                return state ? abandonRequest(state, "could not publish approval") : Effect.void;
+              }),
+            ),
+        );
+      yield* respond("ask");
     });
 
     const onFormCreated = Effect.fnUntraced(function* (form: NativeForm) {
@@ -2950,7 +3018,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           turn.closingText = undefined;
           if (event.data.name === "question") return;
           if (event.data.name === "subagent") return yield* startCall(state, turn, event.data.id);
-          turn.tools.set(event.data.id, { name: event.data.name, input: {} });
+          turn.tools.set(event.data.id, {
+            name: event.data.name,
+            messageId: event.data.assistantMessageID,
+            input: {},
+          });
           turn.startedAt.set(event.data.id, yield* DateTime.now);
           return yield* emitTool(state, turn, event.data.id, "running");
         case "session.tool.called": {
@@ -2965,7 +3037,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             return yield* emitSubagent(call);
           }
           const tool = turn.tools.get(event.data.id);
-          if (tool !== undefined) tool.input = event.data.input;
+          if (tool !== undefined && tool.messageId === event.data.assistantMessageID)
+            tool.input = event.data.input;
           return yield* emitTool(state, turn, event.data.id, "running");
         }
         case "session.tool.progress": {
@@ -3562,6 +3635,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         event.type === "form.cancelled"
       ) {
         const nativeId = event.type === "permission.replied" ? event.data.requestID : event.data.id;
+        reviews.cancel(nativeId);
         const entry = [...pending.values()].find((candidate) => candidate.native.id === nativeId);
         if (entry === undefined || entry.answering) return;
         const answered =
@@ -3759,7 +3833,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               if (part.type !== "tool") continue;
               turn.closingText = undefined;
               if (!turn.tools.has(part.id)) {
-                turn.tools.set(part.id, { name: part.name, input: {} });
+                turn.tools.set(part.id, { name: part.name, messageId: message.id, input: {} });
                 turn.startedAt.set(part.id, yield* DateTime.now);
               }
               const tool = turn.tools.get(part.id)!;
@@ -3921,6 +3995,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         const turn = requestTurn(sessionId)?.turn;
         // Replies may settle during these reads; an older snapshot must not ask again.
         const known = new Set([...pending.values()].map((entry) => entry.native.id));
+        for (const id of reviews.pending.keys()) known.add(id);
         const sessionID = Session.ID.make(sessionId);
         const [permissions, forms] = yield* Effect.all([
           client.permission.list({ sessionID }),
@@ -3944,6 +4019,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
       yield* lock.withPermit(
         Effect.gen(function* () {
+          for (const [id, entry] of reviews.pending) {
+            if (listed.get(entry.sessionId)?.has(id) === false) reviews.cancel(id);
+          }
           for (const entry of Array.from(pending.values())) {
             if (listed.get(entry.sessionId)?.has(entry.native.id) !== true) {
               yield* settleRequest(entry, "cancelled");
@@ -4571,7 +4649,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         startedAt,
         completedAt: null,
       };
-      const turn = makeTurn(turnInput, providerTurn, { scope: "", awaitingStart });
+      const turn = makeTurn(
+        { ...turnInput, reviewGoal: ToolApprovalReviews.reviewGoal(turnInput) },
+        providerTurn,
+        { scope: "", awaitingStart },
+      );
       if (streamFailure !== undefined) {
         return yield* new ProviderAdapter.ProviderAdapterEventStreamError({
           driver,
@@ -5454,6 +5536,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const asker = threads.get(entry.sessionId) ?? entry.state;
           if (
             native.type === "permission" &&
+            !native.grant &&
             (decision === "acceptForSession" || decision === "acceptAlways")
           ) {
             const state = asker;
@@ -5505,6 +5588,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                     })
                 ).pipe(Effect.catchTags(formGone)),
               );
+          if (delivered && native.type === "permission" && decision === "acceptForSession")
+            native.grant?.remember();
           yield* forgetRequest(entry);
           if (!delivered) yield* abandonRequest(asker, "answer not delivered");
         },

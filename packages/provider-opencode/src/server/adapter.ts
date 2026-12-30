@@ -56,6 +56,8 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import { brokenVersionDetail } from "@ankielcode/provider-core/server/compatibility";
+import * as ToolApprovalReviews from "@ankielcode/provider-core/server/ToolApprovalReviews";
+import { makePendingReviews, makePermissions } from "./permissionReview.ts";
 import * as ProviderHost from "@ankielcode/provider-core/server/ProviderHost";
 import { mcpToolPresentation } from "@ankielcode/provider-core/server/mcpToolPresentation";
 import * as McpProviderSessions from "@ankielcode/provider-core/server/McpProviderSessions";
@@ -303,7 +305,12 @@ interface ActiveOpenCodeTurn {
   readonly itemOrdinals: Map<string, number>;
   readonly parts: Map<string, Exclude<OpenCodePart, ToolPart>>;
   readonly partIdsByMessage: Map<string, Set<string>>;
-  readonly toolNamesByCallId: Map<string, string>;
+  readonly approvalContext: ProviderAdapter.ProviderAdapterV2TurnInput["approvalContext"];
+  readonly reviewGoal: string;
+  readonly toolsByCallId: Map<
+    string,
+    Pick<ToolPart, "tool" | "messageID"> & { input: Record<string, unknown> }
+  >;
   mcpServerNames?: ReadonlyArray<string>;
   readonly providerTurn: OrchestrationV2ProviderTurn;
   nextItemOrdinal: number;
@@ -468,6 +475,7 @@ interface PendingOpenCodeRequest {
     Extract<OrchestrationV2TurnItem, { type: "approval_request" }>,
     "projectApprovalCommand" | "options"
   >;
+  readonly grant?: ToolApprovalReviews.TaskGrant | undefined;
   readonly permission?: PermissionRequest;
   readonly question?: QuestionRequest;
 }
@@ -1044,6 +1052,7 @@ function unwrapData<A>(operation: string, result: { readonly data?: A }): NonNul
 export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function* (
   options: OpenCodeAdapterV2Options,
 ) {
+  const permissions = yield* makePermissions();
   const runtime = yield* OpenCodeRuntime.OpenCodeRuntime;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const host = yield* ProviderHost.ProviderHost;
@@ -1157,6 +1166,12 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
         let hasConnected = false;
         // Orders native events with turn installation, so a held wake replays before later events.
         const eventPermit = Semaphore.makeUnsafe(1);
+        const reviews = makePendingReviews<ActiveOpenCodeTurn>(scope, eventPermit);
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            for (const entry of pendingRequests.values()) entry.grant?.release();
+          }),
+        );
 
         const emitProviderEvent = (event: ProviderAdapter.ProviderAdapterV2Event) =>
           Queue.offer(events, event).pipe(Effect.asVoid);
@@ -2056,117 +2071,179 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             | { readonly type: "permission"; readonly value: PermissionRequest }
             | { readonly type: "question"; readonly value: QuestionRequest },
         ) {
-          if (pendingRequestsByNativeId.has(nativeRequestId)) return;
+          if (
+            pendingRequestsByNativeId.has(nativeRequestId) ||
+            reviews.pending.has(nativeRequestId)
+          )
+            return;
           const { state, turn, subagent } = owner;
           const permission = request.type === "permission" ? request.value : undefined;
           const command =
             permission?.permission === "bash" ? permission.metadata.command : undefined;
+          const tracked =
+            permission?.tool &&
+            threads
+              .get(permission.sessionID)
+              ?.activeTurn?.toolsByCallId.get(permission.tool.callID);
+          const tool =
+            tracked && tracked.messageID === permission?.tool?.messageID
+              ? { name: tracked.tool, input: tracked.input }
+              : undefined;
+          const permissionToolName = tool?.name;
+          const { grant, safe, review } = permission
+            ? permissions(
+                turn,
+                turn.reviewGoal,
+                permission.permission,
+                permission.patterns,
+                permission.permission === "bash" && command !== tool?.input.command
+                  ? undefined
+                  : tool,
+              )
+            : {};
           const projectApproval = yield* ProviderHost.projectCommandApproval(
             host.settings.get,
             turn.appThread.projectId,
             typeof command === "string" ? command : undefined,
           );
-          if (projectApproval.approved) {
-            const delivery = yield* sdkCall(
-              "permission.reply",
-              { requestID: nativeRequestId, reply: "once" },
-              (signal) =>
-                client.permission.reply({ requestID: nativeRequestId, reply: "once" }, { signal }),
-            ).pipe(Effect.timeout("10 seconds"), Effect.option);
-            if (Option.isSome(delivery)) {
-              rememberSettledRequest(nativeRequestId);
+          const respond = Effect.fnUntraced(function* (decision: "allow" | "deny" | "ask") {
+            if (
+              closing ||
+              state.activeTurn !== turn ||
+              turn.interrupted ||
+              turn.finalized ||
+              settledNativeRequestIds.has(nativeRequestId)
+            )
               return;
+            if (decision !== "ask" || grant?.approved()) {
+              const reply = decision === "deny" ? "reject" : "once";
+              const delivery = yield* sdkCall(
+                "permission.reply",
+                { requestID: nativeRequestId, reply },
+                (signal) =>
+                  client.permission.reply({ requestID: nativeRequestId, reply }, { signal }),
+              ).pipe(Effect.timeout("10 seconds"), Effect.option);
+              if (Option.isSome(delivery)) {
+                rememberSettledRequest(nativeRequestId);
+                return;
+              }
             }
-          }
-          const now = yield* DateTime.now;
-          const requestId = yield* idAllocator.allocate.runtimeRequest({
-            driver: OPENCODE_PROVIDER,
-            providerTurnId: turn.providerTurnId,
-            nativeRequestId,
-          });
-          const nodeId = idAllocator.derive.approvalNode({ requestId });
-          const turnItemId = idAllocator.derive.approvalTurnItem({ requestId });
-          const permissionToolName =
-            request.type === "permission" && request.value.tool !== undefined
-              ? threads
-                  .get(request.value.sessionID)
-                  ?.activeTurn?.toolNamesByCallId.get(request.value.tool.callID)
-              : undefined;
-          const permissionRequestKind =
-            request.type === "permission"
-              ? openCodePermissionRequestKind(request.value.permission, permissionToolName)
-              : undefined;
-          const requestKind: OrchestrationV2RuntimeRequest["kind"] =
-            permissionRequestKind ?? "user_input";
-          const pending: PendingOpenCodeRequest = {
-            requestId,
-            nativeRequestId,
-            nativeSessionId: request.value.sessionID,
-            turn,
-            state,
-            nodeId,
-            parentNodeId: subagent?.nodeId ?? turn.rootNodeId,
-            turnItemId,
-            requestKind,
-            ...(projectApproval.fields === undefined
-              ? {}
-              : { projectApproval: projectApproval.fields }),
-            createdAt: now,
-            ...(request.type === "permission"
-              ? { permission: request.value }
-              : { question: request.value }),
-          };
-          pendingRequests.set(String(requestId), pending);
-          pendingRequestsByNativeId.set(nativeRequestId, pending);
-          const runtimeRequest: OrchestrationV2RuntimeRequest = {
-            id: requestId,
-            nodeId,
-            providerTurnId: turn.providerTurnId,
-            nativeRequestRef: providerRef(nativeRequestId),
-            kind: requestKind,
-            status: "pending",
-            responseCapability: {
-              type: "live",
-              providerSessionId: inputProviderSessionId,
-            },
-            createdAt: now,
-            resolvedAt: null,
-          };
-          state.runtimeRequests.set(String(requestId), runtimeRequest);
-          yield* emitProviderEvent({
-            type: "node.updated",
-            driver: OPENCODE_PROVIDER,
-            node: {
-              id: nodeId,
-              threadId: turn.threadId,
-              runId: turn.runId,
-              parentNodeId: pending.parentNodeId,
-              rootNodeId: turn.rootNodeId,
-              kind: request.type === "question" ? "user_input_request" : "approval_request",
-              status: "waiting",
-              countsForRun: false,
-              providerThreadId: state.providerThread.id,
+            const now = yield* DateTime.now;
+            const requestId = yield* idAllocator.allocate.runtimeRequest({
+              driver: OPENCODE_PROVIDER,
               providerTurnId: turn.providerTurnId,
-              nativeItemRef: providerRef(nativeRequestId),
-              runtimeRequestId: requestId,
-              checkpointScopeId: null,
-              startedAt: now,
-              completedAt: null,
-            },
+              nativeRequestId,
+            });
+            const nodeId = idAllocator.derive.approvalNode({ requestId });
+            const turnItemId = idAllocator.derive.approvalTurnItem({ requestId });
+            const permissionRequestKind =
+              request.type === "permission"
+                ? openCodePermissionRequestKind(request.value.permission, permissionToolName)
+                : undefined;
+            const requestKind: OrchestrationV2RuntimeRequest["kind"] =
+              permissionRequestKind ?? "user_input";
+            const pending: PendingOpenCodeRequest = {
+              requestId,
+              nativeRequestId,
+              nativeSessionId: request.value.sessionID,
+              turn,
+              state,
+              nodeId,
+              parentNodeId: subagent?.nodeId ?? turn.rootNodeId,
+              turnItemId,
+              requestKind,
+              grant,
+              ...(grant
+                ? {
+                    projectApproval: {
+                      ...projectApproval.fields,
+                      options: (
+                        projectApproval.fields?.options ?? [
+                          { decision: "accept", label: "Approve" },
+                          ToolApprovalReviews.taskOption,
+                          { decision: "decline", label: "Decline" },
+                          { decision: "cancel", label: "Cancel" },
+                        ]
+                      ).map((option) =>
+                        option.decision === "acceptForSession"
+                          ? ToolApprovalReviews.taskOption
+                          : option,
+                      ),
+                    },
+                  }
+                : projectApproval.fields === undefined
+                  ? {}
+                  : { projectApproval: projectApproval.fields }),
+              createdAt: now,
+              ...(request.type === "permission"
+                ? { permission: request.value }
+                : { question: request.value }),
+            };
+            pendingRequests.set(String(requestId), pending);
+            pendingRequestsByNativeId.set(nativeRequestId, pending);
+            const runtimeRequest: OrchestrationV2RuntimeRequest = {
+              id: requestId,
+              nodeId,
+              providerTurnId: turn.providerTurnId,
+              nativeRequestRef: providerRef(nativeRequestId),
+              kind: requestKind,
+              status: "pending",
+              responseCapability: {
+                type: "live",
+                providerSessionId: inputProviderSessionId,
+              },
+              createdAt: now,
+              resolvedAt: null,
+            };
+            state.runtimeRequests.set(String(requestId), runtimeRequest);
+            yield* emitProviderEvent({
+              type: "node.updated",
+              driver: OPENCODE_PROVIDER,
+              node: {
+                id: nodeId,
+                threadId: turn.threadId,
+                runId: turn.runId,
+                parentNodeId: pending.parentNodeId,
+                rootNodeId: turn.rootNodeId,
+                kind: request.type === "question" ? "user_input_request" : "approval_request",
+                status: "waiting",
+                countsForRun: false,
+                providerThreadId: state.providerThread.id,
+                providerTurnId: turn.providerTurnId,
+                nativeItemRef: providerRef(nativeRequestId),
+                runtimeRequestId: requestId,
+                checkpointScopeId: null,
+                startedAt: now,
+                completedAt: null,
+              },
+            });
+            yield* emitProviderEvent({
+              type: "turn_item.updated",
+              driver: OPENCODE_PROVIDER,
+              turnItem: runtimeRequestTurnItem(pending, "waiting", null, now),
+            });
+            // A response can commit as soon as the actionable request is published.
+            yield* emitProviderEvent({
+              type: "runtime_request.updated",
+              driver: OPENCODE_PROVIDER,
+              threadId: turn.threadId,
+              runtimeRequest,
+            });
+            yield* updateProviderSession("waiting", null);
           });
-          yield* emitProviderEvent({
-            type: "turn_item.updated",
-            driver: OPENCODE_PROVIDER,
-            turnItem: runtimeRequestTurnItem(pending, "waiting", null, now),
-          });
-          // A response can commit as soon as the actionable request is published.
-          yield* emitProviderEvent({
-            type: "runtime_request.updated",
-            driver: OPENCODE_PROVIDER,
-            threadId: turn.threadId,
-            runtimeRequest,
-          });
-          yield* updateProviderSession("waiting", null);
+          if (projectApproval.approved || safe || grant?.approved()) return yield* respond("allow");
+          if (review || grant)
+            return yield* reviews.start(
+              nativeRequestId,
+              request.value.sessionID,
+              turn,
+              review,
+              grant,
+              () => pendingRequestsByNativeId.has(nativeRequestId),
+              (decision) =>
+                respond(decision).pipe(Effect.catch(() => finalizeTurn(state, turn, "failed"))),
+            );
+          return yield* respond("ask");
         });
 
         const resolveRuntimeRequest = Effect.fnUntraced(function* (
@@ -2222,6 +2299,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               now,
             ),
           });
+          pending.grant?.release();
           pendingRequests.delete(String(pending.requestId));
           pendingRequestsByNativeId.delete(nativeRequestId);
           const hasOtherPending = Array.from(pendingRequests.values()).some(
@@ -2311,6 +2389,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 lastError = turn.contextOverflow.message;
               }
               turn.finalized = true;
+              reviews.finish(turn);
               if (turn.priorWakeSettled !== null)
                 yield* Deferred.succeed(turn.priorWakeSettled, undefined);
               const completedAt = yield* DateTime.now;
@@ -2536,6 +2615,8 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           };
           const turn: ActiveOpenCodeTurn = {
             isRoot: false,
+            approvalContext: state.parentSubagent.parentTurn.approvalContext,
+            reviewGoal: state.parentSubagent.parentTurn.reviewGoal,
             threadId: state.appThread.id,
             runId: null,
             rootNodeId,
@@ -2550,7 +2631,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             usage: makeOpenCodeTurnTokenUsageAccumulator(),
             parts: new Map(),
             partIdsByMessage: new Map(),
-            toolNamesByCallId: new Map(),
+            toolsByCallId: new Map(),
             providerTurn,
             nextItemOrdinal: 1,
             nativeUserMessageId: message.id,
@@ -2782,7 +2863,11 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             return;
           }
           if (part.type === "tool") {
-            turn.toolNamesByCallId.set(part.callID, part.tool);
+            turn.toolsByCallId.set(part.callID, {
+              tool: part.tool,
+              messageID: part.messageID,
+              input: part.state.status === "running" ? part.state.input : {},
+            });
           } else {
             turn.parts.set(part.id, part);
             const ids = turn.partIdsByMessage.get(part.messageID) ?? new Set<string>();
@@ -3101,10 +3186,12 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               return;
             case "permission.replied":
             case "question.replied":
+              reviews.cancel(event.properties.requestID);
               rememberSettledRequest(event.properties.requestID);
               yield* resolveRuntimeRequest(event.properties.requestID, "resolved");
               return;
             case "question.rejected":
+              reviews.cancel(event.properties.requestID);
               rememberSettledRequest(event.properties.requestID);
               yield* resolveRuntimeRequest(event.properties.requestID, "cancelled");
               return;
@@ -3810,6 +3897,8 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 : yield* makeOpenCodeMessageId(messageIdClock);
               const turn: ActiveOpenCodeTurn = {
                 isRoot: true,
+                approvalContext: turnInput.approvalContext,
+                reviewGoal: ToolApprovalReviews.reviewGoal(turnInput),
                 threadId: turnInput.threadId,
                 runId: turnInput.runId,
                 rootNodeId: turnInput.rootNodeId,
@@ -3824,7 +3913,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 usage: makeOpenCodeTurnTokenUsageAccumulator(),
                 parts: new Map(),
                 partIdsByMessage: new Map(),
-                toolNamesByCallId: new Map(),
+                toolsByCallId: new Map(),
                 providerTurn,
                 nextItemOrdinal: turnInput.providerTurnOrdinal * 100 + 1,
                 nativeUserMessageId: null,
@@ -4305,7 +4394,10 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                   `OpenCode approval request ${requestInput.requestId} requires a decision`,
                 );
               }
-              const reply = OpenCodeRuntime.toOpenCodePermissionReply(requestInput.decision);
+              const remember = pending.grant && requestInput.decision === "acceptForSession";
+              const reply = remember
+                ? "once"
+                : OpenCodeRuntime.toOpenCodePermissionReply(requestInput.decision);
               yield* sdkCall(
                 "permission.reply",
                 { requestID: pending.nativeRequestId, reply },
@@ -4318,6 +4410,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                     { signal },
                   ),
               ).pipe(Effect.timeout("10 seconds"));
+              if (remember) pending.grant?.remember();
             },
             (effect, requestInput) =>
               effect.pipe(

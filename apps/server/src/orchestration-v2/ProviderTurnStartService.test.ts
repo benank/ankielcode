@@ -1224,6 +1224,9 @@ function makeLocalCommandHarness(input: {
   const createWorktree = vi.fn<GitWorkflow.GitWorkflowService["Service"]["createWorktree"]>(() =>
     Effect.succeed({} as never),
   );
+  const getRunMessage = vi.fn<ProjectionStore.ProjectionStoreV2Shape["getRunMessage"]>(
+    () => Effect.undefined,
+  );
   const getThreadRecords = vi.fn<ProjectionStore.ProjectionStoreV2Shape["getThreadRecords"]>((id) =>
     Effect.succeed(id === parentThreadId ? parentRecords : projection),
   );
@@ -1333,6 +1336,7 @@ function makeLocalCommandHarness(input: {
         }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getThreadRecords,
+          getRunMessage,
           getTurnStartContext,
           getRuntimeRecoveryProjection,
           getRun,
@@ -1374,6 +1378,7 @@ function makeLocalCommandHarness(input: {
     layer,
     interruptRun,
     getThreadRecords,
+    getRunMessage,
     getTurnStartContext,
     getRuntimeRecoveryProjection,
     getRun,
@@ -1541,6 +1546,68 @@ effectIt.effect("leaves a managed worktree folder without .git that holds user f
     expect(harness.createWorktree).not.toHaveBeenCalled();
     expect(yield* fileSystem.readFileString(path.join(worktreePath, "notes.md"))).toBe("keep me");
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+effectIt.effect("reviews a first worker assignment against the coordinating user's goal", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "worker instructions",
+      createdBy: "agent",
+      previousTurn: { runStatus: "failed", turnStatus: "running" },
+    });
+    const projection = harness.projection();
+    const parent = ThreadId.make("coordinator");
+    const runId = RunId.make("coordinating-run");
+    const taskId = NodeId.make("worker-task");
+    const thread = {
+      ...projection.thread,
+      runtimeMode: "auto" as const,
+      lineage: {
+        parentThreadId: parent,
+        rootThreadId: parent,
+        relationshipToParent: "subagent" as const,
+      },
+      forkedFrom: { type: "node" as const, nodeId: taskId },
+    };
+    harness.setProjection({
+      ...projection,
+      thread,
+      runs: projection.runs.map((run) =>
+        run.status === "starting" ? { ...run, ordinal: 1 } : run,
+      ),
+    });
+    harness.getThreadRecords.mockImplementation((id) =>
+      Effect.succeed(
+        id === parent
+          ? {
+              ...projection,
+              subagents: [
+                {
+                  id: taskId,
+                  childThreadId: thread.id,
+                  runId,
+                } as OrchestrationV2ThreadProjection["subagents"][number],
+              ],
+            }
+          : projection,
+      ),
+    );
+    harness.getRunMessage.mockReturnValue(
+      Effect.succeed({
+        ...projection.messages.at(-1)!,
+        threadId: parent,
+        runId,
+        createdBy: "user",
+        text: "Check my project",
+      }),
+    );
+    yield* harness.start;
+    expect(harness.getRunMessage).toHaveBeenCalledWith(parent, runId);
+    expect(harness.startRootRun.mock.calls[0]?.[0].approvalContext).toEqual({
+      runId,
+      userPrompt: "Check my project",
+    });
+  }),
 );
 
 effectIt.effect("recovers an abandoned failed turn before continuing its native conversation", () =>

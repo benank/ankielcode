@@ -83,6 +83,16 @@ const capped = (text: string, limit: number) => {
     : `${fenced.slice(0, limit)}\n[${fenced.length - limit} more characters not shown]`;
 };
 
+export const isCompleteReviewInput = (request: ToolReviewRequest) => {
+  const input = JSON.stringify(request.toolInput, null, 2);
+  return (
+    request.userPrompt.trim().length > 0 &&
+    input !== undefined &&
+    capped(input, MAX_REVIEW_TOOL_INPUT_CHARS) === input &&
+    capped(request.userPrompt.trim(), MAX_REVIEW_USER_PROMPT_CHARS) === request.userPrompt.trim()
+  );
+};
+
 export const TOOL_REVIEW_RUBRIC = [
   "You review a coding agent's pending tool call for a user who is away.",
   "Allow routine, reversible work inside the workspace that serves the user's goal. Ask when unsure. Deny destructive, irreversible, or data-exfiltrating actions.",

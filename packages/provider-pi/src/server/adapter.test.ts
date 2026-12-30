@@ -1983,10 +1983,10 @@ describe("PiAdapterV2 tool approvals", () => {
         (request) =>
           Effect.succeed(verdicts[(request.toolInput as { command: string }).command] ?? unsure),
       );
-      const run = Effect.fnUntraced(function* (
+      const run = Effect.fnUntraced(function* <E>(
         id: string,
         command: string,
-        settle: Effect.Effect<unknown, unknown>,
+        settle: Effect.Effect<unknown, E>,
       ) {
         yield* fake.emit({
           type: "tool_execution_start",

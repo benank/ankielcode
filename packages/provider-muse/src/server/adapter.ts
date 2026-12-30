@@ -33,12 +33,15 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
+import * as ToolApprovalReviews from "@ankielcode/provider-core/server/ToolApprovalReviews";
+import { classifyShellCommand } from "@ankielcode/provider-core/server/shellCommandSafety";
 import * as ProviderHost from "@ankielcode/provider-core/server/ProviderHost";
 import * as McpProviderSession from "@ankielcode/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@ankielcode/provider-core/server/McpProviderSessions";
@@ -246,6 +249,7 @@ interface MuseRetryRow {
 }
 
 interface PendingRequest {
+  readonly grant?: ToolApprovalReviews.TaskGrant | undefined;
   readonly native:
     | { type: "approval"; value: MuseApproval }
     | { type: "question"; value: MuseUserInput };
@@ -276,6 +280,7 @@ const nativeRef = (nativeId: string) => ({
 const backgroundTaskId = (item: MuseItem) =>
   item.kind === "subagent" ? item.childSessionId || item.subagentId || item.itemId : item.itemId;
 const recordSchema = Schema.Record(Schema.String, Schema.Unknown);
+const decodeShellArgs = Schema.decodeUnknownOption(Schema.fromJsonString(recordSchema));
 const INFORMATIONAL_NOTIFICATIONS = new Set([
   "session/contextUsage",
   "session/tokenUsage",
@@ -294,6 +299,8 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
 ) {
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const providerHost = yield* ProviderHost.ProviderHost;
+  const reviews = yield* ToolApprovalReviews.ToolApprovalReviews;
+  const grantFor = ToolApprovalReviews.makeTaskGrants();
   const fileSystem = yield* FileSystem.FileSystem;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const agentScope = yield* AgentScope;
@@ -366,6 +373,11 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
         return catalog.find((model) => model.isDefault && !model.isCustom)?.slug;
       });
       const pending = new Map<RuntimeRequestId, PendingRequest>();
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          for (const entry of pending.values()) entry.grant?.release();
+        }),
+      );
       const seenTerminals = new Set<string>();
       const observedChildren = new Map<string, ActiveTurn>();
       const childrenByItemId = new Map<string, ChildContext>();
@@ -1026,6 +1038,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
           completedAt: time,
           updatedAt: time,
         };
+        entry.grant?.release();
         pending.delete(entry.request.id);
         yield* emit({
           type: "runtime_request.updated",
@@ -1243,12 +1256,47 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
               : subject.access === "read"
                 ? "file-read"
                 : "file-change";
-        const options = native.type === "approval" ? museApprovalOptions(native.value) : undefined;
+        const approval = native.type === "approval" ? native.value : undefined;
+        const options = approval && museApprovalOptions(approval);
+        const shell =
+          turn &&
+          approval &&
+          ToolApprovalReviews.canReview(turn.input.runtimePolicy) &&
+          approval.toolName === "bash" &&
+          subject?.kind === "shell" &&
+          subject.command?.trim() &&
+          approval.protectedWrite === false &&
+          approval.judgeEscalated === false &&
+          approval.rawArgs &&
+          museApprovalChoices(approval).get("accept")?.scope === "once"
+            ? Option.getOrUndefined(decodeShellArgs(approval.rawArgs))
+            : undefined;
+        const command = shell && shell.command === subject?.command ? subject?.command : undefined;
+        const grant =
+          command && turn
+            ? grantFor(turn.input, "bash", { ...shell, description: undefined })
+            : undefined;
+        const goal = turn && ToolApprovalReviews.reviewGoal(turn.input);
+        const safe = command && classifyShellCommand(command).safe;
+        const review =
+          !safe && command && goal && turn
+            ? ToolApprovalReviews.reviewCompleteCall(reviews.review, {
+                toolName: "bash",
+                toolInput: shell,
+                userPrompt: goal,
+                cwd: turn.input.runtimePolicy.cwd ?? requestedCwd,
+              })
+            : undefined;
         const projectApproval = yield* ProviderHost.projectCommandApproval(
           providerHost.settings.get,
           (turn ?? active)?.input.appThread.projectId,
           kind === "command" ? subject?.command : undefined,
-          options,
+          grant && options
+            ? [
+                ...options.filter((option) => option.decision !== "acceptForSession"),
+                ToolApprovalReviews.taskOption,
+              ]
+            : options,
         );
         const runtimeRequest: OrchestrationV2RuntimeRequest = {
           id: requestId,
@@ -1335,18 +1383,50 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
               };
         // Muse does not propagate allowAll to workflow children; Ankiel answers for them.
         const autoApprove =
-          projectApproval.approved || (child && input.runtimePolicy.runtimeMode === "full-access");
+          projectApproval.approved ||
+          safe ||
+          grant?.approved() ||
+          (child && input.runtimePolicy.runtimeMode === "full-access");
         const entry: PendingRequest = {
           native,
           request: runtimeRequest,
           node,
           item,
-          shown: !autoApprove || previous?.shown === true,
+          grant,
+          shown: (!autoApprove && !review) || previous?.shown === true,
         };
+        previous?.grant?.release();
         pending.set(requestId, entry);
         if (entry.shown) yield* showRequest(entry);
-        if (autoApprove)
-          yield* decideApproval(entry, "accept").pipe(
+        if (autoApprove || review) {
+          const decide = Effect.gen(function* () {
+            let decision = autoApprove || !review ? "allow" : (yield* review).decision;
+            if (decision === "ask" && grant) {
+              yield* grant.waitForPrompt;
+              if (grant.approved()) decision = "allow";
+            }
+            if (
+              closed ||
+              broken ||
+              pending.get(requestId) !== entry ||
+              (turn && (active !== turn || turn.interruptRequested))
+            )
+              return;
+            if (
+              decision === "ask" ||
+              (decision === "deny" && !options?.some((o) => o.decision === "decline"))
+            ) {
+              return yield* eventPermit.withPermit(
+                Effect.suspend(() =>
+                  pending.get(requestId) === entry && !entry.shown
+                    ? showRequest(entry)
+                    : Effect.void,
+                ),
+              );
+            }
+            yield* decideApproval(entry, decision === "deny" ? "decline" : "accept");
+          });
+          yield* decide.pipe(
             Effect.catch(() =>
               Effect.gen(function* () {
                 // Native updates may settle or replace this entry while the RPC is in flight.
@@ -1354,8 +1434,14 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
                   yield* showRequest(entry);
               }).pipe(eventPermit.withPermits(1)),
             ),
+            Effect.ensuring(
+              Effect.sync(() => {
+                if (pending.get(requestId) !== entry || !entry.shown) grant?.release();
+              }),
+            ),
             Effect.forkIn(scope),
           );
+        }
       });
       const handleRequestEvent = Effect.fnUntraced(function* (
         method: string,
@@ -2451,8 +2537,12 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
           function* (args) {
             const entry = pending.get(args.requestId);
             if (!entry) return yield* protocolError("This Muse request is no longer pending");
-            if (entry.native.type === "approval") yield* decideApproval(entry, args.decision);
-            else {
+            if (entry.native.type === "approval") {
+              if (entry.grant && args.decision === "acceptForSession") {
+                yield* decideApproval(entry, "accept");
+                entry.grant.remember();
+              } else yield* decideApproval(entry, args.decision);
+            } else {
               const questionRequest = entry.native.value;
               const answers = [];
               for (const question of questionRequest.questions) {

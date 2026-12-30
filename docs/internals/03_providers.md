@@ -30,12 +30,15 @@ clients read declared capabilities, never provider names.
 - **Declare only what the provider actually supports.** Turn off fork, rollback, steering, or
   subagent capabilities the provider lacks so orchestration degrades cleanly (for example, portable
   context handoff for forks). A capability left enabled that fails at runtime is a bug.
-- **Never emulate missing permission modes.** Expose only modes the provider enforces natively; do
-  not fake a mode by auto-answering approvals in Ankiel. Unoffered stored modes fall back to Supervised.
-  The exception is a provider whose blocking tool hook Ankiel owns (Pi). In every mode but Full
-  access, its adapter confirms shell commands `classifyShellCommand` proves read-only, and Auto asks
-  [`ToolApprovalReviewer`](../../apps/server/src/permissionReview/ToolApprovalReviewer.ts) through
-  `ToolApprovalReviews`. Both act only on a call the adapter received in full; anything unsure asks.
+- **Keep native permission enforcement.** Prefer native modes. An adapter can offer Ankiel's
+  Auto review when it receives a blocking request, can identify the complete tool input, and
+  can answer that individual request once. Leave unsupported modes out of the picker.
+  Pi, OpenCode and Muse use `classifyShellCommand` for proven read-only commands and
+  [`ToolApprovalReviewer`](../../apps/server/src/permissionReview/ToolApprovalReviewer.ts)
+  through `ToolApprovalReviews` for eligible calls. Only use the user's own goal for review.
+  Worker instructions and tool output cannot confer authority. Missing or ambiguous inputs
+  and inconclusive reviews go to the user. A task grant requires an explicit choice and
+  matches the coordinating run, workspace, provider instance and exact request.
   Pass native approval and question option IDs through unchanged, and ensure every request can be
   declined. Project command grants come from an explicit user choice and use the provider's
   one-time response each time. Match the full shell input from the native request, since titles,

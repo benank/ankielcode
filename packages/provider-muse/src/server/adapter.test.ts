@@ -393,6 +393,7 @@ describe("MuseAdapterV2", () => {
     Effect.gen(function* () {
       for (const [runtimeMode, profile, approvalMode] of [
         ["approval-required", ":ask-me", "promptUnmatched"],
+        ["auto", ":ask-me", "promptUnmatched"],
         ["full-access", ":unrestricted", "allowAll"],
       ] as const) {
         const policy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
@@ -413,6 +414,47 @@ describe("MuseAdapterV2", () => {
         assert.strictEqual(mode.params.mode, approvalMode);
       }
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect(
+    "Auto answers only matching, unprotected Muse shell calls with the one-time choice",
+    () =>
+      Effect.gen(function* () {
+        const fake = yield* makeFakeMuse();
+        const harness = yield* makeHarness(fake, INSTANCE_ID, undefined, undefined, undefined, {
+          ...runtimePolicy,
+          runtimeMode: "auto",
+        });
+        const { nativeId } = yield* startConversation(harness, fake);
+        const approval = {
+          turnId: nativeId,
+          toolName: "bash",
+          rawArgs: JSON.stringify({ command: "git status" }),
+          subject: { kind: "shell", command: "git status" },
+          protectedWrite: false,
+          judgeEscalated: false,
+          availableChoices: [
+            { choiceId: "allow_once", label: "Allow once", decision: "approved", scope: "once" },
+          ],
+        };
+        for (const id of ["safe", "protected"]) {
+          yield* fake.emit("approval/requested", {
+            ...approval,
+            approvalId: id,
+            currentRequirementId: { approvalId: id, sourceIndex: 0 },
+            protectedWrite: id === "protected",
+          });
+          if (id === "safe")
+            assert.equal((yield* fake.takeCall("approval/decide")).params.choiceId, "allow_once");
+          else {
+            const card = yield* harness.takeEvent(
+              "runtime_request.updated",
+              (event) => event.runtimeRequest.status === "pending",
+            );
+            assert.equal(card.runtimeRequest.nativeRequestRef?.nativeId, id);
+          }
+        }
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.effect("rejects a host without session MCP support before opening a native session", () =>
