@@ -281,14 +281,28 @@ function ProjectDetail({
   const editableIds = useEnvironmentsWithScope(allMembers, AuthOrchestrationOperateScope);
   const settingsWriters = useEnvironmentsWithScope(group.memberProjects, AuthSettingsWriteScope);
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
-    label: "revoke project command approval",
+    label: "revoke project approval",
     reportFailure: true,
   });
-  const commandApprovals = group.memberProjects.flatMap((member) => {
-    const environment = environmentById.get(member.environmentId);
-    const commands = environment?.serverConfig?.settings.projectCommandApprovals[member.id] ?? [];
-    return commands.map((command) => ({ member, environment, command }));
-  });
+  const approvals = (kind: "commands" | "folders") =>
+    group.memberProjects.flatMap((member) => {
+      const environment = environmentById.get(member.environmentId);
+      const settings = environment?.serverConfig?.settings;
+      const projectId = member.id;
+      const entries =
+        kind === "commands"
+          ? settings?.projectCommandApprovals[projectId]
+          : settings?.projectReadApprovals?.[projectId];
+      return (entries ?? []).map((value) => ({
+        member,
+        environment,
+        value,
+        patch:
+          kind === "commands"
+            ? { setProjectCommandApproval: { projectId, command: value, approved: false } }
+            : { setProjectReadApproval: { projectId, directory: value, approved: false } },
+      }));
+    });
   const canEditGroup = group.memberProjects.every((member) =>
     editableIds.has(member.environmentId),
   );
@@ -708,40 +722,40 @@ function ProjectDetail({
         </SettingsSection>
         <ProjectDefaultsSettings category="project" />
         <ProjectActionsSettings />
-        {commandApprovals.length > 0 ? (
-          <SettingsSection title={gt("Approved commands")}>
-            {commandApprovals.map(({ member, environment, command }) => (
-              <SettingsRow
-                key={JSON.stringify([member.environmentId, member.id, command])}
-                title={<code className="whitespace-pre-wrap wrap-anywhere">{command}</code>}
-                description={group.memberProjects.length > 1 ? environment?.label : undefined}
-                control={
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={!settingsWriters.has(member.environmentId)}
-                    onClick={() =>
-                      void updateSettings({
-                        environmentId: member.environmentId,
-                        input: {
-                          patch: {
-                            setProjectCommandApproval: {
-                              projectId: member.id,
-                              command,
-                              approved: false,
-                            },
+        {(["commands", "folders"] as const).map((kind) => {
+          const rows = approvals(kind);
+          return rows.length > 0 ? (
+            <SettingsSection
+              key={kind}
+              title={kind === "commands" ? gt("Approved commands") : gt("Approved folders")}
+            >
+              {rows.map(({ member, environment, value, patch }) => (
+                <SettingsRow
+                  key={JSON.stringify([member.environmentId, member.id, value])}
+                  title={<code className="whitespace-pre-wrap wrap-anywhere">{value}</code>}
+                  description={group.memberProjects.length > 1 ? environment?.label : undefined}
+                  control={
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={!settingsWriters.has(member.environmentId)}
+                      onClick={() =>
+                        void updateSettings({
+                          environmentId: member.environmentId,
+                          input: {
+                            patch,
                           },
-                        },
-                      })
-                    }
-                  >
-                    {gt("Revoke approval")}
-                  </Button>
-                }
-              />
-            ))}
-          </SettingsSection>
-        ) : null}
+                        })
+                      }
+                    >
+                      {gt("Revoke approval")}
+                    </Button>
+                  }
+                />
+              ))}
+            </SettingsSection>
+          ) : null;
+        })}
         <ProjectRepositoriesSettings members={group.memberProjects} />
         {checkoutChoices}
         <SettingsSection title={gt("Danger")}>

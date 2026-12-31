@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
+  DEFAULT_SERVER_SETTINGS,
   NodeId,
   ProjectId,
   ProviderInstanceId,
@@ -206,7 +207,7 @@ const makeOpenCodeRuntimeHarness = Effect.fn("makeOpenCodeRuntimeHarness")(funct
     } as unknown as OpenCodeRuntime.OpenCodeRuntime["Service"]),
     Effect.provideService(ProviderHost.ProviderHost, {
       paths: { cwd: "/workspace" },
-      settings: {},
+      settings: { get: Effect.succeed(DEFAULT_SERVER_SETTINGS) },
       resolveAttachmentPath: () => null,
       compatibility: () => Effect.undefined,
       ...host,

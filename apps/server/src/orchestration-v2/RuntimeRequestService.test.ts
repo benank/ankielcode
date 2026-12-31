@@ -21,11 +21,13 @@ it.effect.each([
   { status: "expired", remember: false },
   { status: "resolved", remember: false },
   { status: "resolved", remember: true },
+  { status: "resolved", remember: "folder" },
 ] as const)(
   "responds only to resolved requests and preserves feedback (%s)",
   ({ status, remember }) => {
     const projectId = ProjectId.make("approval-project");
     const command = "git status --short";
+    const directory = "/repos/director";
     const threadId = ThreadId.make("thread-runtime-request-expired");
     const providerSessionId = ProviderSessionId.make("provider-session-runtime-request-expired");
     const requestId = RuntimeRequestId.make("request-expired");
@@ -44,7 +46,7 @@ it.effect.each([
           nodeId: NodeId.make("node-runtime-request-expired"),
           providerTurnId: null,
           nativeRequestRef: null,
-          kind: "command",
+          kind: remember === "folder" ? "file-read" : "command",
           status,
           responseCapability: {
             type: "live",
@@ -79,7 +81,11 @@ it.effect.each([
         providerSessionId,
         requestId,
         ...(remember
-          ? { decision: "accept" as const, projectApproval: { projectId, command } }
+          ? {
+              decision: "accept" as const,
+              projectApproval:
+                remember === "folder" ? { projectId, directory } : { projectId, command },
+            }
           : { decision: "decline" as const, feedback: "Use an explicit path." }),
       });
       if (status === "resolved") {
@@ -97,7 +103,11 @@ it.effect.each([
         const settings = yield* (yield* ServerSettings.ServerSettingsService).getSettings;
         assert.deepEqual(
           settings.projectCommandApprovals[projectId],
-          remember ? [command] : undefined,
+          remember === true ? [command] : undefined,
+        );
+        assert.deepEqual(
+          settings.projectReadApprovals[projectId],
+          remember === "folder" ? [directory] : undefined,
         );
         return;
       }

@@ -62,7 +62,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as ToolApprovalReviews from "@ankielcode/provider-core/server/ToolApprovalReviews";
-import { makePendingReviews, makePermissions } from "../permissionReview.ts";
+import { folderApproval, makePendingReviews, makePermissions } from "../permissionReview.ts";
 import * as ProviderHost from "@ankielcode/provider-core/server/ProviderHost";
 import * as OpenCode2Client from "./OpenCode2Client.ts";
 import * as OpenCode2Server from "./OpenCode2Server.ts";
@@ -848,12 +848,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
   const server = yield* OpenCode2Server.OpenCode2Server;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const host = yield* ProviderHost.ProviderHost;
+  const permissions = yield* makePermissions(host.settings.get);
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const fileSystem = yield* FileSystem.FileSystem;
   const paths = yield* Path.Path;
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const crypto = yield* Digest.Digest;
-  const permissions = yield* makePermissions();
   const driver = OPENCODE_PROVIDER;
   let nativeGoalSupport: boolean | undefined;
   const mcpServerNameFor = (threadId: string) =>
@@ -2676,6 +2676,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             >["requestKind"];
             readonly prompt: string;
             readonly projectApprovalCommand?: string;
+            readonly projectApprovalDirectory?: string;
             readonly options: Extract<
               OrchestrationV2TurnItem,
               { type: "approval_request" }
@@ -2749,6 +2750,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               requestId,
               requestKind: body.requestKind,
               prompt: body.prompt,
+              ...(body.projectApprovalDirectory === undefined
+                ? {}
+                : { projectApprovalDirectory: body.projectApprovalDirectory }),
               ...(body.projectApprovalCommand === undefined
                 ? {}
                 : { projectApprovalCommand: body.projectApprovalCommand }),
@@ -2856,6 +2860,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               (data.resources.length === 0 ? data.action : data.resources.join("\n")),
             options,
             ...projectApproval.fields,
+            ...folderApproval(grant),
           },
         );
       });

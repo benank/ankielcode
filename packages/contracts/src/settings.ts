@@ -1411,6 +1411,9 @@ export const ServerSettings = Schema.Struct({
     ProjectId,
     keepUnknownOverrideKeys(ProjectSettingsOverrides),
   ).pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+  projectReadApprovals: Schema.Record(ProjectId, Schema.Array(Schema.String)).pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
+  ),
   projectCommandApprovals: Schema.Record(ProjectId, Schema.Array(Schema.String)).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
@@ -1738,6 +1741,9 @@ export const ServerSettingsPatch = Schema.Struct({
   setModelFavorites: Schema.optionalKey(
     Schema.Array(Schema.Struct({ ...ModelFavorite.fields, favorite: Schema.Boolean })),
   ),
+  setProjectReadApproval: Schema.optionalKey(
+    Schema.Struct({ projectId: ProjectId, directory: Schema.String, approved: Schema.Boolean }),
+  ),
   setProjectCommandApproval: Schema.optionalKey(
     Schema.Struct({ projectId: ProjectId, command: Schema.String, approved: Schema.Boolean }),
   ),
@@ -1922,6 +1928,7 @@ export const ClientServerSettingsPatch = ServerSettingsPatch.mapFields(
 function carriesProjectScripts(patch: ServerSettingsPatch): boolean {
   return (
     patch.setProjectCommandApproval?.approved === true ||
+    patch.setProjectReadApproval?.approved === true ||
     patch.defaultProjectScripts !== undefined ||
     Object.values(patch.projectScriptOverrides ?? {}).some((scripts) => scripts !== null) ||
     Object.values(patch.projectSettingsOverrides ?? {}).some(

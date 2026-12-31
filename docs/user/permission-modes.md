@@ -25,8 +25,13 @@ the parent conversation with the subagent's name, so you can respond without swi
 ## Approve a request for the task
 
 When **Allow for task and workers** appears, choose it to let other workers repeat the same
-request during this task. They must use the same provider instance and workspace. A different
-command, directory, or new task needs its own approval. Choose **Approve** to allow just one call.
+request during this task. They must use the same provider instance and workspace. In OpenCode, a folder read
+approval covers ordinary files and subfolders under the folder named in the approval. In a Git repository, the approval offers the repository root even when the first file is in a subfolder. Other requests
+still need an exact match. Choose **Approve** to allow just one call.
+
+For OpenCode folder reads in **Auto**, **Always approve** remembers the folder for future
+tasks in this project. To remove access, open the project’s settings, find **Approved folders**,
+and choose **Revoke approval**. Revoking the saved approval affects future requests. Separate task approvals last until that task ends. Sensitive files and paths outside the folder still need approval.
 
 ## Approve a command for the project
 

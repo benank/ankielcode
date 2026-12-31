@@ -70,7 +70,10 @@ your goal. Auto can read local script source before deciding. If a local reviewe
 or unavailable, Auto tries GPT-6.1 Terra. For harder calls it can use GPT Sol with high
 reasoning to inspect relevant files in read-only mode. These steps depend on which models
 your Codex account offers. A denial stops the call. Unresolved requests come to you.
-Choose **Allow for task and workers** to share that exact request for the current task.
+For an external folder, **Allow for task and workers** covers reads and searches in that
+folder and all its subfolders for the current task. For a Git checkout, the prompt names the repository root. **Always approve** remembers the folder
+across tasks in this project until you revoke it in project settings under **Approved folders**.
+Neither choice grants write access. Other task approvals apply to the exact request.
 Environment files such as `.env` and `.env.local` need approval in restricted
 modes even though normal file reads do not; `.env.example` is allowed.
 

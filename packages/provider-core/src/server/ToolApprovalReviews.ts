@@ -88,21 +88,26 @@ export function makeTaskGrants() {
     turn: Pick<ProviderAdapterV2TurnInput, "runtimePolicy" | "appThread" | "approvalContext">,
     action: string,
     request: unknown,
+    coveredBy: readonly string[] = [],
   ): TaskGrant | undefined => {
     const { approvalContext, runtimePolicy: policy } = turn;
     if (!approvalContext || !canReview(policy) || !policy.cwd || !turn.appThread.projectId)
       return undefined;
     const resource = JSON.stringify(request);
     if (!resource || resource.length > 12_000) return undefined;
-    const key = JSON.stringify([
-      approvalContext.runId,
-      turn.appThread.projectId,
-      policy.cwd,
-      policy.interactionMode,
-      policy.workspace?.extraRoots,
-      action,
-      resource,
-    ]);
+    const keyFor = (resource: string) =>
+      JSON.stringify([
+        approvalContext.runId,
+        turn.appThread.projectId,
+        policy.cwd,
+        policy.interactionMode,
+        policy.workspace?.extraRoots,
+        action,
+        resource,
+      ]);
+    const key = keyFor(resource);
+    const keys = [key, ...coveredBy.map((parent) => keyFor(JSON.stringify(parent)))];
+    const approved = () => keys.some((candidate) => grants.has(candidate));
     let owned: Deferred.Deferred<void> | undefined;
     const release = () => {
       if (!owned) return;
@@ -113,8 +118,10 @@ export function makeTaskGrants() {
     return {
       // Only a task-wide answer clears siblings. A one-time answer lets the next worker ask.
       waitForPrompt: Effect.gen(function* () {
-        while (!grants.has(key)) {
-          const peer = prompts.get(key);
+        while (!approved()) {
+          const peer = keys
+            .map((candidate) => prompts.get(candidate))
+            .find((entry) => entry !== undefined);
           if (!peer) {
             owned = Deferred.makeUnsafe<void>();
             prompts.set(key, owned);
@@ -124,7 +131,7 @@ export function makeTaskGrants() {
         }
       }),
       release,
-      approved: () => grants.has(key),
+      approved,
       remember: () => {
         if (grants.size >= 1024) grants.delete(grants.values().next().value!);
         grants.add(key);

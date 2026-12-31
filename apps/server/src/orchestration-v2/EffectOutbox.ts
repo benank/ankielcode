@@ -33,6 +33,12 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { forkParked } from "../serverActivation.ts";
 
+export const ProjectApproval = Schema.Union([
+  Schema.Struct({ projectId: ProjectId, command: Schema.String }),
+  Schema.Struct({ projectId: ProjectId, directory: Schema.String }),
+]);
+export type ProjectApproval = typeof ProjectApproval.Type;
+
 export const OrchestrationEffectRequestV2 = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("provider-runtime.continue"),
@@ -99,9 +105,7 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     providerSessionId: ProviderSessionId,
     requestId: RuntimeRequestId,
     decision: Schema.optional(ProviderApprovalDecision),
-    projectApproval: Schema.optional(
-      Schema.Struct({ projectId: ProjectId, command: Schema.String }),
-    ),
+    projectApproval: Schema.optional(ProjectApproval),
     feedback: Schema.optional(Schema.String),
     answers: Schema.optional(ProviderUserInputAnswers),
   }),

@@ -400,6 +400,7 @@ export function applyServerSettingsPatch(
     setModelFavorites,
     setModelsHidden,
     setProjectCommandApproval,
+    setProjectReadApproval,
     setProviderModelOrder,
     providerModelPreferences,
     automaticGitFetchInterval,
@@ -419,6 +420,15 @@ export function applyServerSettingsPatch(
     projectScriptOverrides: _legacyScripts,
     ...patchForMerge
   } = patch;
+  const projectReadApprovals = { ...current.projectReadApprovals };
+  if (setProjectReadApproval !== undefined) {
+    const { projectId, directory, approved } = setProjectReadApproval;
+    const directories = new Set(projectReadApprovals[projectId]);
+    if (approved) directories.add(directory);
+    else directories.delete(directory);
+    if (directories.size > 0) projectReadApprovals[projectId] = [...directories];
+    else delete projectReadApprovals[projectId];
+  }
   const projectCommandApprovals = { ...current.projectCommandApprovals };
   if (setProjectCommandApproval !== undefined) {
     const { projectId, command, approved } = setProjectCommandApproval;
@@ -603,6 +613,7 @@ export function applyServerSettingsPatch(
         }
       : {}),
     projectCommandApprovals,
+    projectReadApprovals,
     ...(projectSettingsOverridesPatch !== undefined
       ? {
           projectSettingsOverrides: Object.fromEntries(

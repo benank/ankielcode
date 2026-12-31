@@ -641,14 +641,15 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect(
-    "lets an Auto worker read different project folders once each and stops at a symlink out",
-    () =>
+  it.effect.each(["checkout", "external"] as const)(
+    "lets an Auto worker read different folders in a %s repository and stops at a symlink out",
+    (location) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const base = yield* fs.makeTempDirectoryScoped();
         const root = base + "/project";
         yield* fs.makeDirectory(root + "/docs", { recursive: true });
+        yield* fs.makeDirectory(root + "/.git");
         yield* fs.writeFileString(root + "/docs/guide.md", "guide");
         yield* fs.writeFileString(base + "/outside", "outside");
         yield* fs.symlink(base + "/outside", root + "/link");
@@ -695,16 +696,27 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           ],
           { supervised: true, fileSystem: fs },
         );
-        const requested = yield* requestOf(runtime).pipe(Effect.forkScoped);
+        const first = yield* requestOf(runtime).pipe(Effect.forkScoped);
         const input = turnInput(thread, bigPickle, "auto");
         yield* runtime.startTurn({
           ...input,
-          runtimePolicy: { ...input.runtimePolicy, projectReadRoot: root },
+          appThread: { ...input.appThread, projectId: ProjectId.make("project") },
+          approvalContext: { runId: input.runId, userPrompt: "Inspect the repository" },
+          runtimePolicy:
+            location === "checkout"
+              ? { ...input.runtimePolicy, projectReadRoot: root }
+              : input.runtimePolicy,
         });
-        assert.equal(
-          (yield* Fiber.join(requested))?.nativeRequestRef?.nativeId,
-          "per_0123456789abcdefghi2",
-        );
+        let request = yield* Fiber.join(first);
+        if (location === "external") {
+          assert.equal(request?.nativeRequestRef?.nativeId, "per_0123456789abcdefghi0");
+          yield* runtime.respondToRuntimeRequest({
+            requestId: request!.id,
+            decision: "acceptForSession",
+          });
+          request = yield* requestOf(runtime);
+        }
+        assert.equal(request?.nativeRequestRef?.nativeId, "per_0123456789abcdefghi2");
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 

@@ -1,5 +1,4 @@
 import {
-  type ProjectId,
   ProviderApprovalDecision,
   ProviderSessionId,
   ProviderUserInputAnswers,
@@ -13,6 +12,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as ServerSettings from "../serverSettings.ts";
+import type { ProjectApproval } from "./EffectOutbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 
@@ -56,7 +56,7 @@ export interface RuntimeRequestServiceV2Shape {
     readonly providerSessionId: ProviderSessionId;
     readonly requestId: RuntimeRequestId;
     readonly decision?: ProviderApprovalDecision;
-    readonly projectApproval?: { readonly projectId: ProjectId; readonly command: string };
+    readonly projectApproval?: ProjectApproval;
     readonly feedback?: string;
     readonly answers?: ProviderUserInputAnswers;
   }) => Effect.Effect<void, RuntimeRequestResponseExecutionError>;
@@ -122,9 +122,12 @@ export const layer: Layer.Layer<
             });
           }
           if (input.projectApproval !== undefined) {
-            yield* settings.updateSettings({
-              setProjectCommandApproval: { ...input.projectApproval, approved: true },
-            });
+            const approval = input.projectApproval;
+            yield* settings.updateSettings(
+              "directory" in approval
+                ? { setProjectReadApproval: { ...approval, approved: true } }
+                : { setProjectCommandApproval: { ...approval, approved: true } },
+            );
           }
           yield* session.value.respondToRuntimeRequest({
             requestId: input.requestId,

@@ -191,15 +191,24 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     selectedTargets,
     projectSelected ? (selectedProject?.members.map((member) => member.project) ?? []) : null,
   );
-  const commandApprovals = targets.flatMap((target) => {
-    const { projectId } = target;
-    if (projectId === null) return [];
-    return (target.settings.projectCommandApprovals[projectId] ?? []).map((command) => ({
-      environmentId: target.environment.environmentId,
-      projectId,
-      command,
-    }));
-  });
+  const approvals = (kind: "commands" | "folders") =>
+    targets.flatMap((target) => {
+      const { projectId, settings } = target;
+      if (projectId === null) return [];
+      const entries =
+        kind === "commands"
+          ? settings.projectCommandApprovals[projectId]
+          : settings.projectReadApprovals?.[projectId];
+      return (entries ?? []).map((value) => ({
+        environmentId: target.environment.environmentId,
+        projectId,
+        value,
+        patch:
+          kind === "commands"
+            ? { setProjectCommandApproval: { projectId, command: value, approved: false } }
+            : { setProjectReadApproval: { projectId, directory: value, approved: false } },
+      }));
+    });
   const [pendingWrites, setPendingWrites] = useState(0);
   const writeInFlight = useRef(false);
   // Closing views can save after controls disable; queue those patches behind the pending write.
@@ -359,30 +368,34 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     />
                   ))}
                 </SettingsSection>
-                {commandApprovals.length > 0 ? (
-                  <SettingsSection title={gt("Approved commands")}>
-                    {commandApprovals.map(({ environmentId, projectId, command }) => (
-                      <SettingsRow
-                        key={JSON.stringify([environmentId, projectId, command])}
-                        icon="xmark"
-                        label={gt("Revoke approval")}
-                        value={command}
-                        valuePosition="below"
-                        disabled={!writableEnvironments.has(environmentId)}
-                        onPress={() =>
-                          void writeSettings(targets, [
-                            {
-                              environmentId,
-                              patch: {
-                                setProjectCommandApproval: { projectId, command, approved: false },
+                {(["commands", "folders"] as const).map((kind) => {
+                  const rows = approvals(kind);
+                  return rows.length > 0 ? (
+                    <SettingsSection
+                      key={kind}
+                      title={kind === "commands" ? gt("Approved commands") : gt("Approved folders")}
+                    >
+                      {rows.map(({ environmentId, projectId, value, patch }) => (
+                        <SettingsRow
+                          key={JSON.stringify([environmentId, projectId, value])}
+                          icon="xmark"
+                          label={gt("Revoke approval")}
+                          value={value}
+                          valuePosition="below"
+                          disabled={!writableEnvironments.has(environmentId)}
+                          onPress={() =>
+                            void writeSettings(targets, [
+                              {
+                                environmentId,
+                                patch,
                               },
-                            },
-                          ])
-                        }
-                      />
-                    ))}
-                  </SettingsSection>
-                ) : null}
+                            ])
+                          }
+                        />
+                      ))}
+                    </SettingsSection>
+                  ) : null;
+                })}
                 <SettingsSection
                   title={gt("Response streaming")}
                   trailing={

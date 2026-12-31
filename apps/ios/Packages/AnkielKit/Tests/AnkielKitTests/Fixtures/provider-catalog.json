@@ -261,6 +261,7 @@
     "fallbackModelSelection": null,
     "defaultRuntimeMode": "auto",
     "projectSettingsOverrides": {},
+    "projectReadApprovals": {},
     "projectCommandApprovals": {},
     "projectSettingsFolded": false,
     "enableAgentDeviceAccess": false,

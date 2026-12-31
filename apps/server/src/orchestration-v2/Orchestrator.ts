@@ -10118,30 +10118,40 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
 
       const approvalTurnItem = context.item;
-      let projectApproval: { projectId: ProjectId; command: string } | undefined;
+      let projectApproval: EffectOutbox.ProjectApproval | undefined;
       if (command.decision === "acceptForProject") {
         const thread = yield* projectionStore
           .getThread(command.threadId)
           .pipe(mapDispatchError(command));
         if (
-          providerSessionId === null ||
-          thread.projectId === null ||
-          runtimeRequest.kind !== "command" ||
-          approvalTurnItem?.type !== "approval_request" ||
-          approvalTurnItem.requestKind !== "command" ||
-          !approvalTurnItem.projectApprovalCommand ||
-          !approvalTurnItem.options?.some((option) => option.decision === "acceptForProject")
+          providerSessionId !== null &&
+          thread.projectId !== null &&
+          approvalTurnItem?.type === "approval_request" &&
+          approvalTurnItem.requestKind === runtimeRequest.kind &&
+          approvalTurnItem.options?.some((option) => option.decision === "acceptForProject")
         ) {
+          if (runtimeRequest.kind === "command" && approvalTurnItem.projectApprovalCommand) {
+            projectApproval = {
+              projectId: thread.projectId,
+              command: approvalTurnItem.projectApprovalCommand,
+            };
+          } else if (
+            runtimeRequest.kind === "file-read" &&
+            approvalTurnItem.projectApprovalDirectory
+          ) {
+            projectApproval = {
+              projectId: thread.projectId,
+              directory: approvalTurnItem.projectApprovalDirectory,
+            };
+          }
+        }
+        if (!projectApproval) {
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
             commandType: command.type,
-            cause: "This request does not support project command approvals.",
+            cause: "This request does not support project approvals.",
           });
         }
-        projectApproval = {
-          projectId: thread.projectId,
-          command: approvalTurnItem.projectApprovalCommand,
-        };
       }
       const resolvedNodeStatus =
         command.decision === "decline" || command.decision === "cancel"

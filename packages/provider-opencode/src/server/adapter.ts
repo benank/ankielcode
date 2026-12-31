@@ -59,7 +59,7 @@ import * as Stream from "effect/Stream";
 
 import { brokenVersionDetail } from "@ankielcode/provider-core/server/compatibility";
 import * as ToolApprovalReviews from "@ankielcode/provider-core/server/ToolApprovalReviews";
-import { makePendingReviews, makePermissions } from "./permissionReview.ts";
+import { folderApproval, makePendingReviews, makePermissions } from "./permissionReview.ts";
 import * as ProviderHost from "@ankielcode/provider-core/server/ProviderHost";
 import { mcpToolPresentation } from "@ankielcode/provider-core/server/mcpToolPresentation";
 import * as McpProviderSessions from "@ankielcode/provider-core/server/McpProviderSessions";
@@ -475,9 +475,10 @@ interface PendingOpenCodeRequest {
   readonly createdAt: DateTime.Utc;
   readonly projectApproval?: Pick<
     Extract<OrchestrationV2TurnItem, { type: "approval_request" }>,
-    "projectApprovalCommand" | "options"
+    "projectApprovalCommand" | "projectApprovalDirectory" | "options"
   >;
   readonly grant?: ToolApprovalReviews.TaskGrant | undefined;
+  rememberingGrant?: boolean;
   readonly permission?: PermissionRequest;
   readonly question?: QuestionRequest;
 }
@@ -1055,10 +1056,10 @@ function unwrapData<A>(operation: string, result: { readonly data?: A }): NonNul
 export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function* (
   options: OpenCodeAdapterV2Options,
 ) {
-  const permissions = yield* makePermissions();
   const runtime = yield* OpenCodeRuntime.OpenCodeRuntime;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const host = yield* ProviderHost.ProviderHost;
+  const permissions = yield* makePermissions(host.settings.get);
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const messageIdClock = yield* Ref.make({ epochMillis: -1, counter: 0 });
@@ -2158,7 +2159,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               grant,
               ...(grant
                 ? {
-                    projectApproval: {
+                    projectApproval: folderApproval(grant) ?? {
                       ...projectApproval.fields,
                       options: (
                         projectApproval.fields?.options ?? [
@@ -2302,7 +2303,8 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               now,
             ),
           });
-          pending.grant?.release();
+          // The native reply event can arrive before the SDK resolves the matching call.
+          if (!pending.rememberingGrant) pending.grant?.release();
           pendingRequests.delete(String(pending.requestId));
           pendingRequestsByNativeId.delete(nativeRequestId);
           const hasOtherPending = Array.from(pendingRequests.values()).some(
@@ -4397,7 +4399,9 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                   `OpenCode approval request ${requestInput.requestId} requires a decision`,
                 );
               }
-              const remember = pending.grant && requestInput.decision === "acceptForSession";
+              const remember =
+                pending.grant !== undefined && requestInput.decision === "acceptForSession";
+              pending.rememberingGrant = remember;
               const reply = remember
                 ? "once"
                 : OpenCodeRuntime.toOpenCodePermissionReply(requestInput.decision);
@@ -4412,8 +4416,20 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                     },
                     { signal },
                   ),
-              ).pipe(Effect.timeout("10 seconds"));
-              if (remember) pending.grant?.remember();
+              ).pipe(
+                Effect.timeout("10 seconds"),
+                Effect.tap(() =>
+                  Effect.sync(() => {
+                    if (remember) pending.grant?.remember();
+                  }),
+                ),
+                Effect.ensuring(
+                  Effect.sync(() => {
+                    pending.rememberingGrant = false;
+                    if (!pendingRequests.has(String(pending.requestId))) pending.grant?.release();
+                  }),
+                ),
+              );
             },
             (effect, requestInput) =>
               effect.pipe(

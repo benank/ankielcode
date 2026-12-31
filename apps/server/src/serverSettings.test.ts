@@ -250,7 +250,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
-  it.effect("persists exact project command approvals and revokes only the chosen command", () =>
+  it.effect("persists project approvals and revokes commands and folders independently", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
       const fs = yield* FileSystem.FileSystem;
@@ -265,9 +265,18 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
 
       yield* save(command, true);
       yield* save(anotherCommand, true);
+      const directory = "/repo/director";
+      yield* settings.updateSettings({
+        setProjectReadApproval: { projectId, directory, approved: true },
+      });
       const snapshot = yield* decodeServerSettingsJson(
         yield* fs.readFileString(config.settingsPath),
       );
+      assert.deepEqual(snapshot.projectReadApprovals[projectId], [directory]);
+      yield* settings.updateSettings({
+        setProjectReadApproval: { projectId, directory, approved: false },
+      });
+      assert.isUndefined((yield* settings.getSettings).projectReadApprovals[projectId]);
       const reloaded = Effect.succeed(snapshot);
       assert.isTrue((yield* projectCommandApproval(reloaded, projectId, command)).approved);
       assert.isFalse(

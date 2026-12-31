@@ -860,6 +860,67 @@ export function classifyShellCommand(command: string): ShellCommandSafety {
   }
 }
 
+/** Return the one literal operand of a simple file read. Never infer operands from a preview. */
+export function shellReadFile(command: string): string | undefined {
+  try {
+    const calls = parse(command);
+    const call = calls[0];
+    if (!call || calls.length !== 1 || call.redirects.length || call.assignments.length) return;
+    checkCommand(call);
+    const [name, ...args] = call.words.map(valueOf);
+    const file = args.pop();
+    if (!file || /^[-~]/.test(file) || HAS_GLOB.test(file) || file.split("/").includes(".."))
+      return;
+    if (args.at(-1) === "--") args.pop();
+    if (name === "cat" && !args.length) return file;
+    if (name === "wc" && args.every((arg) => /^-[clmw]+$/.test(arg))) return file;
+    if (name === "ls" && args.every((arg) => /^-[alhdA1]+$/.test(arg))) return file;
+    if (
+      (name === "head" || name === "tail") &&
+      (!args.length || /^-n ?[0-9]+$|^-[0-9]+$/.test(args.join(" ")))
+    )
+      return file;
+  } catch (error) {
+    if (!(error instanceof Unsafe)) throw error;
+  }
+}
+
+// An external working-directory grant covers repository metadata, never shell
+// redirects, other working directories or arbitrary file operands.
+export function isGitWorkingDirectoryRead(command: string): boolean {
+  try {
+    return parse(command).every((call) => {
+      checkCommand(call);
+      if (call.assignments.length || call.redirects.length) return false;
+      const [name, verb, ...args] = call.words.map(valueOf);
+      if (name !== "git") return false;
+      if (verb === "branch")
+        return args.every((arg) => /^(?:-[arv]+|--all|--show-current|--list)$/.test(arg));
+      if (verb === "status")
+        return args.every((arg) =>
+          /^(?:-[sb]+|--short|--branch|--porcelain(?:=v[12])?)$/.test(arg),
+        );
+      if (verb !== "log") return false;
+      const delimiter = args.indexOf("--");
+      const options = delimiter < 0 ? args : args.slice(0, delimiter);
+      const paths = delimiter < 0 ? [] : args.slice(delimiter + 1);
+      return (
+        options.every((arg) =>
+          /^(?:-[0-9]+|-n[0-9]*|[0-9]+|--(?:stat|oneline|all|graph|name-only|name-status|no-merges|decorate|(?:skip|max-count)=[0-9]+|date=[a-z-]+|(?:pretty|format)=[a-zA-Z0-9 %.:,=_()-]+))$/.test(
+            arg,
+          ),
+        ) &&
+        paths.every((arg) =>
+          arg.split("/").every((part) => /^[\w.-]+$/.test(part) && part !== ".."),
+        )
+      );
+    });
+  } catch (error) {
+    if (error instanceof Unsafe) return false;
+    throw error;
+  }
+}
+
 const IDENTIFIER = /^[A-Za-z][A-Za-z0-9:._-]*$/;
 
 interface PatternTool {

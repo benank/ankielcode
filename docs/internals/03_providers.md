@@ -38,7 +38,10 @@ clients read declared capabilities, never provider names.
   through `ToolApprovalReviews` for eligible calls. Only use the user's own goal for review.
   Worker instructions and tool output cannot confer authority. Missing or ambiguous inputs
   and inconclusive reviews go to the user. A task grant requires an explicit choice and
-  matches the coordinating run, workspace, provider instance and exact request.
+  matches the coordinating run, workspace, provider instance and exact request. For OpenCode
+  folder reads the grant covers the displayed subtree. Recheck the actual tool target before
+  reuse, including after a queued prompt, since the directory wildcard alone cannot identify
+  a sensitive file, symlink escape or write. Project folder approvals stay separate from commands.
   Pass native approval and question option IDs through unchanged, and ensure every request can be
   declined. Project command grants come from an explicit user choice and use the provider's
   one-time response each time. Match the full shell input from the native request, since titles,
