@@ -77,6 +77,7 @@ import {
 import { useThreadRowProviderInstanceResolver } from "./thread-provider-instance";
 import {
   isThreadListV2ListItem,
+  isThreadListV2RowSelected,
   threadListV2ListItemsAreEqual,
   THREAD_LIST_V2_SETTLED_INITIAL_COUNT,
   THREAD_LIST_V2_SETTLED_PAGE_COUNT,
@@ -456,10 +457,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             }
             searchQuery={threadSearch.query}
             pane="sidebar"
-            selected={
-              !activeNewTask &&
-              scopedThreadKey(thread.environmentId, thread.id) === selectedThreadKey
-            }
+            selected={!activeNewTask && isThreadListV2RowSelected(item.item, selectedThreadKey)}
             fullSwipeWidth={props.width - 20}
             onSelectThread={handleSelectThread}
             onDeleteThread={confirmDeleteThread}

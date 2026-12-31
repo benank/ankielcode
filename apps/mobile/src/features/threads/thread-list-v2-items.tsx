@@ -659,15 +659,87 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
   );
 });
 
+function ThreadRowButton({
+  appearance: rowAppearance,
+  selected,
+  variant,
+  leading,
+  title,
+  isRegeneratingTitle,
+  excerpt,
+  children,
+  ...pressable
+}: Omit<ComponentProps<typeof RowPressable>, "children"> & {
+  readonly appearance: ReturnType<typeof getThreadListV2RowAppearance>;
+  readonly selected: boolean;
+  readonly variant: "card" | "slim";
+  readonly leading: ReactNode;
+  readonly title: string;
+  readonly isRegeneratingTitle?: boolean;
+  readonly excerpt?: ReactNode;
+  readonly children?: ReactNode;
+}) {
+  return (
+    <RowPressable
+      {...pressable}
+      interactionClassName={rowAppearance.interactionClassName}
+      interactionOpacity={rowAppearance.interactionOpacity}
+      className={rowAppearance.className}
+      style={rowAppearance.style}
+      accessibilityRole="button"
+      accessibilityState={{ selected }}
+    >
+      <View
+        className={cn(
+          THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME,
+          "min-h-[40px] flex-row items-center gap-2.5",
+        )}
+      >
+        {/* Always held open, so a light coming or going never shifts the title. */}
+        <View
+          className="items-center justify-center"
+          style={{ width: PIXEL_SLOT_SIZE, height: PIXEL_SLOT_SIZE }}
+        >
+          {leading}
+        </View>
+        <View className="min-w-0 flex-1">
+          <Text
+            className={cn(
+              "text-base",
+              variant === "card" && "font-ankiel-medium",
+              selected
+                ? selectedThreadRowColors.foregroundClassName
+                : variant === "slim"
+                  ? rowAppearance.mutedForegroundClassName
+                  : rowAppearance.foregroundClassName,
+              isRegeneratingTitle && "opacity-55",
+            )}
+            numberOfLines={1}
+          >
+            {title}
+          </Text>
+          {excerpt}
+        </View>
+        {children}
+      </View>
+    </RowPressable>
+  );
+}
+
 function SwarmRow({
   members,
+  selected,
+  sidebarPane,
   onSelect,
 }: {
   members: readonly EnvironmentThreadShell[];
+  selected: boolean;
+  sidebarPane: boolean;
   onSelect: (thread: EnvironmentThreadShell) => void;
 }) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
+  const appearance = getThreadListV2RowAppearance(useUniwindTheme(), sidebarPane, selected);
   const size = members[0]?.lineage.swarm?.size ?? members.length;
   const label = gt("Swarm {count}", { count: size });
   const statuses = members.map((thread) =>
@@ -689,40 +761,52 @@ function SwarmRow({
   };
   return (
     <>
-      <Pressable
-        accessibilityRole="button"
-        onPress={() => setOpen(true)}
-        className="mx-4 min-h-[44px] flex-row items-center gap-2 ps-6"
-      >
-        {!finished && <PixelStatus kind="swarmLoop" />}
-        <Text className="flex-1 text-foreground">{label}</Text>
-        <Text className="text-xs text-foreground-muted tabular-nums">
-          {statuses.filter((status) => status === "done").length}/{size}
-        </Text>
-      </Pressable>
+      <View style={appearance.swipeContainerStyle}>
+        <ThreadRowButton
+          appearance={appearance}
+          selected={selected}
+          variant="slim"
+          leading={finished ? null : <PixelStatus kind="swarmLoop" />}
+          title={label}
+          onPress={() => setOpen(true)}
+        >
+          <Text
+            numberOfLines={1}
+            className={cn(
+              "text-xs tabular-nums",
+              selected
+                ? selectedThreadRowColors.mutedForegroundClassName
+                : appearance.tertiaryForegroundClassName,
+            )}
+          >
+            {statuses.filter((status) => status === "done").length}/{size}
+          </Text>
+        </ThreadRowButton>
+      </View>
       {open && (
         <Sheet title={label} onClose={() => setOpen(false)}>
           <ScrollView contentInsetAdjustmentBehavior="automatic">
             {members.map((thread, index) => (
-              <Pressable
+              <RowPressable
                 key={thread.id}
-                className="flex-row items-center gap-2 px-5 py-3"
                 accessibilityRole="button"
                 onPress={() => {
                   setOpen(false);
                   onSelect(thread);
                 }}
               >
-                <View className="flex-1">
-                  <Text className="text-foreground">{thread.title}</Text>
-                  {thread.swarmActivity?.slice(0, 2).map((entry) => (
-                    <Text key={entry} numberOfLines={1} className="text-xs text-foreground-muted">
-                      {entry}
-                    </Text>
-                  ))}
+                <View className="flex-row items-center gap-2 px-5 py-3">
+                  <View className="min-w-0 flex-1">
+                    <Text className="text-foreground">{thread.title}</Text>
+                    {thread.swarmActivity?.slice(0, 2).map((entry) => (
+                      <Text key={entry} numberOfLines={1} className="text-xs text-foreground-muted">
+                        {entry}
+                      </Text>
+                    ))}
+                  </View>
+                  <Text className="text-xs text-foreground-muted">{labels[statuses[index]!]}</Text>
                 </View>
-                <Text className="text-xs text-foreground-muted">{labels[statuses[index]!]}</Text>
-              </Pressable>
+              </RowPressable>
             ))}
           </ScrollView>
         </Sheet>
@@ -730,7 +814,7 @@ function SwarmRow({
     </>
   );
 }
-export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
+interface ThreadListV2RowProps {
   readonly thread: EnvironmentThreadShell;
   readonly variant: "card" | "slim";
   readonly branch?: ThreadNavigationBranch | undefined;
@@ -783,7 +867,27 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly searchQuery?: string;
   readonly inFolder?: boolean;
   readonly simultaneousSwipeGesture?: ComponentProps<typeof ThreadSwipeable>["simultaneousWith"];
-}) {
+}
+
+export const ThreadListV2Row = memo(function ThreadListV2Row(props: ThreadListV2RowProps) {
+  const { branch } = props;
+  const branchInset = branch === undefined ? 0 : 10 + branch.depth * 14;
+  const row = branch?.swarm ? (
+    <SwarmRow
+      key={props.thread.lineage.swarm?.runId}
+      members={branch.swarm}
+      selected={props.selected === true}
+      sidebarPane={props.pane === "sidebar"}
+      onSelect={props.onSelectThread}
+    />
+  ) : (
+    <IndividualThreadRow {...props} branchInset={branchInset} />
+  );
+  if (branch === undefined) return row;
+  return <View style={{ paddingStart: branchInset }}>{row}</View>;
+});
+
+function IndividualThreadRow(props: ThreadListV2RowProps & { readonly branchInset: number }) {
   const { width: windowWidth } = useWindowDimensions();
   const gt = useGT();
   const m = useMessages();
@@ -791,6 +895,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     thread,
     variant,
     branch,
+    branchInset,
     onSelectThread,
     onDeleteThread,
     onRenameThread,
@@ -1390,16 +1495,27 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     ) : null;
 
   const rowContent = (close: () => void, highlighted = false) => (
-    <RowPressable
+    <ThreadRowButton
       key={`${thread.environmentId}:${thread.id}`}
       highlighted={highlighted}
-      interactionClassName={rowAppearance.interactionClassName}
-      interactionOpacity={rowAppearance.interactionOpacity}
-      className={rowAppearance.className}
+      appearance={rowAppearance}
+      selected={selected}
+      variant={variant}
+      leading={leading}
+      title={thread.title}
+      isRegeneratingTitle={isRegeneratingTitle}
+      excerpt={
+        props.searchMatch ? (
+          <ThreadSearchMatchExcerpt
+            sidebar={sidebarPane}
+            match={props.searchMatch}
+            query={props.searchQuery ?? ""}
+            selected={selected}
+          />
+        ) : null
+      }
       accessibilityHint={swipeAccessibilityHint}
       accessibilityLabel={rowAccessibilityLabel}
-      accessibilityRole="button"
-      accessibilityState={{ selected }}
       accessibilityActions={rowAccessibilityActions}
       onAccessibilityAction={(event) => {
         if (event.nativeEvent.actionName === "dismissWoke") handleAcknowledgeWoke();
@@ -1409,65 +1525,24 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         close();
         selectThread();
       }}
-      style={rowAppearance.style}
     >
-      <View
-        className={cn(
-          THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME,
-          "min-h-[40px] flex-row items-center gap-2.5",
-        )}
-      >
-        {/* Always held open, so a light coming or going never shifts the title. */}
-        <View
-          className="items-center justify-center"
-          style={{ width: PIXEL_SLOT_SIZE, height: PIXEL_SLOT_SIZE }}
+      {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
+      {snoozedRow && snoozeWakeLabelText !== undefined ? (
+        <Text
+          className={cn(
+            "text-xs tabular-nums",
+            selected
+              ? selectedThreadRowColors.mutedForegroundClassName
+              : rowAppearance.tertiaryForegroundClassName,
+          )}
         >
-          {leading}
-        </View>
-        <View className="min-w-0 flex-1">
-          <Text
-            className={cn(
-              "text-base",
-              variant === "card" && "font-ankiel-medium",
-              selected
-                ? selectedThreadRowColors.foregroundClassName
-                : variant === "slim"
-                  ? rowAppearance.mutedForegroundClassName
-                  : rowAppearance.foregroundClassName,
-              isRegeneratingTitle && "opacity-55",
-            )}
-            numberOfLines={1}
-          >
-            {thread.title}
-          </Text>
-          {props.searchMatch ? (
-            <ThreadSearchMatchExcerpt
-              sidebar={sidebarPane}
-              match={props.searchMatch}
-              query={props.searchQuery ?? ""}
-              selected={selected}
-            />
-          ) : null}
-        </View>
-        {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
-        {snoozedRow && snoozeWakeLabelText !== undefined ? (
-          <Text
-            className={cn(
-              "text-xs tabular-nums",
-              selected
-                ? selectedThreadRowColors.mutedForegroundClassName
-                : rowAppearance.tertiaryForegroundClassName,
-            )}
-          >
-            {snoozeWakeLabelText}
-          </Text>
-        ) : null}
-      </View>
-    </RowPressable>
+          {snoozeWakeLabelText}
+        </Text>
+      ) : null}
+    </ThreadRowButton>
   );
 
-  const branchInset = branch === undefined ? 0 : 10 + branch.depth * 14;
-  const row = canOperateThread ? (
+  return canOperateThread ? (
     <View collapsable={false}>
       {customSnoozeOpen && (
         <CustomSnoozeSheet onClose={() => setCustomSnoozeOpen(false)} onSnooze={handleSnooze} />
@@ -1507,7 +1582,4 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   ) : (
     <View style={rowAppearance.swipeContainerStyle}>{rowContent(() => {})}</View>
   );
-  if (branch?.swarm) return <SwarmRow members={branch.swarm} onSelect={onSelectThread} />;
-  if (branch === undefined) return row;
-  return <View style={{ paddingStart: branchInset }}>{row}</View>;
-});
+}

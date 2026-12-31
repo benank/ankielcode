@@ -51,6 +51,7 @@ import type { MenuAction } from "@react-native-menu/menu";
 import type { ThreadListProvider } from "../../state/thread-list-environments";
 import type { ThreadMoveAvailability } from "./threadOrder";
 
+import { scopedThreadKey } from "../../lib/scopedEntities";
 import { relativeTime } from "../../lib/time";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import { m, type MessageResolver } from "../../i18n/messages";
@@ -341,6 +342,19 @@ export interface ThreadListV2Item {
   readonly branch?: ThreadNavigationBranch;
 }
 
+export function isThreadListV2RowSelected(
+  { thread, branch }: Pick<ThreadListV2Item, "thread" | "branch">,
+  selectedThreadKey: string | null,
+): boolean {
+  if (selectedThreadKey === null) return false;
+  if (branch?.swarm) {
+    return branch.swarm.some(
+      (member) => scopedThreadKey(member.environmentId, member.id) === selectedThreadKey,
+    );
+  }
+  return scopedThreadKey(thread.environmentId, thread.id) === selectedThreadKey;
+}
+
 export type ThreadListV2Tree = ReturnType<typeof visibleThreadNavigationTree>;
 
 export interface ThreadListV2Layout {
@@ -605,7 +619,10 @@ export function buildThreadListV2ListItems(input: {
         : undefined;
     return {
       type: "v2-thread",
-      key: `v2-thread:${item.thread.environmentId}:${item.thread.id}`,
+      key:
+        item.branch?.swarm && item.thread.lineage.swarm
+          ? `v2-swarm:${item.thread.environmentId}:${item.thread.lineage.swarm.runId}`
+          : `v2-thread:${item.thread.environmentId}:${item.thread.id}`,
       item,
       snoozeWakeLabelText,
       timeLabel: resolveThreadListV2ItemTimeLabel(item, snoozeWakeLabelText !== undefined, resolve),
