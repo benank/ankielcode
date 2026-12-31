@@ -4,6 +4,7 @@ import {
   type ModelSelection,
   type OrchestrationV2AppThread,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   type RuntimeMode,
   type ServerProvider,
@@ -73,6 +74,7 @@ const supportedRuntimeModesByInstance = new Map<ProviderInstanceId, ReadonlyArra
 ]);
 const providerInstanceFor = (instanceId: ProviderInstanceId) =>
   ({
+    driverKind: ProviderDriverKind.make(instanceId),
     snapshot: {
       getSnapshot: Effect.succeed({
         supportedRuntimeModes: supportedRuntimeModesByInstance.get(instanceId),
@@ -200,6 +202,29 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
       assert.equal(yield* modeFor(grokInstanceId, "full-access"), "full-access");
       assert.equal(yield* modeFor(providerInstanceId, "auto-accept-edits"), "auto-accept-edits");
     }),
+  );
+
+  it.effect(
+    "gives Auto OpenCode worktrees read access to the project without adding write roots",
+    () =>
+      Effect.gen(function* () {
+        const policy = yield* RuntimePolicy.RuntimePolicyV2;
+        const now = yield* DateTime.now;
+        const resolve = (
+          runtimeMode: RuntimeMode,
+          instanceId = ProviderInstanceId.make("opencode"),
+        ) =>
+          policy.resolve({
+            thread: makeThread({ now, worktreePath: "/work", runtimeMode }),
+            modelSelection: { instanceId, model: "test-model" },
+          });
+        const auto = yield* resolve("auto");
+        assert.equal(auto.cwd, "/work");
+        assert.equal(auto.projectReadRoot, "/project-root");
+        assert.notProperty(auto, "workspace");
+        assert.notProperty(yield* resolve("approval-required"), "projectReadRoot");
+        assert.notProperty(yield* resolve("auto", providerInstanceId), "projectReadRoot");
+      }),
   );
 
   it.effect("carries tracked folders only for a thread in the project's own checkout", () =>

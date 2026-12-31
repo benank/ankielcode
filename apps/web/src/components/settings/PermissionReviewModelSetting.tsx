@@ -77,8 +77,8 @@ export function PermissionReviewModelSetting() {
       settingKeys={["permissionReviewModelSelection"]}
       {...setting("permission-review-model")}
       description={gt(
-        "Reviews the shell commands agents run in Auto permission mode. When off, Auto uses a connected local model server first, then {sonnet}, {luna}, and the text generation model.",
-        { sonnet: "Claude Sonnet 5.5", luna: "GPT-6 Luna" },
+        "Auto starts with your selected model or a local model. Unresolved requests go to {terra}, then {sol} for read-only inspection.",
+        { terra: "GPT-6.1 Terra", sol: "GPT Sol" },
       )}
       control={
         connectedEnvironments.length === 0 ? (

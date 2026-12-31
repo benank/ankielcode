@@ -63,8 +63,13 @@ session.
 ## Approvals
 
 OpenCode follows the shared [permission modes](./permission-modes.md). In **Auto**, Ankiel Code
-can approve read-only commands directly and review other commands and edits against your goal
-when OpenCode supplies the full tool call. Access outside your workspace still asks for approval.
+can approve read-only commands directly. Workers in a worktree can also read and search the
+project’s main checkout without asking for each folder. This does not grant write access.
+When OpenCode supplies the full call, Auto can review commands, edits, and web lookups against
+your goal. Auto can read local script source before deciding. If a local reviewer is unsure
+or unavailable, Auto tries GPT-6.1 Terra. For harder calls it can use GPT Sol with high
+reasoning to inspect relevant files in read-only mode. These steps depend on which models
+your Codex account offers. A denial stops the call. Unresolved requests come to you.
 Choose **Allow for task and workers** to share that exact request for the current task.
 Environment files such as `.env` and `.env.local` need approval in restricted
 modes even though normal file reads do not; `.env.example` is allowed.

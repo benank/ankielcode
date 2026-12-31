@@ -43,8 +43,11 @@ command and supports approving it once.
 Providers enforce permissions differently. Some read-only actions can proceed in **Supervised**.
 **Auto** uses native automatic review on Codex, Claude, Cursor, Grok, Antigravity, and fx.
 On Pi, OpenCode and Muse Code, Ankiel Code checks eligible commands against your goal. It can
-recognize routine read-only commands directly. Incomplete requests and uncertain decisions come
-to you. On Grok and Antigravity, actions their review
+recognize routine read-only commands directly. For script commands, Auto can include workspace
+source files in the review. Your selected reviewer or local model can make the first decision.
+If needed, Auto tries GPT-6.1 Terra, then GPT Sol with high reasoning for read-only inspection
+through your connected Codex account. A denial stops the call. Incomplete requests and decisions
+that remain uncertain come to you. On Grok and Antigravity, actions their review
 does not approve come to you for approval. On fx, prompts it still sends also come to you.
 
 Antigravity offers **Auto** only when your Antigravity sign-in provides its Auto mode; some accounts,

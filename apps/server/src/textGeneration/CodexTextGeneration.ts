@@ -198,15 +198,15 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         { concurrency: "unbounded" },
       );
       if (exitCode !== 0) {
-        yield* Effect.logWarning("codex mcp list failed; text generation keeps its MCP servers", {
+        yield* Effect.logWarning("codex mcp list failed", {
           reason: "exit",
           exitCode,
         });
-        return [];
+        return undefined;
       }
       const servers = yield* decodeCodexMcpServers(stdout).pipe(
         Effect.tapError(() =>
-          Effect.logWarning("codex mcp list failed; text generation keeps its MCP servers", {
+          Effect.logWarning("codex mcp list failed", {
             reason: "decode",
           }),
         ),
@@ -218,13 +218,13 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
     Effect.flatMap(
       Option.match({
         onNone: () =>
-          Effect.logWarning("codex mcp list failed; text generation keeps its MCP servers", {
+          Effect.logWarning("codex mcp list failed", {
             reason: "timeout",
-          }).pipe(Effect.as<ReadonlyArray<string>>([])),
+          }).pipe(Effect.as(undefined)),
         onSome: (names) => Effect.succeed(names),
       }),
     ),
-    Effect.orElseSucceed((): ReadonlyArray<string> => []),
+    Effect.orElseSucceed(() => undefined),
   );
 
   const runCodexJson = Effect.fn("runCodexJson")(function* <S extends Schema.Top>({
@@ -305,7 +305,14 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         env,
         launchArgs: codexMcpListLaunchArgs(launchArgs),
       });
-      const mcpServersOff = codexMcpServersOff(enabledMcpServers);
+      const reviewing = operation === "reviewToolApproval";
+      if (reviewing && (enabledMcpServers === undefined || model !== requestedModel)) {
+        return yield* new TextGenerationError({
+          operation,
+          detail: "Could not isolate the requested Codex approval reviewer.",
+        });
+      }
+      const mcpServersOff = codexMcpServersOff(enabledMcpServers ?? []);
       const execLaunchArgs = codexExecLaunchArgs(launchArgs);
       // A launch-arg mcp_servers={...} table replaces ours and can re-enable dotted names.
       const launchArgsSetMcpTable = execLaunchArgs.some((arg) => /\bmcp_servers\s*=/.test(arg));
@@ -320,7 +327,17 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           ...CODEX_NO_PLUGIN_ARGS,
           ...(mcpServersOff && launchArgsSetMcpTable ? ["--config", mcpServersOff] : []),
           // After launch args, so a launch arg's enabled=true cannot turn a server back on.
-          ...codexMcpServerOffFlags(enabledMcpServers),
+          ...codexMcpServerOffFlags(enabledMcpServers ?? []),
+          ...(reviewing
+            ? [
+                "--ignore-rules",
+                "--no-subagents",
+                "--config",
+                'approval_policy="never"',
+                "--config",
+                'web_search="disabled"',
+              ]
+            : []),
           "--ephemeral",
           "--skip-git-repo-check",
           "-s",

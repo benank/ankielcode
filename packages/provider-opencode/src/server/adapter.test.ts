@@ -18,6 +18,8 @@ import { OpenCodeSettings } from "../settings.ts";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -189,6 +191,9 @@ const makeOpenCodeRuntimeHarness = Effect.fn("makeOpenCodeRuntimeHarness")(funct
     settings: OPEN_CODE_TEST_SETTINGS,
     environment: {},
   }).pipe(
+    Effect.provide(
+      Layer.merge(FileSystem.layerNoop({ realPath: (file) => Effect.succeed(file) }), Path.layer),
+    ),
     Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, {
       connectToOpenCodeServer: () =>
         Effect.succeed({
@@ -201,6 +206,7 @@ const makeOpenCodeRuntimeHarness = Effect.fn("makeOpenCodeRuntimeHarness")(funct
     } as unknown as OpenCodeRuntime.OpenCodeRuntime["Service"]),
     Effect.provideService(ProviderHost.ProviderHost, {
       paths: { cwd: "/workspace" },
+      settings: {},
       resolveAttachmentPath: () => null,
       compatibility: () => Effect.undefined,
       ...host,
@@ -282,6 +288,80 @@ const makeOpenCodeRuntimeHarness = Effect.fn("makeOpenCodeRuntimeHarness")(funct
 });
 
 describe("OpenCodeAdapterV2", () => {
+  it.effect("answers a v1 worktree filePath read once, keeping the session rules intact", () =>
+    Effect.gen(function* () {
+      const events = asyncEventStream();
+      const sessionID = "read-project";
+      const messageID = "assistant-read";
+      const callID = "read-guide";
+      const replied = promiseGate<unknown>();
+      const harness = yield* makeOpenCodeRuntimeHarness("project", sessionID, {
+        event: {
+          subscribe: async (_: unknown, options: { signal?: AbortSignal }) => {
+            options.signal?.addEventListener("abort", () => events.close(), { once: true });
+            return { stream: events.stream };
+          },
+        },
+        mcp: { status: async () => ({ data: {} }) },
+        session: {
+          create: async () => ({ data: { id: sessionID, time: { created: 1, updated: 1 } } }),
+          update: async () => ({ data: true }),
+          promptAsync: async () => ({ data: true }),
+        },
+        permission: {
+          reply: async (input: unknown) => {
+            replied.resolve(input);
+            return { data: true };
+          },
+        },
+      });
+      yield* harness.startTurn(
+        "read the guide",
+        harness.providerThread,
+        runtimePolicy("auto", { cwd: "/workspace", projectReadRoot: "/main" }),
+      );
+      yield* Effect.promise(() =>
+        events.push({
+          type: "message.part.updated",
+          properties: {
+            sessionID,
+            part: {
+              id: "part-read",
+              type: "tool",
+              sessionID,
+              messageID,
+              callID,
+              tool: "read",
+              state: {
+                status: "running",
+                input: { filePath: "../main/.codex/guide.md" },
+                time: { start: 1 },
+              },
+            },
+          },
+        }),
+      );
+      yield* Effect.promise(() =>
+        events.push({
+          type: "permission.asked",
+          properties: {
+            id: "request-read",
+            sessionID,
+            permission: "external_directory",
+            patterns: ["/main/.codex/*"],
+            metadata: {},
+            always: ["/main/*"],
+            tool: { messageID, callID },
+          },
+        }),
+      );
+      assert.deepEqual(yield* Effect.promise(() => replied.promise), {
+        requestID: "request-read",
+        reply: "once",
+      });
+    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
+  );
+
   it.effect("cleans abandoned native descendants before registering their root thread", () =>
     Effect.gen(function* () {
       const aborted: string[] = [];

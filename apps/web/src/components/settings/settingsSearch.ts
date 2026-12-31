@@ -317,7 +317,9 @@ const SETTINGS_SEARCH_ITEMS = [
     scope: "environment",
     environmentOnly: true,
     searchTerms: [
-      msg("auto permissions reviewer shell command approval safety local model spark sonnet luna"),
+      msg(
+        "auto permissions reviewer shell command approval safety local model spark clef terra sol",
+      ),
     ],
   },
   {

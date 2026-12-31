@@ -78,36 +78,49 @@ describe("fallbackTextGenerationModelSelection", () => {
 });
 
 describe("permissionReviewFallbackModelSelections", () => {
-  const claudeWork = ProviderInstanceId.make("claude_work");
-  const providerInstances = {
-    [claudeWork]: { driver: ProviderDriverKind.make("claudeAgent"), config: {} },
-  };
-
-  it("tries Sonnet, then Luna, then the text generation model when nothing is pinned", () => {
-    const textGenerationModelSelection = { instanceId: claudeWork, model: "claude-haiku-5-5" };
-    const selections = permissionReviewFallbackModelSelections(
-      { ...DEFAULT_SERVER_SETTINGS, providerInstances, textGenerationModelSelection },
-      (instanceId) => instanceId !== "claudeAgent",
-    );
-    expect(selections.slice(0, 3)).toEqual([
-      { instanceId: claudeWork, model: "claude-sonnet-5-5" },
-      { instanceId: "codex", model: "gpt-6-luna" },
-      textGenerationModelSelection,
+  it("uses Terra then the newest available Sol on high, independently of the text generation default", () => {
+    const work = ProviderInstanceId.make("codex_work");
+    const settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      providerInstances: { [work]: { driver: ProviderDriverKind.make("codex"), config: {} } },
+      textGenerationModelSelection: { instanceId: work, model: "gpt-6-luna" },
+    };
+    expect(permissionReviewFallbackModelSelections(settings, () => true)).toEqual([
+      { instanceId: "codex", model: "gpt-6.1-terra" },
+      { instanceId: work, model: "gpt-6.1-terra" },
+      {
+        instanceId: "codex",
+        model: "gpt-6.3-sol",
+        options: [{ id: "reasoningEffort", value: "high" }],
+      },
     ]);
+    expect(
+      permissionReviewFallbackModelSelections(
+        settings,
+        (_id, _driver, model) => model === "gpt-6.2-sol",
+      ),
+    ).toEqual([
+      {
+        instanceId: "codex",
+        model: "gpt-6.2-sol",
+        options: [{ id: "reasoningEffort", value: "high" }],
+      },
+    ]);
+    expect(permissionReviewFallbackModelSelections(settings, () => false)).toEqual([]);
   });
 
   it("puts a pinned model first and lists each candidate once", () => {
-    const pinned = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6-luna" };
+    const pinned = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-terra" };
     const selections = permissionReviewFallbackModelSelections(
       { ...DEFAULT_SERVER_SETTINGS, permissionReviewModelSelection: pinned },
       () => true,
     );
     expect(selections[0]).toEqual(pinned);
-    expect(selections.filter((selection) => selection.model === "gpt-6-luna")).toHaveLength(1);
+    expect(selections.filter((selection) => selection.model === "gpt-6.1-terra")).toHaveLength(1);
   });
 
   it("round-trips the setting through a patch", () => {
-    const pinned = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6-luna" };
+    const pinned = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-terra" };
     const settings = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
       permissionReviewModelSelection: pinned,
     });

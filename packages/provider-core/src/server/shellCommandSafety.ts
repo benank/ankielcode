@@ -1,3 +1,5 @@
+import type { Path } from "effect/Path";
+
 export type ShellCommandSafety =
   | { readonly safe: true }
   | { readonly safe: false; readonly reason: string };
@@ -352,7 +354,7 @@ const isHomeRooted = (path: string) =>
   /^\/(users|home)\/[^/]+(\/|$)/.test(path) ||
   /^\/(var\/)?root(\/|$)/.test(path);
 
-function sensitivePath(path: string): boolean {
+export function sensitivePath(path: string): boolean {
   const lower = path.toLowerCase();
   const homeRooted = isHomeRooted(lower);
   for (const segment of lower.split("/")) {
@@ -920,4 +922,52 @@ export function normalizeCommandApprovalPattern(command: string): string | undef
     key.push(next);
   }
   return key.join(" ");
+}
+
+export function isReviewPathWithin(path: Path, root: string, file: string) {
+  const relative = path.relative(root, file);
+  return (
+    !path.isAbsolute(relative) &&
+    relative !== ".." &&
+    !relative.startsWith(`..${path.sep}`) &&
+    !sensitivePath(relative.replaceAll("\\", "/"))
+  );
+}
+
+const INTERPRETER = /^(?:node(?:js)?|python(?:\d+(?:\.\d+)?)?|tsx|ts-node|bash|sh|zsh)$/;
+const SCRIPT_FILE = /\.(?:[cm]?[jt]sx?|pyw?|sh|bash|zsh)$/i;
+export const isScriptFile = (file: string) => SCRIPT_FILE.test(file);
+
+// This is evidence selection, never a safety classification. Dynamic invocations
+// need a reviewer that can inspect the workspace instead of guessing from a name.
+export function reviewScriptPaths(command: string): readonly string[] | "inspect" {
+  let commands: SimpleCommand[];
+  try {
+    commands = parse(command);
+  } catch (error) {
+    if (!(error instanceof Unsafe)) throw error;
+    return /\b(?:node|python[\d.]*|tsx|bash|sh|zsh)\b/.test(command) ? "inspect" : [];
+  }
+  const paths = new Set<string>();
+  let changedDirectory = false;
+  for (const { words } of commands) {
+    const [program, ...args] = words.map(valueOf);
+    if (!program) continue;
+    const name = program.split("/").at(-1)!;
+    if (name === "cd" || name === "pushd" || name === "popd") changedDirectory = true;
+    if (INTERPRETER.test(name)) {
+      const inline = /^(?:node|tsx|ts-node)/.test(name)
+        ? ["-e", "--eval", "-p", "--print"]
+        : ["-c"];
+      if (inline.includes(args[0] ?? "") && args[1]) continue;
+      const script = args[0] === "--" ? args[1] : args[0];
+      if (!script || script.startsWith("-") || !isScriptFile(script)) return "inspect";
+      paths.add(script);
+    } else if (isScriptFile(program)) {
+      paths.add(program);
+    } else if (args.some((arg) => INTERPRETER.test(arg) || isScriptFile(arg))) {
+      return "inspect";
+    }
+  }
+  return changedDirectory && paths.size > 0 ? "inspect" : [...paths];
 }

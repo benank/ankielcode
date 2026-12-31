@@ -22,7 +22,7 @@ import * as ToolApprovalReviews from "@ankielcode/provider-core/server/ToolAppro
 import {
   findLocalModelServerProviders,
   type LocalModelServerProvider,
-  PERMISSION_REVIEW_FALLBACK_MODELS,
+  isInvestigatingReviewer,
   permissionReviewFallbackModelSelections,
 } from "@ankielcode/shared/serverSettings";
 import * as Clock from "effect/Clock";
@@ -30,11 +30,13 @@ import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Equal from "effect/Equal";
 import { HttpClient } from "effect/http";
 
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import { makeScriptReader } from "./ScriptContext.ts";
 
 type Verdict = Omit<ToolApprovalReviews.ToolApprovalReviewResult, "latencyMs">;
 
@@ -49,12 +51,11 @@ export class ToolApprovalReviewer extends Context.Service<
 
 const SHELL_TOOLS = new Set(["bash", "sh", "zsh"]);
 const MODEL_LISTING_TTL_MS = 60_000;
+const MODEL_RETRY_MS = 60_000;
 // Provider CLIs can take minutes; the user sees nothing while a review runs.
 const CANDIDATE_TIMEOUT = Duration.seconds(30);
-const REVIEW_BUDGET = Duration.seconds(60);
-const BUILT_IN_REVIEW_MODELS = new Set<string>(
-  PERMISSION_REVIEW_FALLBACK_MODELS.map(({ model }) => model),
-);
+const INVESTIGATION_TIMEOUT = Duration.seconds(90);
+const REVIEW_BUDGET = Duration.seconds(135);
 
 const shellCommandOf = (toolName: string, toolInput: unknown) => {
   if (!SHELL_TOOLS.has(toolName) || typeof toolInput !== "object" || toolInput === null) {
@@ -127,6 +128,7 @@ const logDecisionModelFailure = (message: string) => (error: DecisionModelError)
   Effect.logDebug(message, { stage: error.stage, host: error.host, status: error.status });
 
 const make = Effect.gen(function* () {
+  const readScripts = yield* makeScriptReader;
   const settingsService = yield* ServerSettings.ServerSettingsService;
   const textGeneration = yield* TextGeneration.TextGeneration;
   const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
@@ -155,16 +157,28 @@ const make = Effect.gen(function* () {
     return models;
   });
 
-  const onServer = (
+  const retryAfter = new Map<string, number>();
+  const onServer = Effect.fnUntraced(function* (
     server: LocalModelServerProvider,
     model: string,
     request: ToolApprovalReviews.ToolApprovalReviewRequest,
-  ) =>
-    reviewOnServer(server, model, request).pipe(
+  ) {
+    const key = `${server.instanceId}\u0000${server.baseUrl}\u0000${model}`;
+    if ((retryAfter.get(key) ?? 0) > (yield* Clock.currentTimeMillis)) return undefined;
+    return yield* reviewOnServer(server, model, request).pipe(
+      Effect.tap(() => Effect.sync(() => retryAfter.delete(key))),
+      Effect.tapError((error) =>
+        error.stage === "timeout"
+          ? Clock.currentTimeMillis.pipe(
+              Effect.map((now) => retryAfter.set(key, now + MODEL_RETRY_MS)),
+            )
+          : Effect.void,
+      ),
       Effect.provideService(HttpClient.HttpClient, httpClient),
       Effect.tapError(logDecisionModelFailure("Permission review on a model server failed.")),
       Effect.orElseSucceed(() => undefined),
     );
+  });
 
   const isUsable =
     (snapshots: ReadonlyArray<ServerProvider>) =>
@@ -183,22 +197,16 @@ const make = Effect.gen(function* () {
         return false;
       }
       const listed = provider.models.find((candidate) => candidate.slug === model);
-      // The built-in reviewers must be offered; other selections were chosen against this list.
-      return BUILT_IN_REVIEW_MODELS.has(model)
-        ? listed !== undefined && listed.supportsTextGeneration !== false
-        : listed?.supportsTextGeneration !== false;
+      return listed !== undefined && listed.supportsTextGeneration !== false;
     };
 
   const decide = Effect.fnUntraced(function* (
     request: ToolApprovalReviews.ToolApprovalReviewRequest,
+    needsInspection: boolean,
   ) {
-    const command = shellCommandOf(request.toolName, request.toolInput);
-    if (command !== undefined && classifyShellCommand(command).safe) {
-      return { decision: "allow", tier: "ast" } satisfies Verdict;
-    }
     const settings = yield* settingsService.getSettings.pipe(Effect.orElseSucceed(() => undefined));
     if (settings === undefined) return failClosed("Could not read the permission review settings.");
-    // The person sees which reviewer sent the call to them, so the first unsure answer is kept.
+    // Preserve the last uncertain verdict if the next reviewer is unavailable.
     let unsure: Verdict | undefined;
     const servers = findLocalModelServerProviders(settings.providerInstances);
     const pinned = settings.permissionReviewModelSelection;
@@ -207,10 +215,15 @@ const make = Effect.gen(function* () {
         ? undefined
         : servers.find((server) => server.instanceId === pinned.instanceId);
 
-    if (pinned !== null && pinnedServer !== undefined) {
+    const local =
+      !needsInspection &&
+      (!request.scripts ||
+        request.scripts.reduce((total, file) => total + file.content.length, 0) <= 12_000);
+    if (local && pinned !== null && pinnedServer !== undefined) {
       const verdict = yield* onServer(pinnedServer, modelIdOnServer(pinned), request);
-      if (verdict !== undefined) return verdict;
-    } else if (pinned === null) {
+      if (verdict !== undefined && verdict.decision !== "ask") return verdict;
+      unsure = verdict;
+    } else if (local && pinned === null) {
       for (const server of servers) {
         const model = pickReviewModel(yield* listModels(server));
         if (model === undefined) continue;
@@ -237,22 +250,32 @@ const make = Effect.gen(function* () {
         selection.model !== pinned.model,
     );
     for (const modelSelection of candidates) {
-      const review = yield* textGeneration.reviewToolApproval({ ...request, modelSelection }).pipe(
-        Effect.timeoutOrElse({
-          duration: CANDIDATE_TIMEOUT,
-          orElse: () => Effect.fail("timeout" as const),
-        }),
-        Effect.tapError((error) =>
-          Effect.logDebug("Permission review model failed.", {
-            instanceId: modelSelection.instanceId,
-            model: modelSelection.model,
-            failure: typeof error === "string" ? error : error._tag,
+      const investigate = isInvestigatingReviewer(modelSelection.model);
+      if (needsInspection && !investigate) continue;
+      const review = yield* textGeneration
+        .reviewToolApproval({ ...request, modelSelection, investigate })
+        .pipe(
+          Effect.timeoutOrElse({
+            duration: investigate ? INVESTIGATION_TIMEOUT : CANDIDATE_TIMEOUT,
+            orElse: () => Effect.fail("timeout" as const),
           }),
-        ),
-        Effect.orElseSucceed(() => undefined),
-      );
+          Effect.tapError((error) =>
+            Effect.logDebug("Permission review model failed.", {
+              instanceId: modelSelection.instanceId,
+              model: modelSelection.model,
+              failure: typeof error === "string" ? error : error._tag,
+            }),
+          ),
+          Effect.orElseSucceed(() => undefined),
+        );
       if (review !== undefined) {
-        return { ...review, tier: "llm_fallback", model: modelSelection.model } satisfies Verdict;
+        const verdict = {
+          ...review,
+          tier: "llm_fallback",
+          model: modelSelection.model,
+        } satisfies Verdict;
+        if (review.decision !== "ask" || investigate) return verdict;
+        unsure = verdict;
       }
     }
     return unsure ?? failClosed("No permission reviewer could decide.");
@@ -262,7 +285,24 @@ const make = Effect.gen(function* () {
     request: ToolApprovalReviews.ToolApprovalReviewRequest,
   ) {
     const startedAt = yield* Clock.currentTimeMillis;
-    const verdict = yield* decide(request).pipe(
+    const verdict = yield* Effect.gen(function* () {
+      const command = shellCommandOf(request.toolName, request.toolInput);
+      if (command === undefined) return yield* decide(request, false);
+      if (classifyShellCommand(command).safe)
+        return { decision: "allow", tier: "ast" } satisfies Verdict;
+      const input = request.toolInput as Record<string, unknown>;
+      const workdir = input.workdir ?? input.cwd;
+      const scripts = yield* readScripts(request.cwd, command, workdir);
+      if (scripts === "blocked") return failClosed("Script is outside the permitted source files.");
+      if (scripts === "inspect") return yield* decide(request, true);
+      if (!scripts.length) return yield* decide(request, false);
+      const result = yield* decide({ ...request, scripts }, false);
+      if (result.decision === "allow") {
+        const current = yield* readScripts(request.cwd, command, workdir);
+        if (!Equal.equals(current, scripts)) return failClosed("Script changed during review.");
+      }
+      return result;
+    }).pipe(
       Effect.timeoutOrElse({
         duration: REVIEW_BUDGET,
         orElse: () => Effect.succeed(failClosed("The permission review ran out of time.")),

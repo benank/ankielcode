@@ -96,10 +96,11 @@ Ankiel Code applies the composer permission mode through Pi's blocking tool hook
 - **Auto-accept edits** allows Pi's edit and write tools, but asks before commands and extension
   tools.
 - **Auto** allows edits to files inside the project. Ankiel Code reviews every other call against
-  your message for the turn: a local model server first (a Clef decision model when it lists one),
-  then Claude Sonnet 5.5, GPT-6 Luna, and your text generation model. Allowed calls run, declined
-  calls tell Pi to try something else, and anything the reviewer is unsure about asks you. Choose
-  a fixed reviewer in Settings.
+  your message for the turn. It tries the model you chose in Settings or a connected local
+  model. If the local reviewer is unsure or unavailable, Auto tries GPT-6.1 Terra through
+  Codex. For harder calls, GPT Sol can inspect relevant files in read-only mode if available.
+  Allowed calls run, declined calls tell Pi to try something else, and unresolved requests
+  come to you.
 - **Full access** allows tools without Ankiel Code approval prompts.
 
 In **Auto**, choose **Allow for task and workers** to share an exact command for the current

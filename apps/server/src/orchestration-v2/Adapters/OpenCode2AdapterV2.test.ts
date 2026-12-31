@@ -1,3 +1,4 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   CheckpointId,
@@ -638,6 +639,73 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         "per_0123456789abcdefghij",
       );
     }),
+  );
+
+  it.effect(
+    "lets an Auto worker read different project folders once each and stops at a symlink out",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const base = yield* fs.makeTempDirectoryScoped();
+        const root = base + "/project";
+        yield* fs.makeDirectory(root + "/docs", { recursive: true });
+        yield* fs.writeFileString(root + "/docs/guide.md", "guide");
+        yield* fs.writeFileString(base + "/outside", "outside");
+        yield* fs.symlink(base + "/outside", root + "/link");
+        const calls = [
+          { name: "read", input: { path: root + "/docs/guide.md" }, dir: root + "/docs" },
+          { name: "grep", input: { path: root, pattern: "guide" }, dir: root },
+          { name: "read", input: { filePath: root + "/link" }, dir: root },
+        ];
+        const { runtime, thread } = yield* resumed(
+          [
+            out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+            promptAccepted,
+            ...calls.flatMap(({ name, input, dir }, index) => {
+              const source = { ...shellAsk.data.source, id: "call_" + index };
+              const tool = {
+                sessionID: SESSION,
+                assistantMessageID: source.messageID,
+                id: source.id,
+              };
+              const id = "per_0123456789abcdefghi" + index;
+              return [
+                event("session.tool.input.started", { ...tool, name }),
+                event("session.tool.called", { ...tool, input, executed: false }),
+                event("permission.asked", {
+                  ...shellAsk.data,
+                  id,
+                  source,
+                  action: "external_directory",
+                  resources: [dir + "/*"],
+                  save: [base + "/*"],
+                }),
+                ...(index === 2
+                  ? []
+                  : [
+                      out("permission.reply", {
+                        sessionID: SESSION,
+                        requestID: id,
+                        decision: "once",
+                      }),
+                      reply("permission.reply", null),
+                    ]),
+              ];
+            }),
+          ],
+          { supervised: true, fileSystem: fs },
+        );
+        const requested = yield* requestOf(runtime).pipe(Effect.forkScoped);
+        const input = turnInput(thread, bigPickle, "auto");
+        yield* runtime.startTurn({
+          ...input,
+          runtimePolicy: { ...input.runtimePolicy, projectReadRoot: root },
+        });
+        assert.equal(
+          (yield* Fiber.join(requested))?.nativeRequestRef?.nativeId,
+          "per_0123456789abcdefghi2",
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect("answers identical directory requests once each without saving OpenCode rules", () =>

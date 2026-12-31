@@ -219,6 +219,9 @@ const REVIEW_MODEL_NAMES: Record<string, string> = {
   "clef-flash": "Clef-Flash",
   "claude-sonnet-5-5": "Claude Sonnet 5.5",
   "gpt-6-luna": "GPT-6 Luna",
+  "gpt-6.1-terra": "GPT-6.1 Terra",
+  "gpt-6.2-sol": "GPT-6.2 Sol",
+  "gpt-6.3-sol": "GPT-6.3 Sol",
 };
 
 type ToolApprovalDecider = Pick<OrchestrationV2ToolApproval, "source" | "model" | "confidence">;

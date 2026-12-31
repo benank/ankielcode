@@ -151,53 +151,41 @@ export function resolveSpeechPostProcessingModelSelection(
     : settings.textGenerationModelSelection;
 }
 
-/** Auto permission review tries these, in order, on every enabled instance of their driver. */
-export const PERMISSION_REVIEW_FALLBACK_MODELS = [
-  { driver: ProviderDriverKind.make("claudeAgent"), model: "claude-sonnet-5-5" },
-  { driver: ProviderDriverKind.make("codex"), model: "gpt-6-luna" },
-] as const;
+const TERRA = "gpt-6.1-terra";
+const SOL = ["gpt-6.3-sol", "gpt-6.2-sol"];
+export const isInvestigatingReviewer = (model: string) => SOL.includes(model);
 
-/**
- * Models to ask for a permission review, best first: the pinned model, then the built-in fallbacks
- * on enabled instances, then the text generation model and the general text fallback.
- */
+// A general text generation default must not silently become a security reviewer.
 export function permissionReviewFallbackModelSelections(
-  settings: Pick<
-    ServerSettings,
-    "permissionReviewModelSelection" | "providerInstances" | "textGenerationModelSelection"
-  >,
+  settings: Pick<ServerSettings, "permissionReviewModelSelection" | "providerInstances">,
   isEnabled: (instanceId: ProviderInstanceId, driver: ProviderDriverKind, model: string) => boolean,
 ): ModelSelection[] {
-  const { providerInstances } = settings;
-  const instancesFor = (driver: ProviderDriverKind) => [
+  const driver = ProviderDriverKind.make("codex");
+  const instances = new Set([
     defaultInstanceIdForDriver(driver),
-    ...Object.entries(providerInstances).flatMap(([instanceId, instance]) =>
-      instance.driver === driver ? [ProviderInstanceId.make(instanceId)] : [],
+    ...Object.entries(settings.providerInstances).flatMap(([id, config]) =>
+      config.driver === driver ? [ProviderInstanceId.make(id)] : [],
     ),
-  ];
-  const builtIn = PERMISSION_REVIEW_FALLBACK_MODELS.flatMap(({ driver, model }) =>
-    instancesFor(driver).flatMap((instanceId) => {
-      const instance = providerInstances[instanceId];
-      return (instance === undefined || instance.driver === driver) &&
-        isEnabled(instanceId, driver, model)
-        ? [{ instanceId, model }]
-        : [];
-    }),
-  );
-  const candidates = [
-    settings.permissionReviewModelSelection,
-    ...builtIn,
-    settings.textGenerationModelSelection,
-    fallbackTextGenerationModelSelection(providerInstances, isEnabled),
-  ];
-  const seen = new Set<string>();
-  return candidates.filter((selection): selection is ModelSelection => {
-    if (!selection) return false;
-    const key = `${selection.instanceId}\u0000${selection.model}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+  ]);
+  const candidates: ModelSelection[] = [];
+  const pinned = settings.permissionReviewModelSelection;
+  if (pinned) candidates.push(pinned);
+  for (const model of [TERRA, ...SOL]) {
+    for (const instanceId of instances) {
+      const instance = settings.providerInstances[instanceId];
+      if ((instance && instance.driver !== driver) || !isEnabled(instanceId, driver, model))
+        continue;
+      if (pinned?.instanceId === instanceId && pinned.model === model) continue;
+      const investigate = isInvestigatingReviewer(model);
+      candidates.push({
+        instanceId,
+        model,
+        ...(investigate ? { options: [{ id: "reasoningEffort", value: "high" }] } : {}),
+      });
+      if (investigate) return candidates;
+    }
+  }
+  return candidates;
 }
 
 export interface LocalModelServerProvider {

@@ -116,8 +116,17 @@ export const layerFromProjectStore: Layer.Layer<
               ),
             ),
           );
+        const runtimeMode = providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes);
+        const projectReadRoot =
+          runtimeMode === "auto" && input.thread.worktreePath && instance?.driverKind === "opencode"
+            ? yield* projects.get(input.thread.projectId).pipe(
+                Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot),
+                Effect.orElseSucceed(() => undefined),
+              )
+            : undefined;
         return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-          runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
+          runtimeMode,
+          ...(projectReadRoot && projectReadRoot !== cwd ? { projectReadRoot } : {}),
           interactionMode: input.thread.interactionMode,
           cwd,
           ...(workspace === undefined || workspace.folders.length === 0 ? {} : { workspace }),

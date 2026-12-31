@@ -6,6 +6,14 @@ import { toolApprovalSummary, workEntryTiming } from "./TimelineWorkEntryRow.log
 describe("toolApprovalSummary", () => {
   it.each([
     [
+      { outcome: "allowed", source: "llm", model: "gpt-6.1-terra" },
+      { title: "Allowed · GPT-6.1 Terra", details: [] },
+    ],
+    [
+      { outcome: "allowed", source: "llm", model: "gpt-6.2-sol" },
+      { title: "Allowed · GPT-6.2 Sol", details: [] },
+    ],
+    [
       { outcome: "allowed", source: "clef", model: "clef-flash", confidence: 0.92 },
       { title: "Allowed · Clef-Flash · 92%", details: [] },
     ],
