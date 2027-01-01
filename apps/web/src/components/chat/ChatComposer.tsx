@@ -2,7 +2,6 @@ import { copySnapshot } from "./copySnapshot";
 import { VoiceInputSetup } from "./VoiceInputSetup";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
-import type { ComposerAttachmentInsertion } from "../composerAttachmentInsertion";
 import { DESKTOP_PASTE_AS_TEXT_EVENT } from "../../lib/desktopPasteAsText";
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
 import {
@@ -833,6 +832,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const fileCapabilityBlockReason = fileAttachmentCapabilityBlockReason(
     {
       files: composerFiles,
+      environmentId,
       attachmentUploadsCapabilityKnown,
       supportsAttachmentUploads,
       maxFileAttachmentBytes,
@@ -856,7 +856,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             pendingApprovals.some((approval) => !heldRequestIds.has(approval.requestId))
           ? attachmentUploadBlockReason(
               {
-                imageIds: [...composerImages, ...composerFiles].map((attachment) => attachment.id),
+                imageIds: [
+                  ...composerImages.map((image) => image.id),
+                  ...composerFiles
+                    .filter((file) => file.localVideo === undefined)
+                    .map((file) => file.id),
+                ],
                 uploadsByImageId,
                 environmentId,
               },
@@ -2766,7 +2771,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const insertAttachmentReferences = (
     references: ReadonlyArray<ComposerContextReference>,
     selection?: { start: number; end: number },
-    pendingInsertion?: ComposerAttachmentInsertion,
   ): boolean => {
     if (references.length === 0) return false;
     // Question answers carry attachments beside the answer, never as chips. Falling back to
@@ -2777,7 +2781,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       liveAttachmentTargetKey: attachmentTargetKeyRef.current,
       references,
       insertReferences: () => {
-        if (pendingInsertion?.insert(references)) return true;
         if (selection) {
           const edit = inlineContextReferenceReplacement(promptRef.current, selection, references);
           return applyPromptReplacementStable(edit.start, edit.end, edit.text);
@@ -2904,14 +2907,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     return true;
   };
 
-  const tryInsertFilePath = (file: File): boolean => {
+  const resolveDroppedPath = (file: File, usePath: (path: string) => boolean): boolean => {
     const bridge = window.desktopBridge;
     if (!bridge) return false;
     const target = resolveComposerPathTarget();
     if (target === "remote") return false;
     const path = resolveDroppedFilePath(file, bridge.getPathForFile);
     if (path === null) return false;
-    if (target === "local") return insertComposerFilePath(path);
+    if (target === "local") return usePath(path);
 
     const draftKey = attachmentTargetKey;
     cancelHeldComposerSend(draftKey);
@@ -2920,7 +2923,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       .toLocalBackendPath(target.wslBackendId, path)
       .catch(() => null)
       .then((backendPath) => {
-        if (!backendPath || !insertComposerFilePath(backendPath)) {
+        if (!backendPath || !usePath(backendPath)) {
           toastManager.add({
             type: "error",
             title: backendPath
@@ -2933,6 +2936,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     return true;
   };
 
+  const attachLocalVideo = (file: File, mimeType: string): boolean =>
+    resolveDroppedPath(file, (path) => {
+      useComposerDraftStore.getState().addFiles(attachmentDraftTarget, [
+        {
+          type: "file",
+          id: randomUUID(),
+          name: file.name,
+          mimeType,
+          sizeBytes: file.size,
+          file,
+          localVideo: { environmentId, path },
+        },
+      ]);
+      return true;
+    });
+
   const { addComposerAttachments, removeComposerImage, foldPastedText } =
     useComposerAttachmentIntake({
       activeThreadId,
@@ -2941,7 +2960,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       pendingUserInputs,
       supportsQuestionAttachments,
       isLiteralPendingAnswer,
-      projectSelectionRequired,
       questionAttachmentTarget,
       attachmentDraftTarget,
       attachmentTargetKey,
@@ -2949,11 +2967,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       promptRef,
       composerImagesRef,
       composerFilesRef,
-      composerEditorRef,
       isRevertingCheckpointRef,
       setThreadError,
       countReservedAttachments,
-      tryInsertFilePath,
+      attachLocalVideo,
+      tryInsertFilePath: (file) => resolveDroppedPath(file, insertComposerFilePath),
       queuedAttachments: activeEditingQueuedAttachments,
       addComposerImage,
       addComposerImagesToDraft,
@@ -2988,7 +3006,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       event.stopPropagation();
       if (folders.length > 0) addComposerFoldersStable(folders);
       if (files.length > 0) {
-        void addComposerAttachments(files, { skipImageInlineChip: bypassAutoAttachment });
+        void addComposerAttachments(files);
       }
       return;
     }
@@ -3540,6 +3558,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         onCopySnapshot={copyComposerSnapshotStable}
         onExpandImage={onExpandImage}
         onFileOpen={onFileOpen}
+        onOpenLocalVideo={(file) => {
+          if (file.localVideo !== undefined && file.localVideo.environmentId === environmentId) {
+            useRightPanelStore.getState().openFile(routeThreadRef, file.localVideo.path);
+          }
+        }}
         onRemoveImage={removeComposerImage}
         onRemoveFile={removeComposerFileFromDraft}
       />

@@ -894,12 +894,16 @@ function MessageAttachmentFile(props: {
   }
 
   if (videoType !== null) {
+    const source = attachmentVideoPreviewSource(
+      props.environmentId,
+      attachment,
+      sourceIdentifier,
+      selectedThread?.environmentId === props.environmentId ? selectedThread.id : undefined,
+    );
+    if (source === null) return null;
     return (
       <View className="my-1" style={{ width: 224, maxWidth: "100%" }}>
-        <ThreadMarkdownVideo
-          source={attachmentVideoPreviewSource(props.environmentId, attachment, sourceIdentifier)}
-          onPlaybackStart={props.onPlaybackStart}
-        />
+        <ThreadMarkdownVideo source={source} onPlaybackStart={props.onPlaybackStart} />
       </View>
     );
   }
@@ -965,6 +969,7 @@ const handoffProps = (handoff: SentImageHandoff | undefined) => (handoff ? { han
 
 function UserMessageMedia(props: {
   readonly messageId: string;
+  readonly threadId: ThreadId;
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly pendingAttachments: QueuedThreadMessage["attachments"];
   readonly environmentId: EnvironmentId;
@@ -1006,6 +1011,7 @@ function UserMessageMedia(props: {
             <UserMessageVideo
               environmentId={props.environmentId}
               messageId={props.messageId}
+              threadId={props.threadId}
               index={index}
               local={isFileBackedComposerAttachment(attachment) ? attachment : null}
               uploaded={
@@ -1042,6 +1048,7 @@ function UserMessageMedia(props: {
         <UserMessageVideo
           environmentId={props.environmentId}
           messageId={props.messageId}
+          threadId={props.threadId}
           index={index}
           local={null}
           uploaded={attachment}
@@ -1145,6 +1152,7 @@ function PendingMessageImage(props: {
 function UserMessageVideo(props: {
   readonly environmentId: EnvironmentId;
   readonly messageId: string;
+  readonly threadId: ThreadId;
   readonly index: number;
   readonly local: FileBackedComposerAttachment | null;
   readonly uploaded: ChatFileAttachment | null;
@@ -1161,7 +1169,12 @@ function UserMessageVideo(props: {
           uri: preview.uri,
         }
       : props.uploaded !== null
-        ? attachmentVideoPreviewSource(props.environmentId, props.uploaded, sourceIdentifier)
+        ? attachmentVideoPreviewSource(
+            props.environmentId,
+            props.uploaded,
+            sourceIdentifier,
+            props.threadId,
+          )
         : null;
   // Each copy of a message reopens its local file; keep the last source while the next one loads.
   const [shown, setShown] = useState(current);
@@ -2517,6 +2530,7 @@ function renderFeedEntry(
               >
                 <UserMessageMedia
                   messageId={message.id}
+                  threadId={props.threadId}
                   attachments={mediaAttachments}
                   pendingAttachments={pendingMedia}
                   environmentId={props.environmentId}
@@ -3990,15 +4004,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const landJump = useEffectEvent((index: number) => {
     const list = listRef.current;
     if (!list) return;
-    let cancelled = false;
+    const controller = new AbortController();
     const positioning =
       index === -1 ? undefined : list.scrollToIndex({ index, viewPosition: 0.2, animated: false });
     void Promise.resolve(positioning).then(() => {
-      if (!cancelled && listRef.current === list) props.onJumpedToMessage?.();
+      if (!controller.signal.aborted && listRef.current === list) props.onJumpedToMessage?.();
     });
-    return () => {
-      cancelled = true;
-    };
+    return () => controller.abort();
   });
   // A jump can unfold a run; keep end maintenance off until its position settles.
   // oxlint-disable-next-line ankielcode/no-unreasoned-state-sync -- scrolls the native list to the jump target after the commit that rendered its row

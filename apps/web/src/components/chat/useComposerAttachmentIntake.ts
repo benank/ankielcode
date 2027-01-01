@@ -1,4 +1,4 @@
-import { isVideoFile } from "@ankielcode/shared/video";
+import { videoMimeType } from "@ankielcode/shared/video";
 import { msg } from "gt-react";
 import { m } from "~/i18n/messages";
 import type { ChatComposerProps } from "./ChatComposer";
@@ -13,7 +13,6 @@ import {
 import {
   type ComposerContextReference,
   collectInlineContextIds,
-  stripInlineContextReferences,
 } from "~/lib/composerContextReferences";
 import {
   type ComposerFileAttachment,
@@ -25,9 +24,7 @@ import {
   composerTargetKey,
   useComposerDraftStore,
 } from "../../composerDraftStore";
-import { type ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
 import type { PendingUserInputProgress } from "../../pendingUserInput";
-import type { ComposerAttachmentInsertion } from "../composerAttachmentInsertion";
 import { type PendingUserInput } from "../../session-logic";
 import { changeQuestionAttachmentPreparation } from "../../questionAttachments";
 import {
@@ -68,8 +65,7 @@ import {
 } from "./preparingComposerImages";
 
 /**
- * Takes files into the draft: validates and reserves slots, compresses images, inserts
- * their inline chips, folds large pastes into text attachments, and confirms removing a referenced image.
+ * Takes files into the draft, compresses images, and folds large pastes into text attachments.
  */
 export function useComposerAttachmentIntake(input: {
   readonly activeThreadId: ChatComposerProps["activeThreadId"];
@@ -78,7 +74,6 @@ export function useComposerAttachmentIntake(input: {
   readonly pendingUserInputs: ReadonlyArray<PendingUserInput>;
   readonly supportsQuestionAttachments: boolean;
   readonly isLiteralPendingAnswer: boolean;
-  readonly projectSelectionRequired: boolean;
   readonly questionAttachmentTarget: DraftId | null;
   readonly attachmentDraftTarget: ComposerThreadTarget;
   readonly attachmentTargetKey: string;
@@ -86,10 +81,10 @@ export function useComposerAttachmentIntake(input: {
   readonly promptRef: ChatComposerProps["promptRef"];
   readonly composerImagesRef: ChatComposerProps["composerImagesRef"];
   readonly composerFilesRef: ChatComposerProps["composerFilesRef"];
-  readonly composerEditorRef: RefObject<ComposerPromptEditorHandle | null>;
   readonly isRevertingCheckpointRef: RefObject<boolean>;
   readonly setThreadError: ChatComposerProps["setThreadError"];
   readonly countReservedAttachments: () => number;
+  readonly attachLocalVideo: (file: File, mimeType: string) => boolean;
   readonly tryInsertFilePath: (file: File) => boolean;
   readonly queuedAttachments: ReadonlyArray<{ readonly attachment: ChatAttachment }> | null;
   readonly addComposerImage: (image: ComposerImageAttachment) => string[];
@@ -99,7 +94,6 @@ export function useComposerAttachmentIntake(input: {
   readonly insertAttachmentReferences: (
     references: ReadonlyArray<ComposerContextReference>,
     selection?: { start: number; end: number },
-    pendingInsertion?: ComposerAttachmentInsertion,
   ) => boolean;
 }) {
   const {
@@ -109,7 +103,6 @@ export function useComposerAttachmentIntake(input: {
     pendingUserInputs,
     supportsQuestionAttachments,
     isLiteralPendingAnswer,
-    projectSelectionRequired,
     questionAttachmentTarget,
     attachmentDraftTarget,
     attachmentTargetKey,
@@ -117,10 +110,10 @@ export function useComposerAttachmentIntake(input: {
     promptRef,
     composerImagesRef,
     composerFilesRef,
-    composerEditorRef,
     isRevertingCheckpointRef,
     setThreadError,
     countReservedAttachments,
+    attachLocalVideo,
     tryInsertFilePath,
     queuedAttachments,
     addComposerImage,
@@ -139,7 +132,6 @@ export function useComposerAttachmentIntake(input: {
     options?: {
       readonly source?: ChatFileAttachment["source"];
       readonly selection?: { start: number; end: number };
-      readonly skipImageInlineChip?: boolean;
     },
   ): Promise<boolean> => {
     if (!activeThreadId || files.length === 0 || isRevertingCheckpointRef.current) return false;
@@ -159,13 +151,6 @@ export function useComposerAttachmentIntake(input: {
     // large image is being compressed, and the attachments and errors belong
     // to the thread the paste happened in.
     const threadId = activeThreadId;
-    const imageAttachmentsGetChips =
-      !options?.skipImageInlineChip &&
-      (options?.selection !== undefined ||
-        pendingUserInputs.length > 0 ||
-        projectSelectionRequired ||
-        stripInlineContextReferences(promptRef.current).trim().length > 0);
-
     // Validation happens synchronously so concurrent pastes see each other:
     // accepted files reserve their attachment slots (as preparing images)
     // before the first await, keeping the total under the limit.
@@ -180,9 +165,18 @@ export function useComposerAttachmentIntake(input: {
     let insertedAny = false;
     let error: string | null = null;
     for (const file of files) {
-      if (isVideoFile({ name: file.name, mimeType: file.type })) {
-        if (tryInsertFilePath(file)) insertedAny = true;
-        else error = m(videoPathMessage);
+      const videoType = videoMimeType({ name: file.name, mimeType: file.type });
+      if (videoType) {
+        if (reservedCount >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
+          error = m(msg("The attachment limit has been reached."));
+        } else if (file.size <= 0) {
+          error = m(msg("''{name}'' is empty or could not be read.", { name: file.name }));
+        } else if (attachLocalVideo(file, videoType)) {
+          reservedCount += 1;
+          insertedAny = true;
+        } else {
+          error = m(videoPathMessage);
+        }
         continue;
       }
       const attachmentKind = classifyComposerAttachmentFile(file);
@@ -227,7 +221,12 @@ export function useComposerAttachmentIntake(input: {
         }
       }
       if (rejection !== null) {
-        if (tryInsertFilePath(file)) insertedAny = true;
+        if (
+          attachmentKind === "file" &&
+          !fileMimeType.startsWith("image/") &&
+          tryInsertFilePath(file)
+        )
+          insertedAny = true;
         else error = rejection;
         continue;
       }
@@ -258,8 +257,12 @@ export function useComposerAttachmentIntake(input: {
       const storedFiles = acceptedFiles.filter((file) => storedIds.has(file.id));
       if (storedFiles.length > 0) {
         insertedAny =
-          insertAttachmentReferences(storedFiles.map(fileContextReference), options?.selection) ||
-          insertedAny;
+          insertAttachmentReferences(
+            storedFiles
+              .filter((file) => !file.mimeType.startsWith("image/"))
+              .map(fileContextReference),
+            options?.selection,
+          ) || insertedAny;
       }
       if (options?.source?._tag === "pasted-text" && storedFiles.length > 0) {
         const attached = storedFiles[0]!;
@@ -299,9 +302,6 @@ export function useComposerAttachmentIntake(input: {
     const compressed = new Map<string, File>();
     // Keyed by image so a failure whose tile was removed (even mid-compression) is not reported.
     const compressionErrors = new Map<string, string>();
-    const pendingInsertion = imageAttachmentsGetChips
-      ? composerEditorRef.current?.captureAttachmentInsertion()
-      : undefined;
     for (const image of preparingImages) {
       const { id, file } = image;
       const movedThread = movedPreparingImageThread(image);
@@ -337,7 +337,6 @@ export function useComposerAttachmentIntake(input: {
       rememberComposerImageSource(file, result.file);
       compressed.set(id, result.file);
     }
-    pendingInsertion?.dispose();
     const movedThread = preparingImages.map(movedPreparingImageThread).find(Boolean);
     const completionTargetKey = movedThread ? composerTargetKey(movedThread) : attachmentTargetKey;
     const draftStore = useComposerDraftStore.getState();
@@ -348,16 +347,10 @@ export function useComposerAttachmentIntake(input: {
       ...(draft?.files ?? []),
     ];
     const nextImages: ComposerImageAttachment[] = [];
-    for (const { id, sourceFile } of preparingImages) {
+    for (const { id } of preparingImages) {
       if (!isPreparingComposerImage(completionTargetKey, id)) continue;
       const file = compressed.get(id);
-      if (!file) {
-        if (joinPreparedImagesToDraft(() => tryInsertFilePath(sourceFile))) {
-          insertedAny = true;
-          compressionErrors.delete(id);
-        }
-        continue;
-      }
+      if (!file) continue;
       const image = {
         type: "image" as const,
         id,
@@ -365,11 +358,9 @@ export function useComposerAttachmentIntake(input: {
         mimeType: file.type,
         sizeBytes: file.size,
       };
-      if (
-        getProviderAttachmentLimitError([...attachments, image]) &&
-        joinPreparedImagesToDraft(() => tryInsertFilePath(sourceFile))
-      ) {
-        insertedAny = true;
+      const limitError = getProviderAttachmentLimitError([...attachments, image]);
+      if (limitError) {
+        compressionErrors.set(id, m(msg("The attachment limit has been reached.")));
         continue;
       }
       attachments.push(image);
@@ -407,16 +398,6 @@ export function useComposerAttachmentIntake(input: {
     // The draft may be gone by now; revoking a URL the store already revoked is harmless.
     for (const image of nextImages) {
       if (!storedImageIds.has(image.id)) URL.revokeObjectURL(image.previewUrl);
-    }
-    if (storedImages.length > 0 && imageAttachmentsGetChips && !movedThread) {
-      insertedAny =
-        joinPreparedImagesToDraft(() =>
-          insertAttachmentReferences(
-            storedImages.map(imageContextReference),
-            undefined,
-            pendingInsertion,
-          ),
-        ) || insertedAny;
     }
     // Only failures are reported here. Success must not pass `null`: by
     // now other work (a failed send, an overlapping paste) may have set a

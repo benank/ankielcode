@@ -2,6 +2,7 @@ import {
   type ChatAttachment,
   type ChatImageAttachment,
   isProviderSendTurnSupportedImageMimeType,
+  localVideoAttachmentPath,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type SnapShotAccessibility,
   type SnapShotAccessibilityNode,
@@ -155,6 +156,26 @@ export function isProviderNativeImageAttachment(attachment: ChatAttachment): boo
   return (
     attachment.type === "image" && isProviderSendTurnSupportedImageMimeType(attachment.mimeType)
   );
+}
+
+export function projectLocalVideoAttachments(
+  text: string,
+  attachments: ReadonlyArray<ChatAttachment>,
+): { text: string; attachments: ReadonlyArray<ChatAttachment> } {
+  const mediaPaths: string[] = [];
+  const uploaded = attachments.filter((attachment) => {
+    const path = localVideoAttachmentPath(attachment);
+    if (path === undefined) return true;
+    mediaPaths.push(formatLocalVideoPath(path));
+    return false;
+  });
+  return mediaPaths.length === 0
+    ? { text, attachments }
+    : { text: [text, ...mediaPaths].filter(Boolean).join("\n\n"), attachments: uploaded };
+}
+
+export function formatLocalVideoPath(path: string): string {
+  return `[Attached local video: ${encodePromptJson(path)}]`;
 }
 
 export const providerMessageTextWithAttachmentPaths = Effect.fn(

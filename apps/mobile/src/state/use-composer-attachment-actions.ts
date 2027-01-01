@@ -35,7 +35,7 @@ export function useComposerAttachmentActions(props: {
     key: string,
     signal: AbortSignal,
     attachments: ReadonlyArray<DraftComposerAttachment>,
-    insertion: ComposerDraftInsertion,
+    insertion?: ComposerDraftInsertion,
   ) => {
     if (signal.aborted) {
       await Promise.all(
@@ -45,7 +45,11 @@ export function useComposerAttachmentActions(props: {
       );
       return 0;
     }
-    return appendComposerDraftAttachments(key, attachments, { appendReference: true, insertion });
+    return appendComposerDraftAttachments(
+      key,
+      attachments,
+      insertion ? { appendReference: true, insertion } : undefined,
+    );
   };
   // A picker may finish after its draft was discarded or the composer moved off it.
   const withDraftOperation = async <T>(key: string, work: (signal: AbortSignal) => Promise<T>) => {
@@ -109,11 +113,10 @@ export function useComposerAttachmentActions(props: {
   const onNativePasteImages = async (uris: ReadonlyArray<string>) => {
     const key = props.draftKey;
     if (!key || props.locked || !uris.length) return false;
-    const insertion = captureComposerDraftInsertion(key);
     return withDraftOperation(key, async (signal) => {
       try {
         const result = await convertPastedImagesToAttachments({ uris });
-        const rejected = await append(key, signal, result.attachments, insertion);
+        const rejected = await append(key, signal, result.attachments);
         report(m(msg("Could not paste images")), result.error, rejected);
         if (signal.aborted) return false;
         if (result.error) return false;

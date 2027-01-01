@@ -451,6 +451,12 @@ public struct ChatAttachment: Sendable, Hashable, Decodable, Identifiable {
   public var name: String
   public var mimeType: String
   public var sizeBytes: Int
+  public var localVideo: LocalVideo?
+
+  public struct LocalVideo: Sendable, Hashable, Decodable {
+    public var environmentId: String
+    public var path: String
+  }
 
   public var isImage: Bool { type == "image" || mimeType.hasPrefix("image/") }
 
@@ -460,6 +466,7 @@ public struct ChatAttachment: Sendable, Hashable, Decodable, Identifiable {
     self.name = name
     self.mimeType = mimeType
     self.sizeBytes = sizeBytes
+    self.localVideo = nil
   }
 }
 

@@ -202,7 +202,9 @@ export function useComposerStash(input: {
     // await must still find it there after reload.
     const verifications = await Promise.all(
       filesToVerify.map((file) =>
-        verifyStashedAttachmentUpload({ environmentId, attachmentId: file.attachmentId }),
+        file.localVideo !== undefined
+          ? undefined
+          : verifyStashedAttachmentUpload({ environmentId, attachmentId: file.attachmentId }),
       ),
     );
     const expiredAttachmentIds = new Set(
@@ -305,7 +307,8 @@ export function useComposerStash(input: {
           sizeBytes: file.sizeBytes,
           file: null,
           ...(file.source ? { source: file.source } : {}),
-          ...(expired
+          ...(file.localVideo ? { localVideo: file.localVideo } : {}),
+          ...(expired || file.localVideo !== undefined
             ? {}
             : { uploadedAttachmentId: file.attachmentId, uploadEnvironmentId: environmentId }),
         };
@@ -357,6 +360,7 @@ export function useComposerStash(input: {
       // deleting these uploads would leave it pointing at nothing.
       if (durable) {
         for (const file of duplicateFiles) {
+          if (file.localVideo !== undefined) continue;
           releasePersistedAttachmentUpload({
             id: file.id,
             environmentId,
@@ -484,6 +488,7 @@ export function useComposerStash(input: {
     }
     if (durable && removed) {
       for (const file of removed.files ?? []) {
+        if (file.localVideo !== undefined) continue;
         releasePersistedAttachmentUpload({
           id: file.id,
           environmentId: file.environmentId,
@@ -569,7 +574,13 @@ export function useComposerStash(input: {
         return;
       }
       const upload = readAttachmentUpload(file.id);
-      if (upload?.status !== "ready" || upload.environmentId !== environmentId) {
+      const localVideo = file.localVideo;
+      const attachmentId = localVideo
+        ? file.id
+        : upload?.status === "ready" && upload.environmentId === environmentId
+          ? upload.attachmentId
+          : undefined;
+      if (attachmentId === undefined) {
         toastManager.add({
           type: "error",
           title: m(msg("Wait for file uploads before stashing this prompt")),
@@ -581,8 +592,9 @@ export function useComposerStash(input: {
         name: file.name,
         mimeType: file.mimeType,
         sizeBytes: file.sizeBytes,
-        attachmentId: upload.attachmentId,
-        environmentId,
+        attachmentId,
+        environmentId: localVideo?.environmentId ?? environmentId,
+        ...(localVideo ? { localVideo } : {}),
         ...(file.source ? { source: file.source } : {}),
       });
     }
@@ -667,6 +679,7 @@ export function useComposerStash(input: {
 
       if (evicted) {
         for (const file of evicted.files ?? []) {
+          if (file.localVideo !== undefined) continue;
           releasePersistedAttachmentUpload({
             id: file.id,
             environmentId: file.environmentId,

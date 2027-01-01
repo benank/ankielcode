@@ -398,6 +398,7 @@ export function startAttachmentUpload(input: {
   readonly draftTarget?: ComposerThreadTarget;
   readonly force?: boolean;
 }): void {
+  if (input.image.type === "file" && input.image.localVideo !== undefined) return;
   if (!canOperate(input.environmentId)) return;
   const existingHold = heldUploads.get(input.image.id);
   if (existingHold?.job.environmentId === input.environmentId) {
@@ -665,6 +666,12 @@ export function getUploadedAttachments(input: {
 }): ChatAttachment[] | null {
   const attachments: ChatAttachment[] = [];
   for (const image of input.images) {
+    if (image.type === "file" && image.localVideo !== undefined) {
+      if (image.localVideo.environmentId !== input.environmentId) return null;
+      const { id, name, mimeType, sizeBytes, localVideo } = image;
+      attachments.push({ type: "file", id, name, mimeType, sizeBytes, localVideo });
+      continue;
+    }
     const upload = readAttachmentUpload(image.id);
     if (upload?.status !== "ready" || upload.environmentId !== input.environmentId) {
       return null;

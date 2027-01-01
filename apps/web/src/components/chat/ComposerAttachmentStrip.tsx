@@ -165,6 +165,7 @@ export function ComposerAttachmentMediaRow({
   onExpandImage,
   onCopySnapshot,
   onFileOpen,
+  onOpenLocalVideo,
   onRemoveImage,
   onRemoveFile,
 }: {
@@ -185,6 +186,7 @@ export function ComposerAttachmentMediaRow({
   readonly onCopySnapshot: (imageId: string) => Promise<void>;
   readonly onExpandImage: (preview: ExpandedImagePreview) => void;
   readonly onFileOpen: (attachment: ChatFileAttachment) => void;
+  readonly onOpenLocalVideo: (file: ComposerFileAttachment) => void;
   readonly onRemoveImage: (imageId: string) => void;
   readonly onRemoveFile: (fileId: string) => void;
 }) {
@@ -391,6 +393,10 @@ export function ComposerAttachmentMediaRow({
                 if (file.file !== null) {
                   const preview = buildExpandedImagePreview([file], file.id);
                   if (preview) onExpandImage(preview);
+                  return;
+                }
+                if (file.localVideo !== undefined) {
+                  onOpenLocalVideo(file);
                   return;
                 }
                 if (!file.uploadedAttachmentId) return;

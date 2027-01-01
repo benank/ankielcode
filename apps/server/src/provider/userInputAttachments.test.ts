@@ -1,6 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import { EnvironmentId } from "@ankielcode/contracts";
+import { projectLocalVideoAttachments } from "@ankielcode/provider-core/server/attachmentPrompt";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -26,6 +28,25 @@ const attachment = {
   mimeType: "text/plain",
   sizeBytes: 4,
 };
+const localVideo = {
+  type: "file" as const,
+  id: "local-video",
+  name: "local clip.mp4",
+  mimeType: "video/mp4",
+  sizeBytes: 20,
+  localVideo: {
+    environmentId: EnvironmentId.make("local"),
+    path: "/tmp/local clip.mp4",
+  },
+};
+
+it("projects local video paths into provider text while leaving uploaded files intact", () => {
+  expect(projectLocalVideoAttachments("Compare the files.", [localVideo, attachment])).toEqual({
+    text: 'Compare the files.\n\n[Attached local video: "/tmp/local clip.mp4"]',
+    attachments: [attachment],
+  });
+});
+
 describe("question answer paths", () => {
   it.effect.each([false, true])(
     "keeps unrelated files available during extraction (failure: %s)",
@@ -112,12 +133,12 @@ describe("question answer paths", () => {
       const answers = yield* appendUserInputAttachmentPaths({
         answers: original,
         attachmentsDir: config.attachmentsDir,
-        attachmentsByQuestionId: { q: [attachment] },
+        attachmentsByQuestionId: { q: [attachment, localVideo] },
       });
       expect(answers.q).toEqual([
         "First",
         "Second",
-        `Attached file "spec \\"final\\".txt": ${JSON.stringify(path)}`,
+        `Attached file "spec \\"final\\".txt": ${JSON.stringify(path)}\n[Attached local video: "/tmp/local clip.mp4"]`,
       ]);
       expect(answers.other).toBe("No file");
       expect(original.q).toEqual(["First", "Second"]);

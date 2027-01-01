@@ -3,7 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import type { ChatAttachment } from "@ankielcode/contracts";
+import { localVideoAttachmentPath, type ChatAttachment } from "@ankielcode/contracts";
 import {
   htmlRenderFromToolItem,
   mcpAppFromToolItem,
@@ -169,6 +169,7 @@ export function attachmentRelativePath(attachment: ChatAttachment): string | nul
       return `${attachment.id}${extension}`;
     }
     case "file":
+      if (localVideoAttachmentPath(attachment) !== undefined) return null;
       return `${attachment.id}${attachmentFileExtension(attachment.name)}`;
     default:
       return null;

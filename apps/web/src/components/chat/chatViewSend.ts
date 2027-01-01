@@ -285,8 +285,9 @@ export async function rewindToMessage(input: {
       sizeBytes: attachment.sizeBytes,
       ...(attachment.source ? { source: attachment.source } : {}),
       file: null,
-      uploadedAttachmentId: attachment.id,
-      uploadEnvironmentId: environmentId,
+      ...(attachment.localVideo !== undefined
+        ? { localVideo: attachment.localVideo }
+        : { uploadedAttachmentId: attachment.id, uploadEnvironmentId: environmentId }),
     }));
     store.addImages(draftTarget, images, { allowDuplicates: true });
     store.addFiles(draftTarget, restoredFiles, { allowDuplicates: true });
@@ -414,7 +415,10 @@ export function prepareTurnAttachments(input: {
   const { environmentId, usesAttachmentUploads, draftTarget } = input;
   return Promise.all(
     input.attachments.map(async (attachment) => {
-      if (usesAttachmentUploads) {
+      if (
+        usesAttachmentUploads ||
+        (attachment.type === "file" && attachment.localVideo !== undefined)
+      ) {
         await refreshExpiredAttachmentUploads({
           environmentId,
           images: [attachment],

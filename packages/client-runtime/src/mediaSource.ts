@@ -1,4 +1,9 @@
-import type { AssetResource, ThreadId } from "@ankielcode/contracts";
+import type {
+  AssetResource,
+  ChatFileAttachment,
+  EnvironmentId,
+  ThreadId,
+} from "@ankielcode/contracts";
 import {
   audioMimeTypeFromExtension,
   mediaMimeType,
@@ -10,6 +15,7 @@ import {
   markdownImageSourceFragment,
   type MarkdownImageSource,
 } from "./markdownImages.ts";
+import { videoMimeType } from "@ankielcode/shared/video";
 import { fileBasename } from "@ankielcode/shared/path";
 import { splitFilePathPosition } from "@ankielcode/shared/fileLinks";
 import { splitMarkdownLinkSearchAndHash } from "@ankielcode/shared/markdownLinks";
@@ -21,6 +27,24 @@ import {
 } from "./mediaReference.ts";
 
 export type MediaSourceResource = Extract<AssetResource, { readonly _tag: "media-file" }>;
+
+export function videoAttachmentResource(
+  attachment: Pick<ChatFileAttachment, "id" | "name" | "mimeType" | "localVideo">,
+  environmentId: EnvironmentId,
+  threadId: ThreadId | undefined,
+): Extract<AssetResource, { _tag: "attachment" | "media-file" }> | null {
+  if (attachment.localVideo !== undefined) {
+    return threadId !== undefined && attachment.localVideo.environmentId === environmentId
+      ? { _tag: "media-file", threadId, path: attachment.localVideo.path }
+      : null;
+  }
+  return {
+    _tag: "attachment",
+    attachmentId: attachment.id,
+    fileName: attachment.name,
+    mimeType: videoMimeType(attachment) ?? attachment.mimeType,
+  };
+}
 
 export type ResolvedMediaSource = {
   readonly kind: "image" | "video";

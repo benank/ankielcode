@@ -1,4 +1,9 @@
-import type { ProviderUserInputAnswers, UserInputAttachments } from "@ankielcode/contracts";
+import { formatLocalVideoPath } from "@ankielcode/provider-core/server/attachmentPrompt";
+import {
+  localVideoAttachmentPath,
+  type ProviderUserInputAnswers,
+  type UserInputAttachments,
+} from "@ankielcode/contracts";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -29,6 +34,11 @@ export const appendUserInputAttachmentPaths = Effect.fn("appendUserInputAttachme
       if (attachments.length === 0) continue;
       const references: string[] = [];
       for (const attachment of attachments) {
+        const localVideoPath = localVideoAttachmentPath(attachment);
+        if (localVideoPath !== undefined) {
+          references.push(formatLocalVideoPath(localVideoPath));
+          continue;
+        }
         const path = resolveAttachmentPath({ attachmentsDir: input.attachmentsDir, attachment });
         if (
           !path ||

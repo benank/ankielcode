@@ -7,11 +7,14 @@ import type {
   AssetResource,
   EnvironmentId,
   ScopedThreadRef,
+  ThreadId,
 } from "@ankielcode/contracts";
-import { videoMimeType } from "@ankielcode/shared/video";
 import { msg } from "gt-react";
 import { m } from "~/i18n/messages";
-import { resolveMediaSource } from "@ankielcode/client-runtime/media-source";
+import {
+  resolveMediaSource,
+  videoAttachmentResource,
+} from "@ankielcode/client-runtime/media-source";
 import { resolveAssetUrl } from "@ankielcode/client-runtime/state/assets";
 import {
   squashAtomCommandFailure,
@@ -110,29 +113,24 @@ export async function resolveMarkdownMediaPreview(input: {
 
 export function buildAttachmentVideoAsset(
   environmentId: EnvironmentId,
-  attachment: Pick<ChatFileAttachment, "id" | "name" | "mimeType">,
-): NonNullable<MediaActionSource["asset"]> {
-  return {
-    environmentId,
-    resource: {
-      _tag: "attachment" as const,
-      attachmentId: attachment.id,
-      fileName: attachment.name,
-      mimeType: videoMimeType(attachment) ?? attachment.mimeType,
-    },
-  };
+  attachment: Pick<ChatFileAttachment, "id" | "name" | "mimeType" | "localVideo">,
+  threadId?: ThreadId,
+): NonNullable<MediaActionSource["asset"]> | null {
+  const resource = videoAttachmentResource(attachment, environmentId, threadId);
+  return resource ? { environmentId, resource } : null;
 }
 
 export function buildAttachmentVideoPreview(
   environmentId: EnvironmentId,
   attachment: ChatFileAttachment,
+  threadId?: ThreadId,
 ): ExpandedImagePreview | null {
   if (!isVideoAttachment(attachment)) return null;
   const src = attachment.previewUrl ?? null;
   const asset =
     attachment.downloadable === false
       ? undefined
-      : buildAttachmentVideoAsset(environmentId, attachment);
+      : (buildAttachmentVideoAsset(environmentId, attachment, threadId) ?? undefined);
   if (src === null && asset === undefined) return null;
   return {
     images: [

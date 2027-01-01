@@ -1471,6 +1471,7 @@ export function optimisticMessageAttachments(
           sizeBytes: attachment.sizeBytes,
           downloadable: false,
           ...(attachment.source ? { source: attachment.source } : {}),
+          ...(attachment.localVideo ? { localVideo: attachment.localVideo } : {}),
         },
   );
 }

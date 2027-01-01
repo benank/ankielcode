@@ -3,7 +3,9 @@ import {
   type AssetResource,
   type ChatFileAttachment,
   type EnvironmentId,
+  type ThreadId,
 } from "@ankielcode/contracts";
+import { videoAttachmentResource } from "@ankielcode/client-runtime/media-source";
 import { videoMimeType } from "@ankielcode/shared/video";
 
 import type { DraftComposerFileAttachment } from "./composerImages";
@@ -87,15 +89,12 @@ export type VideoPreviewSource = LocalVideoPreviewSource | MediaVideoPreviewSour
 export function attachmentVideoPreviewSource(
   environmentId: EnvironmentId,
   attachment: ChatFileAttachment,
-  sourceIdentifier?: string,
-): MediaVideoPreviewSource {
+  sourceIdentifier: string,
+  threadId: ThreadId | undefined,
+): MediaVideoPreviewSource | null {
   const mimeType = videoMimeType(attachment) ?? attachment.mimeType;
-  const resource = {
-    _tag: "attachment" as const,
-    attachmentId: attachment.id,
-    fileName: attachment.name,
-    mimeType,
-  };
+  const resource = videoAttachmentResource(attachment, environmentId, threadId);
+  if (resource === null) return null;
   return {
     type: "media",
     name: attachment.name,

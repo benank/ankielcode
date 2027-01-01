@@ -289,10 +289,10 @@ it("typing a message and pressing Enter sends it on an existing thread", async (
 
 it.each([
   { name: "large file.zip", type: "application/zip", size: 11_000_000 },
-  { name: "S5 CAR.MOV", type: "application/octet-stream", size: 42 },
+  { name: "S5 CAR.MOV", type: "application/octet-stream", size: 42, video: true },
   { name: "clip", type: "video/mp4", size: 42, noPath: true },
-  { name: "Finder.mp4", type: "video/mp4", size: 42, paste: true },
-])("handles $name without uploading it", async ({ name, type, size, noPath, paste }) => {
+  { name: "Finder.mp4", type: "video/mp4", size: 42, video: true, paste: true },
+])("handles $name without uploading it", async ({ name, type, size, noPath, paste, video }) => {
   const thread = threadWithHistory("path-attachment", 1);
   using _environment = installFakeEnvironment([thread], { acceptCommands: true });
   __setClientSettingsForTests({
@@ -310,6 +310,10 @@ it.each([
   await expect.element(page.getByText("Answer 0 for path-attachment.")).toBeVisible();
 
   const editor = page.getByTestId("composer-editor");
+  if (video) {
+    await userEvent.click(editor);
+    await insertText("Compare this clip");
+  }
   const dataTransfer = new DataTransfer();
   dataTransfer.items.add(new File([new ArrayBuffer(size)], name, { type }));
   const path = `/Users/benank/Downloads/${name}`;
@@ -340,7 +344,12 @@ it.each([
     expect(mint).not.toHaveBeenCalled();
     return;
   }
-  await expect.element(page.getByRole("button", { name: `Preview ${path}` })).toBeVisible();
+  if (video) {
+    await expect.element(page.getByRole("button", { name: `Play ${name}` })).toBeVisible();
+    expect(editor.element().textContent?.trim()).toBe("Compare this clip");
+  } else {
+    await expect.element(page.getByRole("button", { name: `Preview ${path}` })).toBeVisible();
+  }
   await userEvent.click(editor);
   await userEvent.keyboard("{Enter}");
 
@@ -349,13 +358,71 @@ it.each([
       expect.objectContaining({
         type: "message.dispatch",
         threadId: thread.id,
-        text: `[${name}](${encodeURI(path)})`,
-        attachments: [],
+        text: video ? "Compare this clip" : `[${name}](${encodeURI(path)})`,
+        attachments: video
+          ? [
+              expect.objectContaining({
+                type: "file",
+                name,
+                localVideo: { environmentId: ENVIRONMENT_ID, path },
+              }),
+            ]
+          : [],
       }),
     ),
   );
   expect(mint).not.toHaveBeenCalled();
 });
+
+it.each(["paste", "drop"])(
+  "attaches an image on %s without changing the prompt",
+  async (eventType) => {
+    const thread = threadWithHistory("media-attachment", 1);
+    using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const router = getRouter(
+      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+    );
+    await router.load();
+    await using _app = await render(<AppRoot router={router} />, {
+      // AppRoot brings its own router.
+      router: false,
+    });
+    using _uploads = acceptAttachmentUploads();
+    await expect.element(page.getByText("Answer 0 for media-attachment.")).toBeVisible();
+    const editor = page.getByTestId("composer-editor");
+    await userEvent.click(editor);
+    await insertText("Compare these colors");
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File([PNG], "colors.png", { type: "image/png" }));
+    const options = { bubbles: true, cancelable: true };
+    editor
+      .element()
+      .dispatchEvent(
+        eventType === "paste"
+          ? new ClipboardEvent("paste", { ...options, clipboardData: dataTransfer })
+          : new DragEvent("drop", { ...options, dataTransfer }),
+      );
+
+    await expect.element(page.getByRole("button", { name: "Preview colors.png" })).toBeEnabled();
+    expect(editor.element().textContent?.trim()).toBe("Compare these colors");
+    await userEvent.click(editor);
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() =>
+      expect(dispatchedCommands()).toContainEqual(
+        expect.objectContaining({
+          type: "message.dispatch",
+          threadId: thread.id,
+          text: "Compare these colors",
+          attachments: [expect.objectContaining({ type: "image", name: "colors.png" })],
+        }),
+      ),
+    );
+  },
+);
 
 it("picking /clear while editing a queued message does not arm a fresh session", async () => {
   const name = "clear-queued-edit";

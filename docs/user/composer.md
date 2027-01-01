@@ -45,7 +45,8 @@ size limit, on the local network and through a relay alike. Provider and model
 limits still apply.
 
 Videos stay on disk. When the agent runs on your computer, drop, paste or
-choose a video in the desktop composer to insert a link to its original path.
+choose a video in the desktop composer to add it above the message. The agent
+gets the path to the original file.
 Keep the file there while the agent works. On mobile or when connected to
 another computer, paste the video's path on the computer running the agent.
 
@@ -394,10 +395,8 @@ Type `@` and part of a model or provider name, such as `@opus`, to name that mod
 agent, for example when delegating. It does not change the thread's model. Join words with
 `:`, `/` or `-`, as in `@opus:opencode`.
 
-Images keep their thumbnail shelf above the text and also get a chip at your cursor, so you can
-say exactly which image you mean. Deleting an image chip leaves the image on the shelf; removing
-the thumbnail asks first when the image is still mentioned in your text, then removes both. Files
-exist only as chips: deleting a file's last chip removes the file from the message.
+Dropped and pasted images appear above the message. Remove an image using the control on
+its thumbnail. Deleting a document's last chip removes it from the message.
 
 Copy text that holds chips and paste it into another draft, in the same thread or another one,
 and the chips come along with what they point to. Images and files are fetched again from the

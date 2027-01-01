@@ -15,7 +15,10 @@ import { isHeicImageFile } from "../../lib/imageCompression";
 import { isVideoAttachment, videoMimeType } from "../../types";
 import { isVideoFile } from "@ankielcode/shared/video";
 import { isSvgAttachment } from "@ankielcode/shared/image";
-import { isWorkspaceImagePreviewPath } from "@ankielcode/shared/mediaPreview";
+import {
+  isWorkspaceImagePreviewPath,
+  mediaMimeTypeFromExtension,
+} from "@ankielcode/shared/mediaPreview";
 
 type ComposerAttachmentFileKind = "image" | "file" | "unsupported-image";
 
@@ -152,7 +155,10 @@ export function composerFileAttachmentMimeType(file: Pick<File, "name" | "type">
   if (isSvgAttachment({ name: file.name, mimeType: file.type })) return "image/svg+xml";
   return (
     videoMimeType({ name: file.name, mimeType: file.type }) ??
-    (file.type || "application/octet-stream")
+    (file.type === "" || file.type === "application/octet-stream"
+      ? (mediaMimeTypeFromExtension(file.name.match(/\.[^.]+$/)?.[0] ?? "") ??
+        "application/octet-stream")
+      : file.type)
   );
 }
 
@@ -181,7 +187,8 @@ export function isPreviewableComposerVideo(
 ): boolean {
   return (
     isVideoAttachment(file) &&
-    (file.file !== null ||
+    (file.localVideo !== undefined ||
+      file.file !== null ||
       (file.uploadedAttachmentId !== undefined && file.uploadEnvironmentId === environmentId))
   );
 }
@@ -208,11 +215,25 @@ export function fileAttachmentStagingLimit(input: FileAttachmentCapabilityState)
 
 export function fileAttachmentCapabilityBlockReason(
   input: FileAttachmentCapabilityState & {
-    readonly files: ReadonlyArray<{ readonly name: string; readonly sizeBytes: number }>;
+    readonly files: ReadonlyArray<
+      Pick<ComposerFileAttachment, "name" | "sizeBytes" | "localVideo">
+    >;
+    readonly environmentId: EnvironmentId;
   },
   resolve: MessageResolver = m,
 ): string | null {
-  if (input.files.length === 0) {
+  const files = input.files.filter((file) => file.localVideo === undefined);
+  if (
+    input.files.some(
+      (file) =>
+        file.localVideo !== undefined && file.localVideo.environmentId !== input.environmentId,
+    )
+  ) {
+    return resolve(
+      msg("Videos stay local. Paste the video’s path on the computer running the agent."),
+    );
+  }
+  if (files.length === 0) {
     return null;
   }
   if (!input.attachmentUploadsCapabilityKnown) {
@@ -224,7 +245,7 @@ export function fileAttachmentCapabilityBlockReason(
       msg("This server does not accept file attachments right now. Remove the files to send."),
     );
   }
-  const oversizedFile = input.files.find((file) => file.sizeBytes > maxFileAttachmentBytes);
+  const oversizedFile = files.find((file) => file.sizeBytes > maxFileAttachmentBytes);
   if (oversizedFile) {
     return fileAttachmentTooLargeMessage(oversizedFile.name, maxFileAttachmentBytes, resolve);
   }
@@ -261,7 +282,7 @@ export function clipboardHtmlImageContent(html: string): "only-image" | "image-a
 
 function isPastedImageFile(file: File): boolean {
   const classification = classifyComposerAttachmentFile(file);
-  return classification === "image" || classification === "unsupported-image";
+  return classification !== "file" || composerFileAttachmentMimeType(file).startsWith("image/");
 }
 
 /** The images of a message copied with its text: they attach while the text pastes as text. */

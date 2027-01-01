@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import {
+  EnvironmentId,
   IsoDateTime,
   MessageId,
   NonNegativeInt,
@@ -162,6 +163,14 @@ export type ChatImageAttachment = typeof ChatImageAttachment.Type;
 export const PastedTextAttachmentSource = Schema.TaggedStruct("pasted-text", {});
 export type PastedTextAttachmentSource = typeof PastedTextAttachmentSource.Type;
 
+export const LocalVideoAttachment = Schema.Struct({
+  environmentId: EnvironmentId,
+  path: Schema.String.check(
+    Schema.isMaxLength(4096),
+    Schema.isPattern(/^(?:\/|[a-z]:[\\/]|\\\\)[^\0\r\n]+$/i),
+  ),
+});
+
 export const ChatFileAttachment = Schema.Struct({
   type: Schema.Literal("file"),
   id: ChatAttachmentId,
@@ -171,10 +180,14 @@ export const ChatFileAttachment = Schema.Struct({
     Schema.isGreaterThanOrEqualTo(1),
     Schema.isLessThanOrEqualTo(FILE_ATTACHMENT_MAX_BYTES),
   ),
-  /** Keep path-only so agents inspect selectively without consuming the context folding preserves. */
   source: Schema.optional(PastedTextAttachmentSource),
+  localVideo: Schema.optionalKey(LocalVideoAttachment),
 });
 export type ChatFileAttachment = typeof ChatFileAttachment.Type;
+
+export function localVideoAttachmentPath(attachment: ChatAttachment): string | undefined {
+  return "localVideo" in attachment ? attachment.localVideo?.path : undefined;
+}
 
 /** Accepts unknown attachment types for older readers; malformed known types must fail their own schema. */
 export const ChatUnknownAttachment = Schema.Struct({

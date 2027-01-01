@@ -159,6 +159,14 @@ final class FilePresenter {
     return (asset.url, "\(environmentId)|\(resource)|\(version)")
   }
 
+  private func attachmentAsset(_ attachment: ChatAttachment, download: Bool = false) -> AssetResource? {
+    if let path = attachment.localVideo?.path {
+      guard let context, attachment.localVideo?.environmentId == environmentId else { return nil }
+      return context.asset(path, download: download)
+    }
+    return .attachment(id: attachment.id, fileName: attachment.name, mimeType: attachment.mimeType, download: download)
+  }
+
   /// Downloads a target's bytes into the media cache (Quick Look, PDF, Share, text attachments).
   func download(_ target: FileTarget) async -> URL? {
     let resource: AssetResource
@@ -167,7 +175,8 @@ final class FilePresenter {
       guard let context else { return nil }
       resource = context.asset(path, download: true)
     case .attachment(let attachment):
-      resource = .attachment(id: attachment.id, fileName: attachment.name, mimeType: attachment.mimeType, download: true)
+      guard let asset = attachmentAsset(attachment, download: true) else { return nil }
+      resource = asset
     }
     guard let signed = await signed(resource) else { return nil }
     return try? await MediaStore.shared.file(key: signed.key, url: signed.url, name: target.name)
@@ -180,7 +189,8 @@ final class FilePresenter {
       guard let context else { return nil }
       return await signed(context.asset(path))?.url
     case .attachment(let attachment):
-      return await signed(.attachment(id: attachment.id, fileName: attachment.name, mimeType: attachment.mimeType))?.url
+      guard let asset = attachmentAsset(attachment) else { return nil }
+      return await signed(asset)?.url
     }
   }
 }

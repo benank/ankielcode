@@ -20,6 +20,7 @@ import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   ProviderOptionSelections,
   PreviewAnnotationPayloadSchema,
+  LocalVideoAttachment,
   PastedTextAttachmentSource,
   type PreviewAnnotationPayload,
   RuntimeMode,
@@ -274,7 +275,9 @@ export interface ComposerFileAttachment extends Omit<ChatFileAttachment, "previe
 }
 
 export function composerFileNeedsReattach(file: ComposerFileAttachment): boolean {
-  return file.file === null && file.uploadedAttachmentId === undefined;
+  return (
+    file.localVideo === undefined && file.file === null && file.uploadedAttachmentId === undefined
+  );
 }
 
 /** Strips upload ids another environment owns; local bytes re-upload, byte-less files need reattaching. */
@@ -309,6 +312,7 @@ export const PersistedComposerFileAttachment = Schema.Struct({
   attachmentId: Schema.String,
   environmentId: EnvironmentId,
   source: Schema.optional(PastedTextAttachmentSource),
+  localVideo: Schema.optionalKey(LocalVideoAttachment),
 });
 export type PersistedComposerFileAttachment = typeof PersistedComposerFileAttachment.Type;
 
@@ -321,6 +325,7 @@ export const PersistedComposerDraftFileAttachment = Schema.Struct({
   attachmentId: Schema.optionalKey(Schema.String),
   environmentId: Schema.optionalKey(EnvironmentId),
   source: Schema.optional(PastedTextAttachmentSource),
+  localVideo: Schema.optionalKey(LocalVideoAttachment),
 });
 export type PersistedComposerDraftFileAttachment = typeof PersistedComposerDraftFileAttachment.Type;
 const isPersistedComposerDraftFileAttachment = Schema.is(PersistedComposerDraftFileAttachment);
@@ -922,8 +927,9 @@ function composerDraftContent({
 }
 
 export function composerFileDedupKey(
-  file: Pick<ComposerFileAttachment, "mimeType" | "sizeBytes" | "name">,
+  file: Pick<ComposerFileAttachment, "mimeType" | "sizeBytes" | "name" | "localVideo">,
 ): string {
+  if (file.localVideo !== undefined) return file.localVideo.path;
   return `${file.mimeType}\u0000${file.sizeBytes}\u0000${file.name}`;
 }
 
@@ -2390,6 +2396,7 @@ export function partializeComposerDraftStoreState(
               mimeType: file.mimeType,
               sizeBytes: file.sizeBytes,
               ...(file.source ? { source: file.source } : {}),
+              ...(file.localVideo ? { localVideo: file.localVideo } : {}),
               ...(file.uploadedAttachmentId && file.uploadEnvironmentId
                 ? {
                     attachmentId: file.uploadedAttachmentId,
@@ -2691,6 +2698,7 @@ function toHydratedThreadDraft(
       sizeBytes: file.sizeBytes,
       file: null,
       ...(file.source ? { source: file.source } : {}),
+      ...(file.localVideo ? { localVideo: file.localVideo } : {}),
       ...(file.attachmentId !== undefined && file.environmentId !== undefined
         ? { uploadedAttachmentId: file.attachmentId, uploadEnvironmentId: file.environmentId }
         : {}),
@@ -3718,7 +3726,12 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                   prompt: options?.appendReference
                     ? ensureInlineContextReferences(
                         prompt,
-                        [...accepted, ...replacements.values()].map(fileContextReference),
+                        [...accepted, ...replacements.values()]
+                          .filter(
+                            (file) =>
+                              file.localVideo === undefined && !file.mimeType.startsWith("image/"),
+                          )
+                          .map(fileContextReference),
                       )
                     : prompt,
                   files: [...retained, ...accepted],

@@ -1,3 +1,4 @@
+import { projectLocalVideoAttachments } from "@ankielcode/provider-core/server/attachmentPrompt";
 import { parseSwarmCommand } from "@ankielcode/contracts";
 import { projectComposerContextForProvider } from "@ankielcode/shared/composerContextReferences";
 import {
@@ -465,6 +466,16 @@ export const layer: Layer.Layer<
             mcpAppModelContext,
             input.threadId,
           );
+          const providerInput = projectLocalVideoAttachments(
+            withMessageSenderNote(
+              message,
+              projectComposerContextForProvider({
+                text: message.text,
+                records: message.context?.records ?? [],
+              }),
+            ),
+            message.attachments,
+          );
           yield* loaded.session.value
             .steerTurn({
               threadId: input.threadId,
@@ -477,14 +488,7 @@ export const layer: Layer.Layer<
               ...(appContext.length === 0 ? {} : { appContext }),
               message: {
                 messageId: message.id,
-                text: withMessageSenderNote(
-                  message,
-                  projectComposerContextForProvider({
-                    text: message.text,
-                    records: message.context?.records ?? [],
-                  }),
-                ),
-                attachments: message.attachments,
+                ...providerInput,
                 createdBy: message.createdBy,
                 creationSource: message.creationSource,
                 ...(message.scheduledTaskId === undefined
