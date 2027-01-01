@@ -260,7 +260,7 @@ it("Enter on an empty prompt resumes an interrupted thread", async () => {
   );
 });
 
-it("typing a message and pressing Enter sends it on an existing thread", async () => {
+it("pasting text and pressing Enter sends it on an existing thread", async () => {
   const thread = threadWithHistory("plain-send", 1);
   using _environment = installFakeEnvironment([thread], { acceptCommands: true });
   __setClientSettingsForTests({
@@ -277,12 +277,22 @@ it("typing a message and pressing Enter sends it on an existing thread", async (
   });
   await expect.element(page.getByText("Answer 0 for plain-send.")).toBeVisible();
 
-  await userEvent.click(page.getByTestId("composer-editor"));
-  await userEvent.keyboard("hello there{Enter}");
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  const clipboardData = new DataTransfer();
+  clipboardData.setData("text/plain", "hello there");
+  editor
+    .element()
+    .dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  await userEvent.keyboard("{Enter}");
 
   await vi.waitFor(() =>
     expect(dispatchedCommands()).toContainEqual(
-      expect.objectContaining({ type: "message.dispatch", threadId: thread.id }),
+      expect.objectContaining({
+        type: "message.dispatch",
+        threadId: thread.id,
+        text: "hello there",
+      }),
     ),
   );
 });
@@ -433,13 +443,35 @@ it("picking /clear while editing a queued message does not arm a fresh session",
       { ...history.runs[0]!, status: "running" as const, completedAt: null },
       { ...history.runs[1]!, status: "queued" as const, startedAt: null, completedAt: null },
     ],
-    items: history.items.filter((item) => item.id !== `${name}-assistant-1`),
+    items: history.items
+      .filter((item) => item.id !== `${name}-assistant-1`)
+      .map((item) =>
+        item.type === "user_message" && item.id === `${name}-user-1`
+          ? {
+              ...item,
+              attachments: [
+                {
+                  type: "file" as const,
+                  id: "queued-video",
+                  name: "queued clip.mp4",
+                  mimeType: "video/mp4",
+                  sizeBytes: 42,
+                  localVideo: { environmentId: ENVIRONMENT_ID, path: "/tmp/queued clip.mp4" },
+                },
+              ],
+            }
+          : item,
+      ),
   };
   using _environment = installFakeEnvironment([thread], { acceptCommands: true });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
+  const createAssetUrl = vi.fn((_request: unknown) =>
+    Effect.succeed({ relativeUrl: "/queued-video", expiresAt: 0 }),
+  );
+  using _videoAsset = answerRpc(WS_METHODS.assetsCreateUrl, createAssetUrl);
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
   );
@@ -450,6 +482,16 @@ it("picking /clear while editing a queued message does not arm a fresh session",
   });
   await page.getByRole("button", { name: "Edit queued message" }).click();
   await expect.element(page.getByText("Editing in the composer")).toBeVisible();
+  await page.getByRole("button", { name: "Play queued clip.mp4" }).click();
+  await expect.element(page.getByRole("dialog", { name: "Expanded video preview" })).toBeVisible();
+  await vi.waitFor(() =>
+    expect(createAssetUrl).toHaveBeenCalledWith(
+      expect.objectContaining({
+        resource: { _tag: "media-file", threadId: thread.id, path: "/tmp/queued clip.mp4" },
+      }),
+    ),
+  );
+  await page.getByRole("button", { name: "Close video preview" }).click();
   const editor = page.getByTestId("composer-editor");
   await userEvent.click(editor);
   await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");

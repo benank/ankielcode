@@ -705,16 +705,18 @@ export function ComposerRestingImagePreviews({
   );
 }
 
-/** Attachments of the queued message being edited; they are already uploaded. */
+/** Attachments already associated with the queued message being edited. */
 export function ComposerQueuedAttachmentRow({
   attachments,
   onRemove,
+  onExpandVideo,
 }: {
   readonly attachments: ReadonlyArray<{
     readonly attachment: ChatAttachment;
     readonly url: string | null;
   }>;
   readonly onRemove: (attachmentId: string) => void;
+  readonly onExpandVideo: (attachmentId: string) => void;
 }) {
   const gt = useGT();
   return (
@@ -726,6 +728,16 @@ export function ComposerQueuedAttachmentRow({
         >
           {attachment.type === "image" && url ? (
             <img src={url} alt={attachment.name} className="h-full w-full object-cover" />
+          ) : "localVideo" in attachment && attachment.localVideo !== undefined ? (
+            <button
+              type="button"
+              className="flex h-full w-full cursor-zoom-in flex-col items-center justify-center gap-1 bg-black px-1 text-white"
+              aria-label={gt("Play {name}", { name: attachment.name })}
+              onClick={() => onExpandVideo(attachment.id)}
+            >
+              <PlayIcon className="size-4 fill-current" />
+              <span className="w-full truncate text-3xs">{attachment.name}</span>
+            </button>
           ) : (
             <div className="flex h-full w-full items-center justify-center px-1 text-center text-3xs text-secondary-label">
               {attachment.name}

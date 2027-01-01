@@ -754,6 +754,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const uploadsByImageId = useAttachmentUploadStore((state) => state.uploadsByImageId);
   const [previewFileId, setPreviewFileId] = useState<string | null>(null);
   const previewFile = composerFiles.find((file) => file.id === previewFileId);
+  const openLocalComposerVideo = (file: ComposerFileAttachment) => {
+    if (file.localVideo?.environmentId === environmentId) {
+      useRightPanelStore.getState().openFile(routeThreadRef, file.localVideo.path);
+    }
+  };
+  const openLocalComposerVideoStable = useStableCallback(openLocalComposerVideo);
   const composerContextActions = {
     environmentId,
     cwd: gitCwd ?? undefined,
@@ -788,6 +794,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           onExpandImage(localPreview);
           return;
         }
+        if (file.localVideo !== undefined) {
+          openLocalComposerVideo(file);
+          return;
+        }
         if (file.uploadedAttachmentId === undefined || file.uploadEnvironmentId !== environmentId) {
           return;
         }
@@ -807,7 +817,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       if (!queuedFile || !isQueuedFileAttachment(queuedFile) || !isVideoAttachment(queuedFile)) {
         return;
       }
-      const persistedPreview = buildAttachmentVideoPreview(environmentId, queuedFile);
+      const persistedPreview = buildAttachmentVideoPreview(
+        environmentId,
+        queuedFile,
+        routeThreadRef.threadId,
+      );
       if (persistedPreview) onExpandImage(persistedPreview);
     },
   };
@@ -2967,6 +2981,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       promptRef,
       composerImagesRef,
       composerFilesRef,
+      composerEditorRef,
       isRevertingCheckpointRef,
       setThreadError,
       countReservedAttachments,
@@ -3558,11 +3573,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         onCopySnapshot={copyComposerSnapshotStable}
         onExpandImage={onExpandImage}
         onFileOpen={onFileOpen}
-        onOpenLocalVideo={(file) => {
-          if (file.localVideo !== undefined && file.localVideo.environmentId === environmentId) {
-            useRightPanelStore.getState().openFile(routeThreadRef, file.localVideo.path);
-          }
-        }}
+        onOpenLocalVideo={openLocalComposerVideoStable}
         onRemoveImage={removeComposerImage}
         onRemoveFile={removeComposerFileFromDraft}
       />
@@ -3865,6 +3876,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   <ComposerQueuedAttachmentRow
                     attachments={activeEditingQueuedAttachments}
                     onRemove={onRemoveEditingQueuedAttachment}
+                    onExpandVideo={composerContextActions.expandVideo}
                   />
                 )}
 

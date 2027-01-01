@@ -1,5 +1,6 @@
 import {
   composerFileAttachmentMimeType,
+  composerFileGetsInlineReference,
   composerImageDedupKey,
   rememberComposerImageBytes,
 } from "./components/chat/composerAttachmentFiles";
@@ -2704,13 +2705,19 @@ function toHydratedThreadDraft(
         : {}),
     })) ?? [];
 
+  let prompt = persistedDraft.prompt;
+  for (const file of files) {
+    if (file.localVideo !== undefined) {
+      prompt = removeInlineContextReference(prompt, fileContextReference(file).contextId).prompt;
+    }
+  }
   return {
-    prompt: ensureInlineContextReferences(persistedDraft.prompt, [
+    prompt: ensureInlineContextReferences(prompt, [
       ...(persistedDraft.reviewComments ?? []).map(reviewCommentContextReference),
       ...(persistedDraft.previewAnnotations ?? []).map(previewAnnotationContextReference),
       ...(persistedDraft.threadContexts ?? []).map(threadContextReference),
       ...(persistedDraft.environmentContexts ?? []).map(environmentContextReference),
-      ...files.map(fileContextReference),
+      ...files.filter(composerFileGetsInlineReference).map(fileContextReference),
     ]),
     images: hydrateImagesFromPersisted(persistedDraft.attachments),
     files,
@@ -3727,10 +3734,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                     ? ensureInlineContextReferences(
                         prompt,
                         [...accepted, ...replacements.values()]
-                          .filter(
-                            (file) =>
-                              file.localVideo === undefined && !file.mimeType.startsWith("image/"),
-                          )
+                          .filter(composerFileGetsInlineReference)
                           .map(fileContextReference),
                       )
                     : prompt,

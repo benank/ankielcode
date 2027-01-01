@@ -193,6 +193,10 @@ export function isPreviewableComposerVideo(
   );
 }
 
+export function composerFileGetsInlineReference(file: ComposerFileAttachment): boolean {
+  return file.localVideo === undefined && !file.mimeType.startsWith("image/");
+}
+
 export function composerOtherFilesForPresentation(
   files: ReadonlyArray<ComposerFileAttachment>,
   environmentId: EnvironmentId,

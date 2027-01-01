@@ -53,6 +53,8 @@ function selectionsByProvider(
 }
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { createMemoryStorage } from "./lib/storage";
+import { formatInlineContextReference } from "./lib/composerContextReferences";
+import { fileContextReference } from "./lib/composerContextRecords";
 
 import {
   COMPOSER_DRAFT_STORAGE_KEY,
@@ -235,6 +237,37 @@ describe("composerDraftStore file attachments", () => {
         uploadEnvironmentId: TEST_ENVIRONMENT_ID,
         source: { _tag: "pasted-text" },
       },
+    ]);
+  });
+
+  it("restores files that are media on the attachment shelf without inserting references", () => {
+    const video: ComposerFileAttachment = {
+      ...makeFile("video-1"),
+      name: "clip.mp4",
+      mimeType: "video/mp4",
+      localVideo: { environmentId: TEST_ENVIRONMENT_ID, path: "/tmp/clip.mp4" },
+    };
+    const image: ComposerFileAttachment = {
+      ...makeFile("svg-1"),
+      name: "diagram.svg",
+      mimeType: "image/svg+xml",
+    };
+    const store = useComposerDraftStore.getState();
+    store.addFiles(threadRef, [video, image]);
+    const text = "Compare the clip with the diagram.";
+    store.setPrompt(
+      threadRef,
+      `${text} ${formatInlineContextReference(fileContextReference(video))}`,
+    );
+    const persisted = partializeComposerDraftStoreState(useComposerDraftStore.getState());
+    const hydrate = useComposerDraftStore.persist.getOptions().merge!;
+    const hydrated = hydrate(persisted, useComposerDraftStore.getInitialState());
+    const draft = hydrated.draftsByThreadKey[scopedThreadKey(threadRef)];
+
+    expect(draft?.prompt).toBe(text);
+    expect(draft?.files).toEqual([
+      { ...video, file: null },
+      { ...image, file: null },
     ]);
   });
 

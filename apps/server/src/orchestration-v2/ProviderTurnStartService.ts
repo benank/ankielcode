@@ -2213,7 +2213,7 @@ export const layer: Layer.Layer<
               ? []
               : retryHandoff.attachments.filter(
                   (missed) =>
-                    !turnInput.message.attachments.some((current) => current.id === missed.id),
+                    !providerMessage.attachments.some((current) => current.id === missed.id),
                 );
           // Like pending history, pending images need a prompt; native resume carries none.
           const prompted = context !== "" || missedAttachments.length > 0;
@@ -2221,6 +2221,7 @@ export const layer: Layer.Layer<
           const requestText =
             turnInput.resume && prompted && userText === "" ? RESUME_PROMPT : userText;
           const text = slashCommand ? userText : withInlineContext(context, requestText);
+          const missedInput = projectLocalVideoAttachments(text, missedAttachments);
           const operation =
             turnInput.resume && !prompted
               ? (session.resumeTurn?.({ ...resumeInput, messageId: resumeMessage.messageId }) ??
@@ -2234,10 +2235,15 @@ export const layer: Layer.Layer<
                   ...(prompted ? contextInput : startInput),
                   message: {
                     ...turnInput.message,
-                    text,
-                    ...(missedAttachments.length === 0
+                    text: missedInput.text,
+                    ...(missedInput.attachments.length === 0
                       ? {}
-                      : { attachments: [...missedAttachments, ...turnInput.message.attachments] }),
+                      : {
+                          attachments: [
+                            ...missedInput.attachments,
+                            ...turnInput.message.attachments,
+                          ],
+                        }),
                   },
                   ...(text === userText
                     ? {}

@@ -24,12 +24,14 @@ import {
   composerTargetKey,
   useComposerDraftStore,
 } from "../../composerDraftStore";
+import type { ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
 import type { PendingUserInputProgress } from "../../pendingUserInput";
 import { type PendingUserInput } from "../../session-logic";
 import { changeQuestionAttachmentPreparation } from "../../questionAttachments";
 import {
   classifyComposerAttachmentFile,
   composerFileAttachmentMimeType,
+  composerFileGetsInlineReference,
   composerImageSourceKey,
   readComposerImageBytes,
   normalizeComposerImageFileMimeType,
@@ -81,6 +83,7 @@ export function useComposerAttachmentIntake(input: {
   readonly promptRef: ChatComposerProps["promptRef"];
   readonly composerImagesRef: ChatComposerProps["composerImagesRef"];
   readonly composerFilesRef: ChatComposerProps["composerFilesRef"];
+  readonly composerEditorRef: RefObject<ComposerPromptEditorHandle | null>;
   readonly isRevertingCheckpointRef: RefObject<boolean>;
   readonly setThreadError: ChatComposerProps["setThreadError"];
   readonly countReservedAttachments: () => number;
@@ -110,6 +113,7 @@ export function useComposerAttachmentIntake(input: {
     promptRef,
     composerImagesRef,
     composerFilesRef,
+    composerEditorRef,
     isRevertingCheckpointRef,
     setThreadError,
     countReservedAttachments,
@@ -258,9 +262,7 @@ export function useComposerAttachmentIntake(input: {
       if (storedFiles.length > 0) {
         insertedAny =
           insertAttachmentReferences(
-            storedFiles
-              .filter((file) => !file.mimeType.startsWith("image/"))
-              .map(fileContextReference),
+            storedFiles.filter(composerFileGetsInlineReference).map(fileContextReference),
             options?.selection,
           ) || insertedAny;
       }
